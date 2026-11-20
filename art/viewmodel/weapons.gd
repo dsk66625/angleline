@@ -231,7 +231,7 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	var knife := {}
 	var ycol := (Vector3.UP - fwd * fwd.dot(Vector3.UP)).normalized()
 	var hb := Basis(ycol.cross(fwd), ycol, fwd)
-	VmGeo.bevel(knife, VmGeo.MATTE, POLYMER, Vector3(0.020, 0.020, 0.160), fwd * 0.015, hb.get_euler(), 0.006)
+	VmGeo.bevel(knife, VmGeo.MATTE, POLYMER, Vector3(0.020, 0.020, 0.205), fwd * 0.0375, hb.get_euler(), 0.006)
 	var top: Vector3 = -fwd * 0.065
 	var sz := (ring_center - top).normalized()
 	var sx := sz.cross(Vector3(0, 0, 1))
@@ -247,18 +247,19 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	rx = rx.normalized()
 	var rb := Basis(rx, ry, rx.cross(ry))
 	VmGeo.torus(knife, VmGeo.METAL, STEEL, 0.0115, 0.0028, ring_center, rb.get_euler())
-	# Claw on the outer right of the fist: root runs right, hooking down to a
-	# forward-right-down tip, concave edge down-left toward the ring.
+	# Claw as a crescent off the front-top of the handle: root steep, leveling
+	# to a forward-up tip, concave edge down-left toward the ring (matches
+	# idle-video-2.png: blade on the outer right of the fist).
+	# Claw drawn in the screen plane off the handle's right end: a shallow
+	# crescent up-right with the concave edge down toward the fist, so it reads
+	# exactly like idle-video-2.png instead of vanishing behind the hand.
 	var blade := {}
 	var profile := PackedVector2Array([
-		Vector2(0.0, 0.0), Vector2(0.030, -0.010), Vector2(0.060, -0.030), Vector2(0.080, -0.065),
-		Vector2(0.072, -0.083), Vector2(0.052, -0.048), Vector2(0.022, -0.028), Vector2(-0.008, -0.018)])
-	var widths := PackedFloat32Array([0.0035, 0.0030, 0.0022, 0.0008, 0.0014, 0.0022, 0.0030, 0.0035])
+		Vector2(0.0, 0.0), Vector2(0.030, 0.012), Vector2(0.060, 0.024), Vector2(0.082, 0.030),
+		Vector2(0.078, 0.016), Vector2(0.056, 0.010), Vector2(0.026, -0.002), Vector2(0.004, -0.014)])
+	var widths := PackedFloat32Array([0.0035, 0.0032, 0.0028, 0.0008, 0.0016, 0.0024, 0.0030, 0.0035])
 	VmGeo.extrude_z_taper(blade, VmGeo.METAL, BLADE, profile, widths, Vector3.ZERO)
-	var shrunk := {}
-	VmHands._bake_parts(shrunk, blade, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.75), Vector3.ZERO))
-	var roll := Basis(fwd, 0.35) * Basis(fwd, ycol, fwd.cross(ycol))
-	VmHands._bake_parts(knife, shrunk, Transform3D(roll, fwd * 0.095 + ycol * 0.008))
+	VmHands._bake_parts(knife, blade, Transform3D(Basis.IDENTITY, fwd * 0.14 + ycol * 0.004))
 	var knife_node := VmGeo.pivot_node(knife, mats, ring_center, "Knife")
 	knife_node.set_meta("spin_axis", prox)
 	root.add_child(knife_node)
