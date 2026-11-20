@@ -45,3 +45,11 @@ SELF_TEST PASS（数值与基线逐字一致）/ WEAPON_CHECK errors=0 / KZ_CHEC
 ## 交回状态
 
 待用户复核关键帧；用户确认"像"后合入 `main` 并按修订号发版（建议 v0.9.9）。
+
+## 用户复核修正（2026-11-20 第二轮）
+
+- **用户反馈**：不像、刀反了；此前对照的 `knife-ref2.jpg` 是检视动作握持，普通握持为平放，参考基准用错。
+- **新参考**：`ref-cs2/knife-idle-1.jpg`（CS2 游戏内普通持握截图，来源 http://i1.hdslb.com/bfs/archive/ca1d1409daa88e5e04a076131722ad3a82ca36d7.jpg ；同批 `knife-idle-2.jpg`、`knife-idle-3.jpg` 来自 http://i0.hdslb.com/bfs/archive/8f086e05737da093ab0acc22bb84a3a65659df9b.jpg 与 http://i2.hdslb.com/bfs/archive/f3e8e1f9532d41982b389e14a79d6f07bd8a74a3.jpg ）。仅作 QA 对照，不进游戏资源。
+- **修正**（`art/maps` @ `94aa04a`）：刃剖面按 idle 参考逐点重描——旧剖面弯向反（先平后陡、尖向下扎、凹口朝左上）；新剖面刃根陡下、向左放平、尖回勾向拳、凹口朝右上；刃面加宽至参考比例、整体 1.3 放大；`BASE_POS` 刀 y -0.11→-0.02 抬高取景，刃尖留在画面内左下。
+- **目视**（`vm-views-17c.log`）：稳态 `vm-knife-settle.png`/`vm-knife-idle2.png` 与 idle 参考结构比例一致；检视绕环双翻、挥刀扫、部署翻转入握均连贯，刃尖不出画。
+- **回归**：SELF_TEST PASS / WEAPON_CHECK 0 / KZ_CHECK 0 / VM_LAND 1.6mm（`self-test-knife3.log` 等）。
