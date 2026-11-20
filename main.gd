@@ -54,8 +54,10 @@ var _tracer_timers := PackedFloat32Array()
 var _tracer_next := 0
 var _marks: Array[MeshInstance3D] = []
 var _mark_next := 0
-var _sounds: Array[AudioStreamWAV] = []
-var _audio: AudioStreamPlayer
+var _sounds: Array = []
+var _audio: Array[AudioStreamPlayer] = []
+var _audio_next := 0
+var _sound_next: Array[int] = [0, 0, 0]
 var _smoke := ""
 var _bench_fps := -1
 var _visual_frames := 0
@@ -267,7 +269,9 @@ func _apply_options() -> void:
 			_fit_window(selected)
 	_last_window_target = selected
 	_sync_render_size()
-	_audio.volume_db = linear_to_db(maxf(float(options["volume"]) * 0.01, 0.0001))
+	var volume := linear_to_db(maxf(float(options["volume"]) * 0.01, 0.0001))
+	for voice in _audio:
+		voice.volume_db = volume
 
 func _fit_window(selected: Vector2i) -> void:
 	var window := get_window()
@@ -499,11 +503,18 @@ func _receive_shot(event: Dictionary) -> void:
 	else:
 		_show_hit(int(event.get("target", 0)))
 
+func _play_weapon_sound(which: int) -> void:
+	var variants: Array = _sounds[which]
+	var voice := _audio[_audio_next]
+	_audio_next = (_audio_next + 1) % _audio.size()
+	voice.stream = variants[_sound_next[which] % variants.size()]
+	_sound_next[which] += 1
+	if DisplayServer.get_name() != "headless":
+		voice.play()
+
 func _feedback(event: Dictionary, own: bool) -> void:
 	if own:
-		if DisplayServer.get_name() != "headless":
-			_audio.stream = _sounds[event["weapon"]]
-			_audio.play()
+		_play_weapon_sound(event["weapon"])
 		if not link.remote_ready or link.is_host:
 			_show_hit(event["target"])
 	if event["weapon"] == Fighter.KNIFE:
@@ -607,9 +618,15 @@ func _update_ammo() -> void:
 		hud.ammo_label.text = info
 
 func _build_presentation() -> void:
-	_audio = AudioStreamPlayer.new()
-	add_child(_audio)
-	_sounds = [_weapon_sound(Fighter.PISTOL), _weapon_sound(Fighter.RIFLE), _weapon_sound(Fighter.KNIFE)]
+	_sounds = [
+		[preload("res://audio/usp_s_fire_01.wav"), preload("res://audio/usp_s_fire_02.wav"), preload("res://audio/usp_s_fire_03.wav")],
+		[preload("res://audio/ak47_fire_01.wav"), preload("res://audio/ak47_fire_02.wav"), preload("res://audio/ak47_fire_03.wav")],
+		[_knife_sound()],
+	]
+	for index in 10:
+		var voice := AudioStreamPlayer.new()
+		add_child(voice)
+		_audio.append(voice)
 	_viewmodel = VmRig.new()
 	camera.add_child(_viewmodel)
 	var glow := _material(Color("#f9d38d"), true)
@@ -689,26 +706,20 @@ func _solid(parent: Node3D, size: Vector3, location: Vector3, material: Material
 	parent.add_child(instance)
 	return instance
 
-func _weapon_sound(which: int) -> AudioStreamWAV:
+func _knife_sound() -> AudioStreamWAV:
 	var sound := AudioStreamWAV.new()
 	sound.format = AudioStreamWAV.FORMAT_16_BITS
 	sound.mix_rate = 22050
 	var samples := PackedByteArray()
-	var count: int = [3400, 4400, 3000][which]
+	var count := 3000
 	samples.resize(count * 2)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 9181 + which
+	rng.seed = 9183
 	var low := 0.0
 	for index in count:
-		var t := float(index) / 22050.0
 		var noise := rng.randf_range(-1, 1)
 		low = lerpf(low, noise, 0.19)
-		var value: float
-		if which == Fighter.KNIFE:
-			value = low * 0.7 * pow(sin(PI * index / float(count)), 2.0)
-		else:
-			var kick := sin(TAU * (110.0 if which == Fighter.PISTOL else 77.0) * t) * exp(-t * 39.0)
-			value = low * 0.55 * exp(-t * 28) + noise * 0.36 * exp(-t * 105) + kick * 0.40
+		var value := low * 0.7 * pow(sin(PI * index / float(count)), 2.0)
 		samples.encode_s16(index * 2, roundi(clampf(value, -0.95, 0.95) * 32767.0))
 	sound.data = samples
 	return sound
