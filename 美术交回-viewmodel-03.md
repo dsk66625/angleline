@@ -53,3 +53,12 @@ SELF_TEST PASS（数值与基线逐字一致）/ WEAPON_CHECK errors=0 / KZ_CHEC
 - **修正**（`art/maps` @ `94aa04a`）：刃剖面按 idle 参考逐点重描——旧剖面弯向反（先平后陡、尖向下扎、凹口朝左上）；新剖面刃根陡下、向左放平、尖回勾向拳、凹口朝右上；刃面加宽至参考比例、整体 1.3 放大；`BASE_POS` 刀 y -0.11→-0.02 抬高取景，刃尖留在画面内左下。
 - **目视**（`vm-views-17c.log`）：稳态 `vm-knife-settle.png`/`vm-knife-idle2.png` 与 idle 参考结构比例一致；检视绕环双翻、挥刀扫、部署翻转入握均连贯，刃尖不出画。
 - **回归**：SELF_TEST PASS / WEAPON_CHECK 0 / KZ_CHECK 0 / VM_LAND 1.6mm（`self-test-knife3.log` 等）。
+
+## 用户复核修正（2026-11-20 第三轮：正常持刀姿态）
+
+- **用户反馈**：`knife-idle-1.jpg` 仍是检视姿势；正常持刀=刀平放在右手外侧、爪尖向前。
+- **定版参考**：`ref-cs2/knife-idle-8.jpg`（Hotspawn《CS2 Knife Animations》爪子刀视频封面 https://i.ytimg.com/vi/n_OfThMopxA/maxresdefault.jpg ，视频 https://www.youtube.com/watch?v=n_OfThMopxA ，文章 https://www.hotspawn.com/counter-strike/news/all-cs2-knife-animations ）。柄横在掌心朝前左、指环在腕侧、刃自柄前顶向前上弧起、爪尖朝前、凹口朝后朝柄。`knife-idle-7.png` 另作刃形侧视参考（来源 http://i1.hdslb.com/bfs/archive/9ef8b45a21f5d128fc1d30beb2b4ef856f7d9c16.png ）。
+- **重做**（`art/maps` @ `bf7e344`）：握轴改前后向（`fwd=(-0.75,0.10,-0.65)`），指根相位 0.15 使腕部水平向后、衣袖伸向右下；刃剖面在"柄轴×竖直"平面内弯弧（不再对镜头宽面），刃根陡起、向爪尖放平、凹口朝后朝柄，尺寸按参考刃:拳比例（0.60）；`BASE_POS` 刀 (0.03,-0.03,-0.26)、`BASE_ROT` 刀偏航 0.15。
+- **过程教训**：`wrap_dir` 与握轴共线会导致求解退化（18a 手腕朝天）；弯弧方向须落在能被镜头读到的平面，全进景深就成针（18d/18e 返工）。
+- **目视**（`vm-views-18g.log`）：稳态 `vm-knife-settle.png`/`vm-knife-idle2.png` 与 `knife-idle-8.jpg` 结构一致——横柄、腕侧环、爪向前上弯、凹口朝柄、袖向右下；检视绕环翻、挥刀扫、部署翻转入握均连贯。
+- **回归**：SELF_TEST PASS / WEAPON_CHECK 0 / KZ_CHECK 0 / VM_LAND 1.6mm（`self-test-knife4.log` 等）。
