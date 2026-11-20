@@ -187,26 +187,24 @@ static func build_pistol(mats: Dictionary, hands := true) -> Node3D:
 static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	var root := Node3D.new()
 	root.name = "KnifeKarambit"
-	# CS2 reverse grip: palm / thumb side toward the camera, ring buried in the
-	# fist at the index loop, handle exposed only below the pinky, blade hook
-	# authored in the screen plane so its broad face always reads.
-	var a0 := Vector3(-0.5, -0.75, 0.42).normalized()
-	var yc := Vector3(0.66, -0.155, -0.705)
-	yc = (yc - a0 * yc.dot(a0)).normalized()
-	var zc := a0.cross(yc).normalized()
-	var basis := Basis(a0, yc, zc)
-	var handle_center := a0 * 0.0075
-	var palm_dir := -yc
-	var palm_center := handle_center - palm_dir * 0.027
-	var holder_tf := Transform3D(basis, palm_center)
+	# CS2 reverse grip, solved with the same cylinder wrap as the guns: the fist
+	# closes around the slim handle, palm / thumb side faces the camera, the
+	# index loops the pommel ring, and the blade hook leaves the fist below the
+	# pinky in the screen plane so its broad face always reads.
+	# Confirmed default hold (idle-video-2.png, Hotspawn karambit video 6.0s):
+	# handle across the palm pointing RIGHT, ring at the left/index end, claw
+	# on the OUTER right side of the fist, concave edge down-left, tip
+	# forward-right-down.
+	var fwd := Vector3(0.82, -0.30, -0.55).normalized()
+	var side := fwd.cross(Vector3.UP).normalized()
+	var solved := VmHands.wrap_pose(Vector3.ZERO, -fwd, -(Vector3.UP + side), -side, 0.0115, 0.15)
+	var kpose: Dictionary = solved["pose"].duplicate()
+	kpose["index"] = Vector2(kpose["index"].x, kpose["index"].y + 0.10)
+	kpose["thumb"] = Vector2(0.55, 0.60)
 	var holder: Node3D
-	var fist := VmHands.wrap_pose(Vector3.ZERO, Vector3(1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, -1), 0.014, 0.5)
-	var kpose: Dictionary = fist["pose"].duplicate()
-	kpose["index"] = Vector2(1.0, 1.25)
 	if hands:
-		var rig := VmHands.build(mats, VmHands.RIGHT, kpose, {"middle": 1, "ring": 1, "pinky": 1}, true, fist["dip"])
-		rig["root"].transform = holder_tf
-		rig["root"].set_meta("home", holder_tf)
+		var rig := VmHands.build(mats, VmHands.RIGHT, kpose, {"middle": 1, "ring": 1, "pinky": 1}, true, solved["dip"], 1.15, 0.34)
+		VmHands.place(rig, solved)
 		rig["root"].name = "HandFire"
 		rig["rest_pose"] = kpose
 		root.add_child(rig["root"])
@@ -215,33 +213,56 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	else:
 		holder = Node3D.new()
 		holder.name = "HandFire"
-		holder.transform = holder_tf
-		holder.set_meta("home", holder_tf)
+		holder.transform = Transform3D(solved["basis"], solved["origin"])
+		holder.set_meta("home", holder.transform)
 		root.add_child(holder)
-	# Handle + ring in hand-local space (along the curl axis, palm-side offset).
+	# Glove fist shell: one mass around the wrap so the half-wrap fingers read
+	# as a closed gloved fist; handle and ring stay buried, ridges show palm-side.
+	var shell := {}
+	VmGeo.bevel(shell, VmGeo.MATTE, VmHands.GLOVE, Vector3(0.078, 0.050, 0.062), Vector3(0, -0.016, -0.058), Vector3(0.15, 0, 0), 0.012)
+	var shell_node := VmGeo.merge(shell, mats)
+	shell_node.transform = Transform3D(solved["basis"], solved["origin"])
+	holder.add_child(shell_node)
+	# Ring loops the index proximal phalanx; the handle runs through the fist
+	# and shows only a stub below the pinky, joined to the ring by a pommel neck.
+	var mcp: Vector3 = solved["origin"] + solved["basis"] * Vector3(0.026, 0.002, VmHands.KNUCKLE_Z)
+	var prox: Vector3 = solved["basis"] * (Basis.from_euler(Vector3(-kpose["index"].x, 0, 0)) * Vector3(0, 0, -1))
+	var ring_center: Vector3 = mcp + prox * 0.008 - solved["basis"].y * 0.012 - fwd * 0.020
 	var knife := {}
-	var handle := {}
-	VmGeo.bevel(handle, VmGeo.MATTE, POLYMER, Vector3(0.028, 0.028, 0.065), Vector3(0.0075, 0, 0), Vector3(0, PI * 0.5, 0), 0.008)
-	for i in 3:
-		VmGeo.cyl(handle, VmGeo.MATTE, STEEL_DARK, 0.006, 0.026, Vector3(-0.004 + i * 0.016, 0.012, 0), Vector3(0, 0, PI * 0.5), 8)
-	VmGeo.torus(handle, VmGeo.METAL, BLADE, 0.019, 0.004, Vector3(-0.020, 0, 0), Vector3(0, 0, PI * 0.5))
-	VmHands._bake_parts(knife, handle, Transform3D(Basis.IDENTITY, Vector3(0, -0.027, 0)))
-	# Blade in weapon-local screen plane, then into hand-local space.
+	var ycol := (Vector3.UP - fwd * fwd.dot(Vector3.UP)).normalized()
+	var hb := Basis(ycol.cross(fwd), ycol, fwd)
+	VmGeo.bevel(knife, VmGeo.MATTE, POLYMER, Vector3(0.020, 0.020, 0.205), fwd * 0.0375, hb.get_euler(), 0.006)
+	var top: Vector3 = -fwd * 0.065
+	var sz := (ring_center - top).normalized()
+	var sx := sz.cross(Vector3(0, 0, 1))
+	if sx.length() < 0.1:
+		sx = sz.cross(Vector3(1, 0, 0))
+	sx = sx.normalized()
+	var sb := Basis(sx, sz.cross(sx), sz)
+	VmGeo.bevel(knife, VmGeo.MATTE, POLYMER, Vector3(0.016, 0.016, (ring_center - top).length() + 0.010), (top + ring_center) * 0.5, sb.get_euler(), 0.005)
+	var ry := prox
+	var rx := ry.cross(Vector3(0, 0, 1))
+	if rx.length() < 0.1:
+		rx = ry.cross(Vector3(1, 0, 0))
+	rx = rx.normalized()
+	var rb := Basis(rx, ry, rx.cross(ry))
+	VmGeo.torus(knife, VmGeo.METAL, STEEL, 0.0115, 0.0028, ring_center, rb.get_euler())
+	# Claw as a crescent off the front-top of the handle: root steep, leveling
+	# to a forward-up tip, concave edge down-left toward the ring (matches
+	# idle-video-2.png: blade on the outer right of the fist).
+	# Claw drawn in the screen plane off the handle's right end: a shallow
+	# crescent up-right with the concave edge down toward the fist, so it reads
+	# exactly like idle-video-2.png instead of vanishing behind the hand.
 	var blade := {}
-	# Thick-curve profile: spine chain + parallel offset edge chain (simple
-	# polygon, so ear-clipping always caps it).
 	var profile := PackedVector2Array([
-		Vector2(-0.0200, -0.0280), Vector2(-0.0650, -0.0380), Vector2(-0.1050, -0.0520),
-		Vector2(-0.1350, -0.0700), Vector2(-0.1550, -0.0880), Vector2(-0.1700, -0.1050),
-		Vector2(-0.1632, -0.0654), Vector2(-0.1432, -0.0474), Vector2(-0.1132, -0.0294),
-		Vector2(-0.0732, -0.0154), Vector2(-0.0282, -0.0054)])
-	var widths := PackedFloat32Array([0.0035, 0.0035, 0.0032, 0.0026, 0.0016, 0.0005, 0.0016, 0.0026, 0.0032, 0.0035, 0.0035])
-	VmGeo.extrude_z_taper(blade, VmGeo.METAL, BLADE, profile, widths, Vector3(0, 0, -0.020))
-	var to_holder := Transform3D(basis.inverse(), -(basis.inverse() * palm_center))
-	VmHands._bake_parts(knife, blade, to_holder)
-	var pivot := Vector3(-0.020, -0.027, 0)
-	var knife_node := VmGeo.pivot_node(knife, mats, pivot, "Knife")
-	holder.add_child(knife_node)
+		Vector2(0.0, 0.0), Vector2(0.030, 0.012), Vector2(0.060, 0.024), Vector2(0.082, 0.030),
+		Vector2(0.078, 0.016), Vector2(0.056, 0.010), Vector2(0.026, -0.002), Vector2(0.004, -0.014)])
+	var widths := PackedFloat32Array([0.0035, 0.0032, 0.0028, 0.0008, 0.0016, 0.0024, 0.0030, 0.0035])
+	VmGeo.extrude_z_taper(blade, VmGeo.METAL, BLADE, profile, widths, Vector3.ZERO)
+	VmHands._bake_parts(knife, blade, Transform3D(Basis.IDENTITY, fwd * 0.14 + ycol * 0.004))
+	var knife_node := VmGeo.pivot_node(knife, mats, ring_center, "Knife")
+	knife_node.set_meta("spin_axis", prox)
+	root.add_child(knife_node)
 	root.set_meta("muzzle", Vector3.ZERO)
 	return root
 
