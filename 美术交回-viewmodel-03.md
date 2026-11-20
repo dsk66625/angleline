@@ -62,3 +62,11 @@ SELF_TEST PASS（数值与基线逐字一致）/ WEAPON_CHECK errors=0 / KZ_CHEC
 - **过程教训**：`wrap_dir` 与握轴共线会导致求解退化（18a 手腕朝天）；弯弧方向须落在能被镜头读到的平面，全进景深就成针（18d/18e 返工）。
 - **目视**（`vm-views-18g.log`）：稳态 `vm-knife-settle.png`/`vm-knife-idle2.png` 与 `knife-idle-8.jpg` 结构一致——横柄、腕侧环、爪向前上弯、凹口朝柄、袖向右下；检视绕环翻、挥刀扫、部署翻转入握均连贯。
 - **回归**：SELF_TEST PASS / WEAPON_CHECK 0 / KZ_CHECK 0 / VM_LAND 1.6mm（`self-test-knife4.log` 等）。
+
+## 用户确认参考后的定版（2026-11-20 第四轮）
+
+- **过程**：用户先否掉全部候选（含 `knife-idle-8.jpg`），要求查清姿势。改为在 Hotspawn 爪子刀动画视频内定点截帧（浏览器视频控制），候选 G/H 交用户选择；**用户确认 H（`idle-video-2.png`，视频 6.0s）为正确持刀**。
+- **定版参考**：`ref-cs2/idle-video-2.png`（https://www.youtube.com/watch?v=n_OfThMopxA 6.0s）：柄横在拳心朝右、指环在拳左（食指根/腕侧）、刃在右手外侧、凹口朝左下、爪尖朝右前下。
+- **实现**（`art/maps` @ `a64618e`）：握轴 `fwd=(0.82,-0.30,-0.55)` 朝右前下，指根相位 0.15；刃在"柄轴×竖直"平面内自柄前顶向右下弯、凹口朝左下、爪尖朝右前下，刃:拳比例 0.75；指环挪向腕侧并改深色钢；取景 `BASE_POS` 刀 (0.11,-0.08,-0.20)、`BASE_ROT` 刀零。
+- **目视**（`vm-views-19f.log`，另放大 `art-qa/knife-zoom.png` 核对）：稳态与确认帧结构一致——横柄、环在左、刃在右手外侧向右下、凹口朝左、袖向右下；检视绕环翻、挥刀扫、部署翻转入握连贯。
+- **回归**：SELF_TEST PASS / WEAPON_CHECK 0 / KZ_CHECK 0 / VM_LAND 1.6mm（`self-test-knife5.log` 等）。
