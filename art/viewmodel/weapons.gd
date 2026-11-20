@@ -245,15 +245,21 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	var rb := Basis(rx, ry, rx.cross(ry))
 	VmGeo.torus(knife, VmGeo.METAL, BLADE, 0.0115, 0.0028, ring_center, rb.get_euler())
 	# Blade hook in the screen plane, rooted at the handle stub below the fist.
+	# Profile traced from the CS2 idle hold (knife-idle-1.jpg): root dives steep,
+	# the claw levels out to the left and the tip hooks back toward the fist
+	# (concave side up-right). NOT the inspect pose, which hooks the other way.
 	var blade := {}
 	var profile := PackedVector2Array([
-		Vector2(-0.0200, -0.0280), Vector2(-0.0650, -0.0380), Vector2(-0.1050, -0.0520),
-		Vector2(-0.1350, -0.0700), Vector2(-0.1550, -0.0880), Vector2(-0.1700, -0.1050),
-		Vector2(-0.1601, -0.0476), Vector2(-0.1379, -0.0291), Vector2(-0.1034, -0.0111),
-		Vector2(-0.0589, 0.0011), Vector2(-0.0116, 0.0093)])
-	var widths := PackedFloat32Array([0.0035, 0.0035, 0.0032, 0.0026, 0.0016, 0.0005, 0.0016, 0.0026, 0.0032, 0.0035, 0.0035])
-	var off: Vector3 = up * -0.046 - Vector3(profile[0].x, profile[0].y, 0)
-	VmGeo.extrude_z_taper(blade, VmGeo.METAL, BLADE, profile, widths, off)
+		Vector2(0.0, 0.0), Vector2(-0.0338, -0.0405), Vector2(-0.0698, -0.0720),
+		Vector2(-0.1058, -0.0945), Vector2(-0.1418, -0.1080),
+		Vector2(-0.1215, -0.0756), Vector2(-0.0855, -0.0500),
+		Vector2(-0.0455, -0.0275), Vector2(-0.0176, 0.0), Vector2(0.0203, 0.0365)])
+	var widths := PackedFloat32Array([0.0035, 0.0032, 0.0028, 0.0022, 0.0006, 0.0012, 0.0022, 0.0028, 0.0032, 0.0035])
+	var scaled := PackedVector2Array()
+	for point in profile:
+		scaled.append(point * 1.3)
+	var off: Vector3 = up * -0.046 - Vector3(scaled[0].x, scaled[0].y, 0)
+	VmGeo.extrude_z_taper(blade, VmGeo.METAL, BLADE, scaled, widths, off)
 	VmHands._bake_parts(knife, blade, Transform3D.IDENTITY)
 	var knife_node := VmGeo.pivot_node(knife, mats, ring_center, "Knife")
 	knife_node.set_meta("spin_axis", prox)
