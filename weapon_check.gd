@@ -32,6 +32,7 @@ func _run() -> void:
 			await _measure(index, stance)
 	await _counter_shot()
 	await _melee()
+	await _auto_reload_presentation()
 	for problem in errors:
 		push_error(problem)
 	print("WEAPON_CHECK errors=", errors.size())
@@ -173,6 +174,20 @@ func _melee() -> void:
 	_left_click()
 	await _ticks(2)
 	_expect(player.weapon == 0 and player.rounds[0] == original_ammo[0] - 1, "Pistol did not fire after switching back from knife")
+
+
+func _auto_reload_presentation() -> void:
+	player.reset_equipment()
+	_tap_key(KEY_1)
+	await _ticks(64)
+	player.rounds[TrialFighter.RIFLE] = 1
+	_left_click()
+	await _ticks(8) # HUD refreshes at 20 Hz; the animation starts on the first render frame.
+	_expect(player.rounds[TrialFighter.RIFLE] == 0 and player.reloading > 0.0,
+		"Production input did not trigger automatic reload")
+	_expect(game._viewmodel._state == "reload", "Automatic reload did not start the viewmodel animation")
+	_expect(game.hud.ammo_label.text.contains("换弹"), "Automatic reload did not reach the HUD")
+	player.reset_equipment()
 
 
 func _expect(passed: bool, message: String) -> void:

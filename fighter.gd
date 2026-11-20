@@ -7,6 +7,7 @@ enum { PISTOL, RIFLE, KNIFE }
 const RUN_SPEED := [240.0, 215.0, 250.0]
 const CAPACITY := [13, 30]
 const FIRE_CYCLE := [0.15, RifleRecoil.CYCLE]
+const RELOAD_DURATION := [1.55, 2.10]
 const KNIFE_REACH := 48.0 * UNIT
 const KNIFE_CYCLE := 0.4
 const HULL_WIDTH := 32.0 * UNIT
@@ -217,8 +218,9 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		reloading = maxf(0.0, reloading - dt)
 		if reloading == 0.0:
 			rounds[weapon] = CAPACITY[weapon]
-	if bool(command.get("reload", false)) and reloading == 0.0 and rounds[weapon] < CAPACITY[weapon]:
-		reloading = 1.55 if weapon == PISTOL else 2.10
+	var manual_reload: bool = bool(command.get("reload", false)) and rounds[weapon] < CAPACITY[weapon]
+	if reloading == 0.0 and (manual_reload or rounds[weapon] <= 0):
+		reloading = RELOAD_DURATION[weapon]
 
 	if not wants_attack or cooldown > 0.00001 or reloading > 0.0 or rounds[weapon] <= 0:
 		return {}
@@ -249,6 +251,8 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		recoil += Vector2(drift, 1.45)
 	var direction_of_shot := look_direction(yaw + deg_to_rad(shot_recoil.x + offset.x),
 		pitch + deg_to_rad(shot_recoil.y + offset.y))
+	if rounds[weapon] == 0:
+		reloading = RELOAD_DURATION[weapon]
 	return {"origin": eye_position(), "direction": direction_of_shot, "weapon": weapon, "shots": shots}
 
 func _recover_accuracy(dt: float) -> void:
