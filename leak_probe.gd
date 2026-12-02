@@ -24,6 +24,19 @@ func _run() -> void:
 	match mode:
 		"menu":
 			pass
+		"bot":
+			game._start_bot_duel(1)
+			game._play_weapon_sound(Game.Fighter.RIFLE)
+			game._play_hit_sound(Game.Fighter.HIT_HEAD)
+			game._play_motion_sound(0, true, game.local_player.global_position)
+			game._play_motion_sound(Game.LAND_SOUND, false, game.remote_player.global_position)
+			await physics_frame
+			if DisplayServer.get_name() != "headless":
+				if not (game._audio[0].has_stream_playback() and game._hit_audio.has_stream_playback()
+						and game._local_motion.has_stream_playback() and game._opponent_audio[0].has_stream_playback()):
+					_fail("expected active weapon, hit, local step and spatial landing voices at quit")
+					return
+				print("LEAK_ACTIVE weapon=1 headshot=1 local_step=1 spatial_landing=1")
 		"range", "roundtrip":
 			game._resume(false)
 			if not game.active_play or game.hud._center.is_visible_in_tree():

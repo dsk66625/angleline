@@ -1,6 +1,7 @@
 """Check Godot's verbose shutdown logs, including GL on a private Windows desktop."""
 
 import argparse
+from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
 import os
@@ -38,6 +39,34 @@ class ProcessInfo(ctypes.Structure):
         ("process", wintypes.HANDLE), ("thread", wintypes.HANDLE),
         ("pid", wintypes.DWORD), ("tid", wintypes.DWORD),
     ]
+
+
+@contextmanager
+def graphics_slot():
+    """Share one GPU slot with other Angleline graphical QA in this Windows session."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.ReleaseMutex.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    mutex = kernel.CreateMutexW(None, False, r"Local\AnglelineGraphicsQA")
+    if not mutex:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        # Windows releases ownership even if a previous QA process crashed.
+        result = kernel.WaitForSingleObject(mutex, 300_000)
+        if result == 258:
+            raise TimeoutError("the graphical QA slot remained busy for 5 minutes")
+        if result not in (0, 0x80):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            kernel.ReleaseMutex(mutex)
+    finally:
+        kernel.CloseHandle(mutex)
 
 
 def run_private_desktop(command, env, log, timeout):
@@ -107,16 +136,17 @@ def run_private_desktop(command, env, log, timeout):
         close_desktop(desktop)
 
 
-def check(engine, output, label, arguments, marker, graphical=False):
+def check(engine, output, label, arguments, marker, graphical=False, pack=None):
     path = output / f"{label}.log"
     display = ["--rendering-method", "gl_compatibility"] if graphical else ["--headless"]
-    command = [str(engine), "--verbose", *display, "--audio-driver", "Dummy",
-               "--path", str(ROOT), *arguments]
+    project = ["--main-pack", str(pack)] if pack else ["--path", str(ROOT)]
+    command = [str(engine), "--verbose", *display, "--audio-driver", "Dummy", *project, *arguments]
     with tempfile.TemporaryDirectory(prefix=label + "-", dir=output) as profile, path.open("wb") as log:
         env = dict(os.environ, APPDATA=profile, LOCALAPPDATA=profile, TEMP=profile, TMP=profile,
                    XDG_DATA_HOME=profile, XDG_CONFIG_HOME=profile, XDG_CACHE_HOME=profile)
         if graphical:
-            status = run_private_desktop(command, env, log, 90)
+            with graphics_slot():
+                status = run_private_desktop(command, env, log, 90)
         else:
             status = subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, timeout=90,
@@ -140,6 +170,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", type=Path, default=ENGINE, help="path to the Godot engine executable")
     parser.add_argument("--out", type=Path, default=ROOT / ".toolchain/leak-qa", help="directory for raw logs")
+    parser.add_argument("--main-pack", type=Path, help="exercise the extracted release PCK using the external probe")
     parser.add_argument("--gl", action=argparse.BooleanOptionalAction, default=os.name == "nt",
                         help="include private desktop GL probes (default on Windows)")
     parser.add_argument("--bench", action="store_true", help="also verify the 1920x1080 private desktop GL benchmark")
@@ -149,17 +180,19 @@ def main():
     if args.bench and not args.gl:
         parser.error("--bench requires --gl")
     engine = args.godot.resolve(strict=True)
+    pack = args.main_pack.resolve(strict=True) if args.main_pack else None
     output = args.out.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    if not (ROOT / ".godot/global_script_class_cache.cfg").is_file():
+    if not pack and not (ROOT / ".godot/global_script_class_cache.cfg").is_file():
         if not check(engine, output, "import", ["--import"], "Godot Engine"):
             return 1
 
     cases = [("headless-self-test", ["--fixed-fps", "128", "--", "--self-test"], "SELF_TEST PASS", False)]
     for graphical in ([False, True] if args.gl else [False]):
         renderer = "gl" if graphical else "headless"
-        for mode in (["menu", "range", "roundtrip"] if graphical else ["roundtrip"]):
-            args_gd = ["--fixed-fps", "128", "--script", "res://leak_probe.gd", "--", "--probe=" + mode]
+        for mode in (["menu", "range", "roundtrip", "bot"] if graphical else ["roundtrip", "bot"]):
+            probe = str(ROOT / "leak_probe.gd") if pack else "res://leak_probe.gd"
+            args_gd = ["--fixed-fps", "128", "--script", probe, "--", "--probe=" + mode]
             marker = "LEAK_PROBE PASS mode=" + mode + (" cycles=3" if mode == "roundtrip" else "")
             cases.append((renderer + "-" + mode, args_gd, marker, graphical))
     if args.bench:
@@ -168,7 +201,7 @@ def main():
     failed = []
     for label, arguments, marker, graphical in cases:
         try:
-            if check(engine, output, label, arguments, marker, graphical):
+            if check(engine, output, label, arguments, marker, graphical, pack):
                 continue
         except (OSError, subprocess.SubprocessError) as error:
             print(f"FAIL {label}: {error}", flush=True)

@@ -2,7 +2,7 @@ extends SceneTree
 ## godot --headless --path . --fixed-fps 128 --script res://combat_feedback_check.gd
 
 const Game = preload("res://main.gd")
-const AudioCheck = preload("res://audio_check.gd")
+const AudioCheck = preload("audio_check.gd")
 const Fighter = preload("res://fighter.gd")
 const DT := 1.0 / 128.0
 

@@ -7,6 +7,8 @@ signal host_requested(port: int)
 signal join_requested(address: String, port: int)
 signal leave_requested
 signal rematch_requested
+signal bot_requested(difficulty: int)
+signal bot_exit_requested
 signal reset_requested
 signal quit_requested
 
@@ -53,6 +55,14 @@ var _play_button: Button
 var _reset_button: Button
 var _duel_page: VBoxContainer
 var _duel_tab: Button
+var _lan_section: VBoxContainer
+var _bot_section: VBoxContainer
+var _bot_title: Label
+var _bot_active := false
+var bot_difficulty: OptionButton
+var bot_start: Button
+var bot_stop: Button
+var bot_rematch: Button
 var _connect_form: VBoxContainer
 var _room_details: VBoxContainer
 var _room_endpoint: Label
@@ -321,7 +331,7 @@ func _build_pause() -> void:
 	var group := ButtonGroup.new()
 	_general_tab = _button(tabs, "常规设置", _select_page.bind(Page.GENERAL))
 	_crosshair_tab = _button(tabs, "准星设置", _select_page.bind(Page.CROSSHAIR))
-	_duel_tab = _button(tabs, "双人对战", _select_page.bind(Page.DUEL))
+	_duel_tab = _button(tabs, "对战与陪练", _select_page.bind(Page.DUEL))
 	for tab in [_general_tab, _crosshair_tab, _duel_tab]:
 		tab.toggle_mode = true
 		tab.button_group = group
@@ -422,12 +432,15 @@ func _build_duel_page(body: Container) -> void:
 	_duel_page = VBoxContainer.new()
 	_duel_page.add_theme_constant_override("separation", 10)
 	body.add_child(_duel_page)
-	_duel_page.add_child(_label("D/01   ·   局域网 1 对 1", 23, PAPER))
-	_duel_page.add_child(_label("两人就位后自动开赛，先赢 5 回合获胜。", 15, MUTED))
+	_lan_section = VBoxContainer.new()
+	_lan_section.add_theme_constant_override("separation", 10)
+	_duel_page.add_child(_lan_section)
+	_lan_section.add_child(_label("D/01   ·   局域网 1 对 1", 23, PAPER))
+	_lan_section.add_child(_label("两人就位后自动开赛，先赢 5 回合获胜。", 15, MUTED))
 
 	_connect_form = VBoxContainer.new()
 	_connect_form.add_theme_constant_override("separation", 8)
-	_duel_page.add_child(_connect_form)
+	_lan_section.add_child(_connect_form)
 	var form := GridContainer.new()
 	form.columns = 2
 	form.add_theme_constant_override("h_separation", 12)
@@ -452,7 +465,7 @@ func _build_duel_page(body: Container) -> void:
 
 	_room_details = VBoxContainer.new()
 	_room_details.add_theme_constant_override("separation", 8)
-	_duel_page.add_child(_room_details)
+	_lan_section.add_child(_room_details)
 	_room_endpoint = _label("", 16, PAPER)
 	_room_endpoint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	_room_details.add_child(_room_endpoint)
@@ -479,7 +492,41 @@ func _build_duel_page(body: Container) -> void:
 
 	_connection = _label("请在同一局域网使用相同版本和端口。", 14, MUTED)
 	_connection.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_duel_page.add_child(_connection)
+	_lan_section.add_child(_connection)
+	_bot_section = VBoxContainer.new()
+	_bot_section.add_theme_constant_override("separation", 8)
+	_duel_page.add_child(_bot_section)
+	_bot_section.add_child(HSeparator.new())
+	_bot_title = _label("单人折廊陪练", 20, PAPER)
+	_bot_section.add_child(_bot_title)
+	var bot_actions := HBoxContainer.new()
+	_bot_section.add_child(bot_actions)
+	bot_difficulty = OptionButton.new()
+	for title in ["入门", "标准", "困难"]:
+		bot_difficulty.add_item(title)
+	bot_difficulty.select(1)
+	bot_difficulty.tooltip_text = "陪练难度"
+	bot_actions.add_child(bot_difficulty)
+	bot_start = _button(bot_actions, "开始陪练", func() -> void:
+		if _apply_edits():
+			bot_requested.emit(bot_difficulty.selected))
+	bot_rematch = _button(bot_actions, "再来一局", func() -> void: rematch_requested.emit())
+	bot_stop = _button(bot_actions, "退出陪练", func() -> void: bot_exit_requested.emit())
+	bot_rematch.hide()
+	bot_stop.hide()
+
+func set_bot_mode(difficulty: int) -> void:
+	_bot_active = difficulty >= 0
+	_lan_section.visible = not _bot_active
+	bot_difficulty.visible = not _bot_active
+	bot_start.visible = not _bot_active
+	bot_stop.visible = _bot_active
+	bot_rematch.hide()
+	_reset_button.visible = not _bot_active
+	_play_button.text = "返回陪练" if _bot_active else "进入练习"
+	_keys.text = "WASD 移动 · 1 / 2 / 3 切换武器 · R 换弹 · Esc 暂停陪练" if _bot_active else PRACTICE_KEYS
+	status_label.text = "单人 AI 陪练  ·  " + bot_difficulty.get_item_text(difficulty) if _bot_active else "离线练习"
+	_bot_title.text = status_label.text if _bot_active else "单人折廊陪练"
 
 func _request_host() -> void:
 	if _apply_edits():
@@ -517,6 +564,7 @@ func set_room(active: bool, hosting: bool, ready: bool, address: String, port: i
 		_list_host_addresses()
 	_room_active = active
 	_hosting = active and hosting
+	_bot_section.visible = not active
 	_connect_form.visible = not active
 	_room_details.visible = active
 	_host_addresses.visible = _hosting
@@ -555,7 +603,14 @@ func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 		result += "   ·   %d 秒后开局" % state["remaining"]
 	elif phase == "finished":
 		result = "对局胜利" if winner == local_slot else "对局落败"
-		result += "   ·   Esc 打开房间重赛" if is_host else "   ·   等待房主重赛"
+		if _bot_active:
+			_bot_title.text = "%s   ·   %s  %d — %d" % [status_label.text, result, score[local_slot], score[1 - local_slot]]
+			result += "   ·   Esc 再来一局"
+		else:
+			result += "   ·   Esc 打开房间重赛" if is_host else "   ·   等待房主重赛"
+	if _bot_active and phase != "finished":
+		_bot_title.text = status_label.text
+	bot_rematch.visible = _bot_active and phase == "finished"
 	_round_result.text = result
 	_round_result.visible = not result.is_empty()
 	_room_result.visible = phase == "finished"
@@ -724,6 +779,9 @@ func _update_preview() -> void:
 	_preview.apply_style(_edited_style())
 
 func dismiss_crosshair_popup() -> bool:
+	if bot_difficulty.get_popup().visible:
+		bot_difficulty.get_popup().hide()
+		return true
 	if _interface_list.get_popup().visible:
 		_interface_list.get_popup().hide()
 		return true
@@ -825,7 +883,7 @@ func _apply_edits() -> bool:
 	return true
 
 func show_menu(visible_menu: bool) -> void:
-	if visible_menu and _room_active:
+	if visible_menu and (_room_active or _bot_active):
 		_select_page(Page.DUEL)
 	_center.visible = visible_menu
 	_veil.visible = visible_menu

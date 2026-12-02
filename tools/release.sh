@@ -41,38 +41,88 @@ run_logged() {
   fi
 }
 
-gate() {
+gate() (
   local name="$1" marker="$2"
   shift 2
+  local profile="$APPDATA/$name"
+  mkdir -p "$profile"
+  export APPDATA="$profile" LOCALAPPDATA="$profile" TMP="$profile" TEMP="$profile"
   run_logged "$name" "$@"
   local result
   result="$(grep -m1 -E "$marker" "$QA/$name.log")" || fail "缺少 $marker ($name)" "$QA/$name.log"
   echo "[release] $name  $result"
+)
+
+# 同一批最多三个无窗口检查。失败也收齐本批的退出码，避免导出和后台检查重叠。
+gate_pids=()
+duel_pid=''
+wait_gates() {
+  local pid failed=0
+  for pid in "${gate_pids[@]}"; do
+    wait "$pid" || failed=1
+  done
+  gate_pids=()
+  return "$failed"
 }
 
-# 四项门禁各执行两次。用源码项目时驱动位于 res://，用成品时只从磁盘读测试驱动。
+queue_gate() {
+  local limit=3
+  [[ -z "$duel_pid" ]] || limit=2
+  gate "$@" &
+  gate_pids+=("$!")
+  if (( ${#gate_pids[@]} == limit )); then
+    wait_gates
+  fi
+}
+
+# 联机自检涉及同一房间的多个游戏实例，始终占用一路，另两路连续处理专项检查。
+start_duel_gate() {
+  local name="$1"
+  shift
+  gate "$name" 'DUEL_NETWORK_CHECK PASS' python "$ROOT/tools/check_duel.py" --out "$QA/$name" "$@" &
+  duel_pid=$!
+}
+
+wait_duel_gate() {
+  if [[ -n "$duel_pid" ]]; then
+    local status=0
+    wait "$duel_pid" || status=$?
+    duel_pid=''
+    return "$status"
+  fi
+}
+
+# 源码与内嵌 PCK 各跑一次。成品的测试驱动从磁盘读取，游戏资源从 PCK 读取。
 shared_gates() {
   local prefix="$1" driver="$2"
   shift 2
-  gate "${prefix}vm-action" '^VM_ACTION_CHECK errors=0' "$@" --script "${driver}vm_action_check.gd"
-  gate "${prefix}recoil" '^RECOIL_CHECK shots=30 errors=0' "$@" --script "${driver}recoil_check.gd"
-  gate "${prefix}duel-geometry" '^DUEL_CHECK errors=0' "$@" --script "${driver}duel_check.gd"
-  gate "${prefix}fov" '^FOV_CHECK errors=0' "$@" --resolution 2560x1440 --script "${driver}fov_check.gd"
+  queue_gate "${prefix}duel-bot" '^DUEL_BOT_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}duel_bot_check.gd"
+  queue_gate "${prefix}combat-feedback" '^COMBAT_FEEDBACK_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}combat_feedback_check.gd"
+  queue_gate "${prefix}avatar" '^AVATAR_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}avatar_check.gd"
+  queue_gate "${prefix}vm-action" '^VM_ACTION_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}vm_action_check.gd"
+  queue_gate "${prefix}recoil" '^RECOIL_CHECK shots=30 errors=0[[:space:]]*$' "$@" --script "${driver}recoil_check.gd"
+  queue_gate "${prefix}duel-geometry" '^DUEL_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}duel_check.gd"
+  queue_gate "${prefix}fov" '^FOV_CHECK errors=0[[:space:]]*$' "$@" --resolution 2560x1440 --script "${driver}fov_check.gd"
+  queue_gate "${prefix}weapon" '^WEAPON_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}weapon_check.gd"
+  queue_gate "${prefix}kz" '^KZ_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}kz_check.gd"
+  queue_gate "${prefix}vm-land" '^VM_LAND landed=true max_per_tick_dy=' "$@" --script "${driver}vm_land.gd"
+  wait_gates
 }
 
+trap 'wait_gates || :; wait_duel_gate || :' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 echo "[release] === v$VER 发版流水线 $(date '+%F %T') ==="
 echo "[release] 1/5 源码 QA"
 run_logged import "$GODOT" --headless --path . --import
+start_duel_gate duel-source
 SOURCE=("$GODOT" --headless --path . --fixed-fps 128)
-gate self-test '^SELF_TEST PASS' "${SOURCE[@]}" -- --self-test
-gate weapon '^WEAPON_CHECK errors=0' "${SOURCE[@]}" --script res://weapon_check.gd
-gate auto-reload '^AUTO_RELOAD_CHECK errors=0' "${SOURCE[@]}" --script res://auto_reload_check.gd
-gate kz '^KZ_CHECK errors=0' "${SOURCE[@]}" --script res://kz_check.gd
-gate audio '^AUDIO_CHECK variants=6 voices=10 errors=0' "${SOURCE[@]}" --script res://audio_check.gd
+queue_gate self-test '^SELF_TEST PASS' "${SOURCE[@]}" -- --self-test
+queue_gate auto-reload '^AUTO_RELOAD_CHECK errors=0' "${SOURCE[@]}" --script res://auto_reload_check.gd
+queue_gate audio '^AUDIO_CHECK variants=6 voices=10 errors=0' "${SOURCE[@]}" --script res://audio_check.gd
 shared_gates '' res:// "${SOURCE[@]}"
-gate vm-land '^VM_LAND landed=true max_per_tick_dy=' "${SOURCE[@]}" --script res://vm_land.gd
+wait_duel_gate
 gate leaks '^LEAK_CHECK PASS' python tools/check_leaks.py --out "$QA/leaks"
-gate duel-source 'DUEL_NETWORK_CHECK PASS' python tools/check_duel.py --out "$QA/duel-source"
 
 echo "[release] 2/5 同步版本号"
 VERSION_FILES=(project.godot export_presets.cfg 试玩说明.txt)
@@ -84,9 +134,7 @@ restore_versions() {
 if [[ "$MODE" == --stage ]]; then
   BACKUP="$(mktemp -d "$QA/versions.XXXXXX")"
   cp -- "${VERSION_FILES[@]}" "$BACKUP/"
-  trap 'restore_versions || exit 1' EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  trap 'wait_gates || :; wait_duel_gate || :; restore_versions || exit 1' EXIT
 fi
 sed -i -E "s/^config\/version=\"[0-9.]+\"/config\/version=\"$VER\"/" project.godot
 sed -i -E "s/^(application\/(file|product)_version=\")[0-9.]+(\")/\1$VER.0\3/" export_presets.cfg
@@ -96,11 +144,7 @@ echo "[release] 3/5 导出并复检 Windows 成品"
 mkdir -p "$OUT"
 run_logged export "$GODOT" --headless --path . --export-release "Windows Desktop" "$EXE"
 [[ -s "$EXE" ]] || fail "导出产物为空" "$QA/export.log"
-gate packed-self-test '^SELF_TEST PASS' "$EXE" --headless --fixed-fps 128 -- --self-test
-gate packed-audio '^AUDIO_CHECK variants=6 voices=10 errors=0' "${SOURCE[@]}" --script res://audio_check.gd -- "--pack=$EXE"
-grep -Eq '^AUDIO_PACK .*mounted=true' "$QA/packed-audio.log" || fail "枪声资源包挂载失败" "$QA/packed-audio.log"
-gate packed-auto-reload '^AUTO_RELOAD_CHECK errors=0' "${SOURCE[@]}" --script res://auto_reload_check.gd -- "--pack=$EXE"
-grep -q '^AUTO_RELOAD_PACK mounted=true' "$QA/packed-auto-reload.log" || fail "换弹资源包挂载失败" "$QA/packed-auto-reload.log"
+start_duel_gate duel-packed --pack "$EXE"
 
 # 从刚导出的 EXE 读取内嵌 PCK。在源码项目外启动，驱动里的 res:// 与全局类均来自成品。
 PCK="$QA/Angleline.pck"
@@ -111,11 +155,19 @@ from check_duel import extract_pck
 
 extract_pck(Path(sys.argv[1]), Path(sys.argv[2]))
 PY
-(
-  cd "$QA"
-  shared_gates packed- "$ROOT/" "$GODOT" --headless --main-pack "$PCK" --fixed-fps 128
-)
-gate duel-packed 'DUEL_NETWORK_CHECK PASS' python tools/check_duel.py --pack "$EXE" --out "$QA/duel-packed"
+pushd "$QA" >/dev/null
+PACKED=("$GODOT" --headless --main-pack "$PCK" --fixed-fps 128)
+queue_gate packed-self-test '^SELF_TEST PASS' "$EXE" --headless --fixed-fps 128 -- --self-test
+queue_gate packed-audio '^AUDIO_CHECK variants=6 voices=10 errors=0' "${PACKED[@]}" --script "$ROOT/audio_check.gd" -- "--pack=$EXE"
+queue_gate packed-auto-reload '^AUTO_RELOAD_CHECK errors=0' "${PACKED[@]}" --script "$ROOT/auto_reload_check.gd" -- "--pack=$EXE"
+wait_gates
+grep -Eq '^AUDIO_PACK .*mounted=true' "$QA/packed-audio.log" || fail "枪声资源包挂载失败" "$QA/packed-audio.log"
+grep -q '^AUTO_RELOAD_PACK mounted=true' "$QA/packed-auto-reload.log" || fail "换弹资源包挂载失败" "$QA/packed-auto-reload.log"
+gate packed-contents '^PACK_CONTENTS PASS' "${PACKED[@]}" --script "$ROOT/tools/check_release_pack.gd" -- "$ROOT" "$VER"
+shared_gates packed- "$ROOT/" "${PACKED[@]}"
+popd >/dev/null
+wait_duel_gate
+gate packed-leaks '^LEAK_CHECK PASS' python tools/check_leaks.py --main-pack "$PCK" --out "$QA/packed-leaks"
 
 echo "[release] 4/5 组装并压缩"
 cp -f LICENSE .toolchain/release-assets/Godot-LICENSES.txt 试玩说明.txt "$OUT/"

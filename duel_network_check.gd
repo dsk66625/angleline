@@ -28,7 +28,7 @@ func _run() -> void:
 		return
 	if slot == 0 and not await _check_pistol_input_gaps():
 		return
-	if not _press_button("双人对战"):
+	if not _press_button("对战与陪练"):
 		return
 	game.hud._port.value = port
 	if slot == 2:
@@ -42,6 +42,8 @@ func _run() -> void:
 		print("DUEL_LISTENING port=", port)
 	else:
 		game.hud._address.text = "127.0.0.1"
+		if not await _check_previous_protocol():
+			return
 		if not _press_button("加入"):
 			return
 	if not await _wait_for(func(): return game.link.remote_ready and game.duel.phase == "freeze", "first freeze"):
@@ -92,6 +94,32 @@ func _run() -> void:
 		return
 	print("DUEL_NETWORK_CHECK PASS role=", slot, " final=5:1 rematch=1 rejoin=1 practice=1")
 	quit(0)
+
+
+func _check_previous_protocol() -> bool:
+	# Accept the host's reply on the probe side. Only the real host can reject
+	# this join, even though the probe has sent the v0.12.0 handshake.
+	var api: SceneMultiplayer = game.multiplayer
+	var send_legacy := func(id: int) -> void:
+		api.send_auth(id, "Angleline/D01/1".to_ascii_buffer())
+	var mark_joined := func() -> void: probe_joined = true
+	var real_check := api.auth_callback
+	api.peer_authenticating.disconnect(game.link._send_protocol)
+	api.peer_authenticating.connect(send_legacy)
+	api.auth_callback = func(id: int, _data: PackedByteArray) -> void: api.complete_auth(id)
+	game.link.peer_arrived.connect(mark_joined)
+	if not _press_button("加入") or not _check(game.link.active, "legacy probe did not connect"):
+		return false
+	if not await _wait_for(func(): return not game.link.active or probe_joined, "previous protocol rejection"):
+		return false
+	api.peer_authenticating.disconnect(send_legacy)
+	api.peer_authenticating.connect(game.link._send_protocol)
+	api.auth_callback = real_check
+	game.link.peer_arrived.disconnect(mark_joined)
+	if not _check(not probe_joined and _in_range(), "host admitted the v0.12.0 protocol"):
+		return false
+	print("DUEL_PROTOCOL_CHECK PASS incompatible=v0.12.0 game_started=0")
+	return true
 
 
 func _check_pistol_input_gaps() -> bool:

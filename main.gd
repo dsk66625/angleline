@@ -3,6 +3,7 @@ extends Node3D
 const Arena = preload("res://world.gd")
 const DuelArena = preload("res://duel_world.gd")
 const DuelMatch = preload("res://duel_match.gd")
+const BotController = preload("res://duel_bot.gd")
 const Fighter = preload("res://fighter.gd")
 const HUD = preload("res://trial_hud.gd")
 const Reticle = preload("res://crosshair.gd")
@@ -31,6 +32,7 @@ var options := {"sensitivity": 1.0, "axis_x": 1.0, "axis_y": 1.0, "view": 0,
 var _last_window_target := Vector2i(-1, -1)
 var world: TrialWorld
 var duel := DuelMatch.new()
+var bot: BotController
 var _room_address := ""
 var _room_port := 27428
 var local_player: TrialFighter
@@ -137,6 +139,8 @@ func _ready() -> void:
 	hud.join_requested.connect(_join)
 	hud.leave_requested.connect(link.leave)
 	hud.rematch_requested.connect(_rematch)
+	hud.bot_requested.connect(_start_bot_duel)
+	hud.bot_exit_requested.connect(_stop_bot_duel)
 	hud.reset_requested.connect(_reset_player)
 	hud.quit_requested.connect(get_tree().quit)
 	duel.changed.connect(_update_duel_hud)
@@ -348,6 +352,8 @@ func _connection_status(message: String) -> void:
 		print("NETWORK_STATUS ", message)
 
 func _host(port: int) -> void:
+	if bot != null:
+		return
 	if not link.active:
 		_room_address = ""
 		_room_port = port
@@ -356,6 +362,8 @@ func _host(port: int) -> void:
 		hud.connection_status("开房失败（%s）。请先断开现有连接并检查端口。" % error_string(result))
 
 func _join(address: String, port: int) -> void:
+	if bot != null:
+		return
 	if not link.active:
 		_room_address = address
 		_room_port = port
@@ -370,6 +378,8 @@ func _place(fighter: TrialFighter, slot: int) -> void:
 	fighter.reset_physics_interpolation()
 
 func _reset_player() -> void:
+	if bot != null:
+		return
 	if link.remote_ready:
 		hud.connection_status("联机中请在断开后使用复位")
 		return
@@ -383,11 +393,28 @@ func _reset_player() -> void:
 		mark.hide()
 
 func _arrive() -> void:
+	_open_duel(link.is_host)
+
+func _start_bot_duel(difficulty: int) -> void:
+	if link.active or bot != null:
+		return
+	bot = BotController.new(difficulty)
+	hud.set_bot_mode(bot.difficulty)
+	_open_duel(true)
+
+func _stop_bot_duel() -> void:
+	if bot == null:
+		return
+	bot = null
+	hud.set_bot_mode(-1)
+	_depart()
+
+func _open_duel(local_is_host: bool) -> void:
 	_clear_network()
 	_load_world(DuelArena.new())
 	remote_player = Fighter.new()
 	add_child(remote_player)
-	remote_player.show_avatar(Color("#67b4c2") if link.is_host else Color("#c7a765"))
+	remote_player.show_avatar(Color("#67b4c2") if local_is_host else Color("#c7a765"))
 	duel.begin()
 	_spawn_round()
 	for index in 10:
@@ -410,7 +437,9 @@ func _load_world(next: TrialWorld) -> void:
 
 func _spawn_round() -> void:
 	_reset_motion_audio()
-	var local_slot := 0 if link.is_host else 1
+	var local_slot := 0 if bot != null or link.is_host else 1
+	if bot != null:
+		bot.begin_round(duel.round_number)
 	local_player.respawn(DuelArena.SPAWNS[local_slot], DuelArena.SPAWN_YAW[local_slot])
 	remote_player.respawn(DuelArena.SPAWNS[1 - local_slot], DuelArena.SPAWN_YAW[1 - local_slot])
 	_last_remote.clear()
@@ -440,10 +469,11 @@ func _reset_view() -> void:
 
 func _update_duel_hud() -> void:
 	var state := {} if duel.phase == "offline" else duel.state()
-	hud.set_duel_state(state, 0 if link.is_host else 1, link.is_host)
+	var local_authority := bot != null or link.is_host
+	hud.set_duel_state(state, 0 if local_authority else 1, local_authority)
 
 func _rematch() -> void:
-	if not link.is_host or not link.remote_ready or duel.phase != "finished":
+	if duel.phase != "finished" or (bot == null and not (link.is_host and link.remote_ready)):
 		return
 	duel.begin()
 	_spawn_round()
@@ -550,6 +580,8 @@ func _freeze_command(command: Dictionary) -> void:
 
 func _physics_process(_dt: float) -> void:
 	_world_tick += 1
+	if bot != null and not active_play:
+		return
 	if not _pending_snapshot.is_empty() and is_instance_valid(remote_player):
 		_reconcile()
 	_eye_prior = local_player.eye_position()
@@ -560,13 +592,15 @@ func _physics_process(_dt: float) -> void:
 		_network_test(command)
 	elif _smoke == "--bench-run":
 		_benchmark_input(command)
-	if link.remote_ready and duel.phase not in ["live", "freeze"]:
-		if link.is_host:
-			if duel.advance():
-				_spawn_round()
+	var playing_duel := bot != null or link.remote_ready
+	var hosting := link.is_host and link.remote_ready
+	if playing_duel and duel.phase not in ["live", "freeze"]:
+		if (bot != null or hosting) and duel.advance():
+			_spawn_round()
+		if hosting:
 			_send_world_snapshot()
 		return
-	var frozen := link.remote_ready and duel.phase == "freeze"
+	var frozen := playing_duel and duel.phase == "freeze"
 	if frozen:
 		_freeze_command(command)
 	if link.remote_ready and not link.is_host:
@@ -578,8 +612,10 @@ func _physics_process(_dt: float) -> void:
 		_seq += 1
 	var local_shot := _step_with_audio(local_player, command)
 	var other_shot := {}
-	var hosting := link.is_host and link.remote_ready and is_instance_valid(remote_player)
-	if hosting:
+	if bot != null:
+		var bot_input := {} if frozen else bot.command(remote_player, local_player, TICK)
+		other_shot = _step_with_audio(remote_player, bot_input)
+	elif hosting:
 		other_shot = _step_with_audio(remote_player, _next_remote_command())
 	# Resolve both shots after movement so a simultaneous knockout is independent of slot.
 	var local_impact := {}
@@ -591,18 +627,20 @@ func _physics_process(_dt: float) -> void:
 		_feedback(local_impact, true)
 		if hosting:
 			_send_duel_shot(local_impact, 0)
-	if not hosting:
+	if bot == null and not hosting:
 		return
 	if not other_shot.is_empty():
 		_test_received += 1
 		other_impact = _cast(other_shot, remote_player)
 		_feedback(other_impact, false)
-		_send_duel_shot(other_impact, 1)
+		if hosting:
+			_send_duel_shot(other_impact, 1)
 	if frozen:
 		duel.advance()
 	elif not local_impact.is_empty() or not other_impact.is_empty():
 		duel.resolve_hits(local_impact, other_impact)
-	_send_world_snapshot()
+	if hosting:
+		_send_world_snapshot()
 
 func _send_world_snapshot() -> void:
 	if _world_tick % 2 == 0:
@@ -1080,6 +1118,8 @@ func _exit_tree() -> void:
 		voice.stop()
 	for voice in _opponent_audio:
 		voice.stop()
+	_hit_audio.stop()
+	_local_motion.stop()
 	# stop() marks playbacks for deletion by the next mix. During tree teardown
 	# there is no next game frame; observe one completed mix on the Master bus.
 	var mix := AudioEffectCapture.new()

@@ -9,7 +9,8 @@ signal snapshot_received(state: Dictionary)
 signal shot_received(event: Dictionary)
 
 const HOST_ID := 1
-const DUEL_PROTOCOL := "Angleline/D01/1"
+# Version 2 introduces the freeze phase and authoritative hitgroup/damage events.
+const DUEL_PROTOCOL := "Angleline/D01/2"
 const INPUT_BYTES := 28
 # Up to a quarter second of input fits in one UDP datagram (32 × 28 = 896 bytes).
 const INPUT_HISTORY := 32
@@ -48,14 +49,21 @@ func _ready() -> void:
 
 
 func _send_protocol(id: int) -> void:
-	(multiplayer as SceneMultiplayer).send_auth(id, DUEL_PROTOCOL.to_ascii_buffer())
+	# Let the guest introduce its protocol. An old guest must never be asked
+	# to parse a newer handshake before the host has checked its version.
+	if not is_host:
+		(multiplayer as SceneMultiplayer).send_auth(id, DUEL_PROTOCOL.to_ascii_buffer())
 
 
 func _check_protocol(id: int, data: PackedByteArray) -> void:
 	var scene_api := multiplayer as SceneMultiplayer
 	if data == DUEL_PROTOCOL.to_ascii_buffer():
+		if is_host:
+			scene_api.send_auth(id, data)
 		scene_api.complete_auth(id)
 	else:
+		if is_host:
+			state_changed.emit("双方的联机版本不同。房间继续等待。")
 		scene_api.disconnect_peer(id)
 
 
@@ -66,6 +74,13 @@ func _protocol_failed(_id: int) -> void:
 	if is_host:
 		state_changed.emit(message + " 房间继续等待。")
 	else:
+		# SceneMultiplayer is still polling this peer inside its authentication
+		# signal. Release it after polling returns, unless the session changed.
+		_finish_failed_handshake.call_deferred(_peer, message)
+
+
+func _finish_failed_handshake(peer: ENetMultiplayerPeer, message: String) -> void:
+	if _peer == peer and active and not remote_ready:
 		_close_session(message)
 
 
@@ -174,7 +189,10 @@ func _on_join_timeout() -> void:
 
 func _on_server_disconnected() -> void:
 	if active and not is_host:
-		_close_session("与房主的连接已断开。")
+		if remote_ready:
+			_close_session("与房主的连接已断开。")
+		else:
+			_finish_failed_handshake.call_deferred(_peer, "联机握手未完成，请确认双方使用相同版本。")
 
 
 # Repeat unacknowledged commands oldest first. Position, damage and hits travel from the host.
