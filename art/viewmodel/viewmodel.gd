@@ -363,7 +363,8 @@ func _place_hand(rig: Dictionary, off: Vector3, rot: Vector3) -> void:
 func _spin_knife(angle: float) -> void:
 	var knife: Node3D = _r.get("knife")
 	if knife:
-		knife.transform.basis = Basis(knife.get_meta("spin_axis", Vector3(1, 0, 0)), angle)
+		var ring_axis: Vector3 = knife.get_meta("spin_axis", Vector3.RIGHT)
+		knife.transform.basis = Basis(ring_axis.normalized(), angle)
 
 
 func _inspect_hands(u: float) -> void:
