@@ -3,6 +3,7 @@ extends Node3D
 const Arena = preload("res://world.gd")
 const DuelArena = preload("res://duel_world.gd")
 const DuelMatch = preload("res://duel_match.gd")
+const BotController = preload("res://duel_bot.gd")
 const Fighter = preload("res://fighter.gd")
 const HUD = preload("res://trial_hud.gd")
 const Reticle = preload("res://crosshair.gd")
@@ -20,6 +21,7 @@ var options := {"sensitivity": 1.0, "axis_x": 1.0, "axis_y": 1.0, "view": 0,
 var _last_window_target := Vector2i(-1, -1)
 var world: TrialWorld
 var duel := DuelMatch.new()
+var bot: BotController
 var _room_address := ""
 var _room_port := 27428
 var local_player: TrialFighter
@@ -120,6 +122,8 @@ func _ready() -> void:
 	hud.join_requested.connect(_join)
 	hud.leave_requested.connect(link.leave)
 	hud.rematch_requested.connect(_rematch)
+	hud.bot_requested.connect(_start_bot_duel)
+	hud.bot_exit_requested.connect(_stop_bot_duel)
 	hud.reset_requested.connect(_reset_player)
 	hud.quit_requested.connect(get_tree().quit)
 	duel.changed.connect(_update_duel_hud)
@@ -329,6 +333,8 @@ func _connection_status(message: String) -> void:
 		print("NETWORK_STATUS ", message)
 
 func _host(port: int) -> void:
+	if bot != null:
+		return
 	if not link.active:
 		_room_address = ""
 		_room_port = port
@@ -337,6 +343,8 @@ func _host(port: int) -> void:
 		hud.connection_status("开房失败（%s）。请先断开现有连接并检查端口。" % error_string(result))
 
 func _join(address: String, port: int) -> void:
+	if bot != null:
+		return
 	if not link.active:
 		_room_address = address
 		_room_port = port
@@ -351,6 +359,8 @@ func _place(fighter: TrialFighter, slot: int) -> void:
 	fighter.reset_physics_interpolation()
 
 func _reset_player() -> void:
+	if bot != null:
+		return
 	if link.remote_ready:
 		hud.connection_status("联机中请在断开后使用复位")
 		return
@@ -363,11 +373,28 @@ func _reset_player() -> void:
 		mark.hide()
 
 func _arrive() -> void:
+	_open_duel(link.is_host)
+
+func _start_bot_duel(difficulty: int) -> void:
+	if link.active or bot != null:
+		return
+	bot = BotController.new(difficulty)
+	hud.set_bot_mode(bot.difficulty)
+	_open_duel(true)
+
+func _stop_bot_duel() -> void:
+	if bot == null:
+		return
+	bot = null
+	hud.set_bot_mode(-1)
+	_depart()
+
+func _open_duel(local_is_host: bool) -> void:
 	_clear_network()
 	_load_world(DuelArena.new())
 	remote_player = Fighter.new()
 	add_child(remote_player)
-	remote_player.show_avatar(Color("#67b4c2") if link.is_host else Color("#c7a765"))
+	remote_player.show_avatar(Color("#67b4c2") if local_is_host else Color("#c7a765"))
 	duel.begin()
 	_spawn_round()
 	for index in 10:
@@ -387,7 +414,9 @@ func _load_world(next: TrialWorld) -> void:
 	add_child(world)
 
 func _spawn_round() -> void:
-	var local_slot := 0 if link.is_host else 1
+	var local_slot := 0 if bot != null or link.is_host else 1
+	if bot != null:
+		bot.begin_round(duel.round_number)
 	local_player.respawn(DuelArena.SPAWNS[local_slot], DuelArena.SPAWN_YAW[local_slot])
 	remote_player.respawn(DuelArena.SPAWNS[1 - local_slot], DuelArena.SPAWN_YAW[1 - local_slot])
 	_last_remote.clear()
@@ -417,10 +446,11 @@ func _reset_view() -> void:
 
 func _update_duel_hud() -> void:
 	var state := {} if duel.phase == "offline" else duel.state()
-	hud.set_duel_state(state, 0 if link.is_host else 1, link.is_host)
+	var local_authority := bot != null or link.is_host
+	hud.set_duel_state(state, 0 if local_authority else 1, local_authority)
 
 func _rematch() -> void:
-	if not link.is_host or not link.remote_ready or duel.phase != "finished":
+	if duel.phase != "finished" or (bot == null and not (link.is_host and link.remote_ready)):
 		return
 	duel.begin()
 	_spawn_round()
@@ -515,9 +545,11 @@ func _read_player() -> Dictionary:
 
 func _physics_process(_dt: float) -> void:
 	_world_tick += 1
+	if bot != null and not active_play:
+		return
 	if not _pending_snapshot.is_empty() and is_instance_valid(remote_player):
 		_reconcile()
-	if link.is_host and duel.advance():
+	if (bot != null or link.is_host) and duel.advance():
 		_spawn_round()
 	_eye_prior = local_player.eye_position()
 	var command := _read_player()
@@ -527,7 +559,7 @@ func _physics_process(_dt: float) -> void:
 		_network_test(command)
 	elif _smoke == "--bench-run":
 		_benchmark_input(command)
-	if link.remote_ready and duel.phase != "live":
+	if (bot != null or link.remote_ready) and duel.phase != "live":
 		if link.is_host:
 			_send_world_snapshot()
 		return
@@ -541,7 +573,9 @@ func _physics_process(_dt: float) -> void:
 	var local_shot := local_player.step(command, TICK)
 	var other_shot := {}
 	var hosting := link.is_host and link.remote_ready and is_instance_valid(remote_player)
-	if hosting:
+	if bot != null:
+		other_shot = remote_player.step(bot.command(remote_player, local_player, TICK), TICK)
+	elif hosting:
 		other_shot = remote_player.step(_next_remote_command(), TICK)
 	# Resolve both shots after movement so a simultaneous knockout is independent of slot.
 	var damage_to_guest := 0
@@ -551,27 +585,29 @@ func _physics_process(_dt: float) -> void:
 		var impact := _cast(local_shot, local_player)
 		_viewmodel.notify_attack(local_shot["weapon"])
 		_feedback(impact, true)
-		if hosting:
-			damage_to_guest = _send_duel_shot(impact, 0)
-	if not hosting:
+		if bot != null or hosting:
+			damage_to_guest = _resolve_duel_shot(impact, 0)
+	if bot == null and not hosting:
 		return
 	if not other_shot.is_empty():
 		_test_received += 1
 		var impact := _cast(other_shot, remote_player)
 		_feedback(impact, false)
-		damage_to_host = _send_duel_shot(impact, 1)
+		damage_to_host = _resolve_duel_shot(impact, 1)
 	duel.resolve_hits(damage_to_host, damage_to_guest)
-	_send_world_snapshot()
+	if hosting:
+		_send_world_snapshot()
 
 func _send_world_snapshot() -> void:
 	if _world_tick % 2 == 0:
 		link.send_snapshot({"tick": _world_tick, "ack": _ack, "host": local_player.state(),
 			"guest": remote_player.state(), "duel": duel.state()})
 
-func _send_duel_shot(impact: Dictionary, slot: int) -> int:
-	impact["slot"] = slot
-	impact["epoch"] = duel.epoch
-	link.send_shot(impact)
+func _resolve_duel_shot(impact: Dictionary, slot: int) -> int:
+	if bot == null:
+		impact["slot"] = slot
+		impact["epoch"] = duel.epoch
+		link.send_shot(impact)
 	return DuelMatch.DAMAGE[impact["weapon"]] if impact["target"] == 99 else 0
 
 func _next_remote_command() -> Dictionary:
