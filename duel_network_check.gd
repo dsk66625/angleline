@@ -5,6 +5,7 @@ var game: Node
 var slot: int
 var port: int
 var probe_joined := false
+var last_headshot: Dictionary = {}
 
 
 func _initialize() -> void:
@@ -20,6 +21,9 @@ func _run() -> void:
 	# Resolve the scene at runtime so the identical driver also tests a released PCK.
 	game = load("res://main.tscn").instantiate()
 	root.add_child(game)
+	game.link.shot_received.connect(func(event: Dictionary) -> void:
+		if event.get("hitgroup", 0) == game.local_player.HIT_HEAD:
+			last_headshot = event)
 	if not _check(_in_range(), "started outside the practice range"):
 		return
 	if slot == 0 and not await _check_pistol_input_gaps():
@@ -40,7 +44,11 @@ func _run() -> void:
 		game.hud._address.text = "127.0.0.1"
 		if not _press_button("加入"):
 			return
-	if not await _wait_for(func(): return game.link.remote_ready and _live(1), "first connection"):
+	if not await _wait_for(func(): return game.link.remote_ready and game.duel.phase == "freeze", "first freeze"):
+		return
+	if not await _check_network_freeze():
+		return
+	if not await _wait_for(func(): return _live(1), "first live round"):
 		return
 	print("DUEL_JOINED role=", slot)
 	for round_no in range(1, 7):
@@ -139,6 +147,37 @@ func _probe_capacity() -> void:
 	quit(0)
 
 
+func _check_network_freeze() -> bool:
+	var start: Vector3 = game.local_player.position
+	var yaw: float = game.aim.x
+	var epoch: int = game.duel.epoch
+	_tap_key(KEY_3)
+	var turn := InputEventMouseMotion.new()
+	turn.screen_relative = Vector2(160, 0)
+	Input.parse_input_event(turn)
+	Input.flush_buffered_events()
+	_key(KEY_W, true)
+	_key(KEY_SPACE, true)
+	for tick in 48:
+		_click()
+		await physics_frame
+		if not _check(game.duel.phase == "freeze" and game.local_player.shots == 0 and
+				Vector2(game.local_player.position.x, game.local_player.position.z).distance_to(Vector2(start.x, start.z)) < 0.001 and
+				game.local_player.position.y <= start.y + 0.001, "frozen input moved, jumped or attacked"):
+			return false
+	_key(KEY_W, false)
+	_key(KEY_SPACE, false)
+	if not _check(game.local_player.weapon == game.local_player.KNIFE and game.remote_player.weapon == game.local_player.KNIFE
+			and absf(wrapf(game.local_player.yaw - yaw, -PI, PI)) > 0.02, "freeze blocked turning or network weapon switch"):
+		return false
+	turn = InputEventMouseMotion.new()
+	turn.screen_relative = Vector2(-160, 0)
+	Input.parse_input_event(turn)
+	Input.flush_buffered_events()
+	print("DUEL_FREEZE role=", slot, " epoch=", epoch, " locked=1 turn=1 remote_switch=1")
+	return true
+
+
 func _play_round(round_no: int) -> bool:
 	if not await _wait_for(func(): return _live(round_no), "start of round %d" % round_no):
 		return false
@@ -165,6 +204,10 @@ func _play_round(round_no: int) -> bool:
 	_key(side_key, false)
 	if not await _wait_for(func(): return game.remote_player.position.x > 4.45 and game.local_player.accuracy_speed < 0.01, "remote movement"):
 		return false
+	if round_no == 1:
+		if not await _wait_for(_opponent_step_audible, "opponent step at the running player's position"):
+			return false
+		print("DUEL_SPATIAL_STEP role=", slot, " remote_3d=1")
 	var attempt := 0
 	while int(_state().hp[other]) == 100 and attempt < 12:
 		_aim_at_opponent()
@@ -184,9 +227,11 @@ func _play_round(round_no: int) -> bool:
 		# Allow the other process to verify both hits before the knockout.
 		await _ticks(48)
 		for shot in 2:
-			_aim_at_opponent()
+			_aim_at_opponent(1.62 if round_no == 2 else 1.05)
 			_click()
 			await _ticks(36)
+			if _state().phase != "live":
+				break
 	if not await _wait_for(func(): return _state().phase in ["intermission", "finished"], "round result"):
 		return false
 	score[winner] += 1
@@ -194,6 +239,19 @@ func _play_round(round_no: int) -> bool:
 	if not _check(result.score == score and result.winner == winner and int(result.hp[1 - winner]) == 0,
 			"wrong authoritative round result"):
 		return false
+	if not _check(result.kills.size() == 1 and result.kills[0].slot == winner, "wrong killer in snapshot"):
+		return false
+	if round_no == 2:
+		var kill: Dictionary = result.kills[0]
+		if not _check(kill.weapon == game.local_player.RIFLE and kill.hitgroup == game.local_player.HIT_HEAD
+				and kill.damage == 100, "missing authoritative rifle headshot"):
+			return false
+		if slot == 1:
+			if not await _wait_for(func(): return last_headshot.get("epoch", -1) == result.epoch, "reliable headshot event"):
+				return false
+			if not _check(last_headshot.slot == winner and last_headshot.damage == 100, "reliable shot data disagrees with snapshot"):
+				return false
+		print("DUEL_HEADSHOT role=", slot, " killer=", kill.slot, " hitgroup=", kill.hitgroup, " damage=", kill.damage)
 	var final_round := round_no == 6
 	if not _check(result.phase == ("finished" if final_round else "intermission"), "unexpected round phase"):
 		return false
@@ -218,6 +276,14 @@ func _live(round_no: int) -> bool:
 	return state.phase == "live" and state.round == round_no and is_instance_valid(game.remote_player)
 
 
+func _opponent_step_audible() -> bool:
+	for voice: AudioStreamPlayer3D in game._opponent_audio:
+		var index: int = game.MOTION_SOUNDS.find(voice.stream)
+		if index >= 0 and index < game.LAND_SOUND and voice.global_position.x > 1.5:
+			return true
+	return false
+
+
 func _in_range() -> bool:
 	return not is_instance_valid(game.remote_player) and not get_nodes_in_group("practice_target").is_empty()
 
@@ -239,8 +305,8 @@ func _fresh_round(score: Array) -> bool:
 		and absf(game.remote_player.position.z + spawn_z) < 0.05 and game.local_player.rounds[0] == 13)
 
 
-func _aim_at_opponent() -> void:
-	var delta: Vector3 = game.remote_player.position + Vector3.UP * 1.05 - game.local_player.eye_position()
+func _aim_at_opponent(height: float = 1.05) -> void:
+	var delta: Vector3 = game.remote_player.position + Vector3.UP * height - game.local_player.eye_position()
 	var desired := Vector2(atan2(-delta.x, -delta.z), atan2(delta.y, Vector2(delta.x, delta.z).length()))
 	var change := Vector2(wrapf(desired.x - game.aim.x, -PI, PI), desired.y - game.aim.y)
 	var event := InputEventMouseMotion.new()
