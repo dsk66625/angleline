@@ -72,7 +72,7 @@ static func fist_pose(center := Vector3(0, -0.030, -0.070), radius := 0.017) -> 
 	return wrap_pose(center, Vector3(1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, -1), radius, 0.5)
 
 
-static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dictionary, dual := false, dip := {}, bulk := 1.0, sleeve_len := 0.16, moving_sleeve := false) -> Dictionary:
+static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dictionary, dual := false, dip := {}, bulk := 1.0, sleeve_len := 0.16, moving_sleeve := false, thumb_mount := Transform3D.IDENTITY) -> Dictionary:
 	var mirror := -1.0 if side == RIGHT else 1.0
 	var root := Node3D.new()
 	root.name = "HandR" if side == RIGHT else "HandL"
@@ -100,6 +100,20 @@ static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dict
 		Vector4(0.029, 0.001, 0.028, 0.024), Vector4(0.034, 0.001, 0.026, 0.022)])
 	VmGeo.bevel(palm, VmGeo.MATTE, GLOVE_PAD, Vector3(0.028, 0.005, 0.014),
 		Vector3(mirror * 0.010, 0.023, 0.019), Vector3(0, mirror * 0.17, 0), 0.002)
+	if thumb_mount != Transform3D.IDENTITY:
+		# The exposed thumb side of the knife glove joins the thumb pad to the
+		# metacarpals. The diagonal fastening follows the contour of the hand.
+		VmGeo.loft(palm, VmGeo.MATTE, GLOVE, [
+			Vector4(-0.026, 0.000, 0.007, 0.007), Vector4(-0.017, 0.003, 0.013, 0.014),
+			Vector4(0.001, 0.004, 0.014, 0.015), Vector4(0.016, 0.002, 0.010, 0.012),
+			Vector4(0.025, 0.000, 0.005, 0.007)], Vector3(0.029, -0.003, -0.031),
+			Vector3(0.08, -0.13, 0), 12)
+		VmGeo.loft(palm, VmGeo.MATTE, CUFF, [
+			Vector4(-0.008, 0.0, 0.036, 0.0188), Vector4(-0.006, 0.0, 0.037, 0.0200),
+			Vector4(0.006, 0.0, 0.034, 0.0192), Vector4(0.008, 0.0, 0.033, 0.0180)],
+			Vector3(0.002, 0.005, -0.025), Vector3(0.10, -0.14, 0), 16, 0.83)
+		VmGeo.cyl(palm, VmGeo.MATTE, GLOVE_PAD, 0.0055, 0.0025, Vector3(0.0375, 0.007, -0.020),
+			Vector3(0, 0, PI * 0.5), 12)
 	var sleeve := {}
 	var wrist := Vector3(0, 0.001, 0.025)
 	# Narrow welt at the cuff, a loose fold below it and a fuller elbow.
@@ -127,9 +141,15 @@ static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dict
 		var curl: Vector2 = pose.get(finger, Vector2(0.10, 0.14))
 		var bend: float = dip.get(finger, 0.30)
 		var root_pos := Vector3(mirror * -0.033, -0.003, -0.021) if thumb else Vector3(mirror * ROOT_X[finger], 0.002, KNUCKLE_Z)
-		var yaw := mirror * -0.85 if thumb else 0.0
 		var joints: int = live.get(finger, 0)
-		var mcp_tf := Transform3D(Basis.from_euler(Vector3(-curl.x, yaw, 0.0)), root_pos)
+		var mount := Basis.IDENTITY
+		if thumb:
+			if thumb_mount == Transform3D.IDENTITY:
+				mount = Basis(Vector3.UP, mirror * -0.85)
+			else:
+				mount = thumb_mount.basis
+				root_pos = thumb_mount.origin
+		var mcp_tf := Transform3D(mount * Basis(Vector3.RIGHT, -curl.x), root_pos)
 		var pip_tf := Transform3D(Basis.from_euler(Vector3(-curl.y, 0, 0)), Vector3(0, 0, -LEN[finger].x))
 		var prox := {}
 		_prox(prox, finger, bulk)
@@ -145,7 +165,7 @@ static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dict
 		mcp.name = finger.capitalize() + "MCP"
 		mcp.transform = mcp_tf
 		if thumb:
-			mcp.set_meta("yaw", yaw)
+			mcp.set_meta("thumb_basis", mount)
 		root.add_child(mcp)
 		var pip_node: Node3D
 		if joints == 2:
@@ -244,7 +264,8 @@ static func curl(rig: Dictionary, finger: String, mcp: float, pip: float) -> voi
 		return
 	var mcp_node: Node3D = pair[0]
 	if finger == "thumb":
-		mcp_node.rotation = Vector3(-mcp, mcp_node.get_meta("yaw", 0.0), 0)
+		var mount: Basis = mcp_node.get_meta("thumb_basis")
+		mcp_node.basis = mount * Basis(Vector3.RIGHT, -mcp)
 	else:
 		mcp_node.rotation.x = -mcp
 	if pair[1] != null:

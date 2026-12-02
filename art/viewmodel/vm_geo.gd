@@ -4,8 +4,8 @@ extends RefCounted
 ## Shared procedural geometry for the viewmodel. Every part carries a vertex
 ## colour, so all static geometry of one material merges into a SINGLE surface
 ## (one draw call) while still showing wood / steel / glove / sleeve tones.
-## Two surface materials only: "matte" (wood, polymer, glove, fabric) and
-## "metal" (steel, blade). "flash" stays a separate emissive node.
+## Static parts share matte and metal surfaces. Articulated sleeves use cloth,
+## and the muzzle flash uses a separate emissive material.
 ## Weapon forward is -Z, up +Y, right +X, metres.
 
 const MATTE := "matte"
@@ -227,7 +227,6 @@ static func pivot_node(parts: Dictionary, materials: Dictionary, pivot: Vector3,
 	var node := Node3D.new()
 	node.name = node_name
 	node.position = pivot
-	node.set_meta("mesh_pivot", pivot)
 	var shifted := {}
 	for key in parts:
 		shifted[key] = []
