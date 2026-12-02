@@ -401,6 +401,8 @@ func _arrive() -> void:
 
 func _load_world(next: TrialWorld) -> void:
 	if is_instance_valid(world):
+		# Keep the common sky RID alive across swaps, including before its first GL update.
+		next.shared_sky = world.shared_sky
 		remove_child(world)
 		world.queue_free()
 	world = next
@@ -1070,3 +1072,20 @@ func _network_test(command: Dictionary) -> void:
 func _confirm_smoke_result() -> void:
 	if _smoke in ["--smoke-host", "--smoke-client"] and link.remote_ready:
 		_test_peer_verified = true
+
+func _exit_tree() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	for voice in _audio:
+		voice.stop()
+	for voice in _opponent_audio:
+		voice.stop()
+	# stop() marks playbacks for deletion by the next mix. During tree teardown
+	# there is no next game frame; observe one completed mix on the Master bus.
+	var mix := AudioEffectCapture.new()
+	var slot := AudioServer.get_bus_effect_count(0)
+	AudioServer.add_bus_effect(0, mix, slot)
+	var deadline := Time.get_ticks_msec() + 500
+	while mix.get_pushed_frames() == 0 and Time.get_ticks_msec() < deadline:
+		OS.delay_msec(1)
+	AudioServer.remove_bus_effect(0, slot)

@@ -1,0 +1,74 @@
+extends SceneTree
+## Exercise the same world, audio and quit paths as the running game.
+
+const Game = preload("res://main.gd")
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var mode := ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--probe="):
+			mode = arg.trim_prefix("--probe=")
+	var game: Game = load("res://main.tscn").instantiate()
+	# Joining a match resumes play. Use the existing QA mouse guard throughout.
+	game._smoke = "--leak-probe"
+	root.add_child(game)
+	await process_frame
+	if game.active_play or not game.hud._center.is_visible_in_tree() or game.world.get_script() != Game.Arena:
+		_fail("expected the startup menu in the range")
+		return
+	match mode:
+		"menu":
+			pass
+		"range", "roundtrip":
+			game._resume(false)
+			if not game.active_play or game.hud._center.is_visible_in_tree():
+				_fail("failed to enter practice")
+				return
+			if mode == "roundtrip":
+				for cycle in 3:
+					var old_range := game.world.get_instance_id()
+					game._arrive()
+					await process_frame
+					await process_frame
+					if is_instance_id_valid(old_range) or game.world.get_script() != Game.DuelArena:
+						_fail("range survived transition to D/01 or wrong map loaded")
+						return
+					var old_duel := game.world.get_instance_id()
+					var old_peer := game.remote_player.get_instance_id()
+					# Start a spatial voice before its owner leaves the match.
+					game._feedback({"weapon": Game.Fighter.KNIFE, "origin": Vector3.ZERO, "shots": 1}, false)
+					await physics_frame
+					if DisplayServer.get_name() != "headless" and not game._opponent_audio[0].has_stream_playback():
+						_fail("D/01 spatial voice did not start")
+						return
+					game._depart()
+					await process_frame
+					await process_frame
+					if is_instance_id_valid(old_duel) or is_instance_id_valid(old_peer) or game.world.get_script() != Game.Arena:
+						_fail("D/01 or its peer survived return to practice, or wrong map loaded")
+						return
+					game._resume(false)
+			# Quit with all three distinct WAVs in flight, even on a fast renderer.
+			for variant in 3:
+				game._play_weapon_sound(Game.Fighter.RIFLE)
+				if DisplayServer.get_name() != "headless" and not game._audio[variant].has_stream_playback():
+					_fail("practice voice did not start")
+					return
+		_:
+			_fail("unknown --probe mode")
+			return
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_fail("probe captured the mouse")
+		return
+	print("LEAK_PROBE PASS mode=", mode, " cycles=", 3 if mode == "roundtrip" else 0)
+	game.hud.quit_requested.emit()
+
+
+func _fail(message: String) -> void:
+	push_error(message)
+	quit(1)

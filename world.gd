@@ -7,6 +7,7 @@ extends Node3D
 var _materials: Dictionary = {}
 var _boxes: Dictionary = {}
 var _disc_mesh := CylinderMesh.new()
+var shared_sky: Sky
 
 ## Finishes whose batched boxes get a small per-instance value jitter so large
 ## flat surfaces do not read as a single CAD colour.
@@ -92,7 +93,7 @@ func _surface_texture(seed_value: int, frequency: float) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
-func _lighting() -> void:
+func _make_sky() -> Sky:
 	var sky_material := ProceduralSkyMaterial.new()
 	sky_material.sky_top_color = Color("#6f96a6")
 	sky_material.sky_horizon_color = Color("#dfe3d4")
@@ -101,9 +102,15 @@ func _lighting() -> void:
 	sky_material.sun_angle_max = 6.0
 	var sky := Sky.new()
 	sky.sky_material = sky_material
+	return sky
+
+
+func _lighting() -> void:
+	if shared_sky == null:
+		shared_sky = _make_sky()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
-	env.sky = sky
+	env.sky = shared_sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#d7e4e6")
 	env.ambient_light_energy = 0.45
