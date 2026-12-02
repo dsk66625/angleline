@@ -1,6 +1,8 @@
 extends Node3D
 
 const Arena = preload("res://world.gd")
+const DuelArena = preload("res://duel_world.gd")
+const DuelMatch = preload("res://duel_match.gd")
 const Fighter = preload("res://fighter.gd")
 const HUD = preload("res://trial_hud.gd")
 const Reticle = preload("res://crosshair.gd")
@@ -16,6 +18,10 @@ var options := {"sensitivity": 1.0, "axis_x": 1.0, "axis_y": 1.0, "view": 0,
 	"resolution": Vector2i.ZERO, "fullscreen": false, "cap": 0, "vsync": false, "volume": 65,
 	"crosshair": Reticle.DEFAULTS.duplicate()}
 var _last_window_target := Vector2i(-1, -1)
+var world: TrialWorld
+var duel := DuelMatch.new()
+var _room_address := ""
+var _room_port := 27428
 var local_player: TrialFighter
 var remote_player: TrialFighter
 var camera: Camera3D
@@ -56,6 +62,8 @@ var _marks: Array[MeshInstance3D] = []
 var _mark_next := 0
 var _sounds: Array = []
 var _audio: Array[AudioStreamPlayer] = []
+var _opponent_audio: Array[AudioStreamPlayer3D] = []
+var _opponent_voice := 0
 var _audio_next := 0
 var _sound_next: Array[int] = [0, 0, 0]
 var _smoke := ""
@@ -70,7 +78,9 @@ var _bench_frames: Array[float] = []
 var _test_round := 0
 var _test_fires := 0
 var _test_received := 0
-var _test_saw_remote_swing := false
+var _test_last_remote_weapon := -1
+var _test_verified := false
+var _test_peer_verified := false
 var _test_start := Vector3.ZERO
 var _test_peak := 0.0
 var _test_stop := 0.0
@@ -80,7 +90,7 @@ var _test_jump := 0.0
 func _ready() -> void:
 	var viewport_window := get_window()
 	viewport_window.min_size = Vector2i(720, 580)
-	add_child(Arena.new())
+	_load_world(Arena.new())
 	link = Link.new()
 	link.name = "TrialLink"
 	add_child(link)
@@ -109,8 +119,10 @@ func _ready() -> void:
 	hud.host_requested.connect(_host)
 	hud.join_requested.connect(_join)
 	hud.leave_requested.connect(link.leave)
+	hud.rematch_requested.connect(_rematch)
 	hud.reset_requested.connect(_reset_player)
 	hud.quit_requested.connect(get_tree().quit)
+	duel.changed.connect(_update_duel_hud)
 	updater = Updater.new()
 	add_child(updater)
 	update_menu = UpdateMenu.new()
@@ -216,7 +228,7 @@ func _pause() -> void:
 func _resume(capture_mouse: bool = true) -> void:
 	active_play = true
 	hud.show_menu(false)
-	if capture_mouse and _smoke.is_empty():
+	if capture_mouse and _smoke.is_empty() and DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _load_options() -> void:
@@ -272,6 +284,8 @@ func _apply_options() -> void:
 	var volume := linear_to_db(maxf(float(options["volume"]) * 0.01, 0.0001))
 	for voice in _audio:
 		voice.volume_db = volume
+	for voice in _opponent_audio:
+		voice.volume_db = volume
 
 func _fit_window(selected: Vector2i) -> void:
 	var window := get_window()
@@ -309,16 +323,23 @@ func _sync_render_size() -> void:
 	hud.fit_render_size(render_size)
 
 func _connection_status(message: String) -> void:
+	hud.set_room(link.active, link.is_host, link.remote_ready, _room_address, _room_port)
 	hud.connection_status(message)
 	if _smoke in ["--smoke-host", "--smoke-client"]:
 		print("NETWORK_STATUS ", message)
 
 func _host(port: int) -> void:
+	if not link.active:
+		_room_address = ""
+		_room_port = port
 	var result := link.start_host(port)
 	if result != OK:
 		hud.connection_status("开房失败（%s）。请先断开现有连接并检查端口。" % error_string(result))
 
 func _join(address: String, port: int) -> void:
+	if not link.active:
+		_room_address = address
+		_room_port = port
 	var result := link.join_host(address, port)
 	if result != OK:
 		hud.connection_status("加入失败（%s）。请检查地址和端口。" % error_string(result))
@@ -343,23 +364,86 @@ func _reset_player() -> void:
 
 func _arrive() -> void:
 	_clear_network()
-	var local_slot := 0 if link.is_host else 1
-	_place(local_player, local_slot)
-	_eye_prior = local_player.eye_position()
+	_load_world(DuelArena.new())
 	remote_player = Fighter.new()
 	add_child(remote_player)
-	_place(remote_player, 1 - local_slot)
 	remote_player.show_avatar(Color("#67b4c2") if link.is_host else Color("#c7a765"))
+	duel.begin()
+	_spawn_round()
+	for index in 10:
+		var voice := AudioStreamPlayer3D.new()
+		voice.volume_db = _audio[0].volume_db
+		voice.unit_size = 6.0
+		voice.max_distance = 55.0
+		add_child(voice)
+		_opponent_audio.append(voice)
+	_resume()
+
+func _load_world(next: TrialWorld) -> void:
+	if is_instance_valid(world):
+		remove_child(world)
+		world.queue_free()
+	world = next
+	add_child(world)
+
+func _spawn_round() -> void:
+	var local_slot := 0 if link.is_host else 1
+	local_player.respawn(DuelArena.SPAWNS[local_slot], DuelArena.SPAWN_YAW[local_slot])
+	remote_player.respawn(DuelArena.SPAWNS[1 - local_slot], DuelArena.SPAWN_YAW[1 - local_slot])
+	_last_remote.clear()
+	_remote_queue.clear()
+	_commands.clear()
+	_silence = 0
+	_reset_view()
 	_proxy_from = remote_player.global_position
 	_proxy_to = _proxy_from
+	_proxy_elapsed = 0.0
+
+func _reset_view() -> void:
+	requested_weapon = local_player.weapon
+	aim = Vector2(local_player.yaw, local_player.pitch)
+	_aim_prior = aim
+	_eye_prior = local_player.eye_position()
+	_jump_pressed = false
+	_fire_pressed = false
+	_reload_pressed = false
+	_number_hits = 0
+	_hit_time = 0.0
+	for mark in _marks:
+		mark.hide()
+	for tracer in _tracer_pool:
+		tracer.hide()
+	_tracer_timers.fill(0.0)
+
+func _update_duel_hud() -> void:
+	var state := {} if duel.phase == "offline" else duel.state()
+	hud.set_duel_state(state, 0 if link.is_host else 1, link.is_host)
+
+func _rematch() -> void:
+	if not link.is_host or not link.remote_ready or duel.phase != "finished":
+		return
+	duel.begin()
+	_spawn_round()
+	_resume()
 
 func _depart() -> void:
 	_clear_network()
+	duel.close()
+	_load_world(Arena.new())
+	local_player.respawn(SPAWN[0], 0.0)
+	_reset_view()
+	_pause()
 
 func _clear_network() -> void:
 	if is_instance_valid(remote_player):
+		remove_child(remote_player)
 		remote_player.queue_free()
 	remote_player = null
+	for voice in _opponent_audio:
+		voice.stop()
+		voice.queue_free()
+	_opponent_audio.clear()
+	_opponent_voice = 0
 	_commands.clear()
 	_remote_queue.clear()
 	_last_remote.clear()
@@ -370,11 +454,11 @@ func _clear_network() -> void:
 	_silence = 0
 
 func _enqueue_remote(command: Dictionary) -> void:
-	if _remote_queue.size() < 192:
+	if duel.phase == "live" and command.get("epoch", -1) == duel.epoch and _remote_queue.size() < 192:
 		_remote_queue.append(command)
 
 func _queue_snapshot(snapshot: Dictionary) -> void:
-	if not is_instance_valid(remote_player):
+	if not is_instance_valid(remote_player) or not snapshot.has("duel"):
 		return
 	var tick: int = snapshot.get("tick", -1)
 	if tick > _last_snapshot:
@@ -384,8 +468,19 @@ func _queue_snapshot(snapshot: Dictionary) -> void:
 func _reconcile() -> void:
 	var snapshot := _pending_snapshot
 	_pending_snapshot = {}
+	var new_round: bool = duel.epoch != snapshot["duel"]["epoch"]
+	var rematch_started: bool = duel.phase == "finished" and snapshot["duel"]["phase"] == "live"
+	duel.restore(snapshot["duel"])
+	if new_round:
+		_spawn_round()
+	if rematch_started:
+		_resume()
+	if duel.phase != "live":
+		_commands.clear()
 	_proxy_from = remote_player.global_position
 	_proxy_to = snapshot["host"]["position"]
+	if new_round:
+		_proxy_from = _proxy_to
 	_proxy_elapsed = 0.0
 	var proxy_data: Dictionary = snapshot["host"].duplicate()
 	proxy_data["position"] = _proxy_from
@@ -422,6 +517,8 @@ func _physics_process(_dt: float) -> void:
 	_world_tick += 1
 	if not _pending_snapshot.is_empty() and is_instance_valid(remote_player):
 		_reconcile()
+	if link.is_host and duel.advance():
+		_spawn_round()
 	_eye_prior = local_player.eye_position()
 	var command := _read_player()
 	if _smoke == "--self-test":
@@ -430,29 +527,52 @@ func _physics_process(_dt: float) -> void:
 		_network_test(command)
 	elif _smoke == "--bench-run":
 		_benchmark_input(command)
+	if link.remote_ready and duel.phase != "live":
+		if link.is_host:
+			_send_world_snapshot()
+		return
 	if link.remote_ready and not link.is_host:
+		command["epoch"] = duel.epoch
 		link.send_input(command)
 		_commands.append(command)
 		if _commands.size() > 256:
 			_commands.pop_front()
 		_seq += 1
-	var predicted := local_player.step(command, TICK)
-	if not predicted.is_empty():
+	var local_shot := local_player.step(command, TICK)
+	var other_shot := {}
+	var hosting := link.is_host and link.remote_ready and is_instance_valid(remote_player)
+	if hosting:
+		other_shot = remote_player.step(_next_remote_command(), TICK)
+	# Resolve both shots after movement so a simultaneous knockout is independent of slot.
+	var damage_to_guest := 0
+	var damage_to_host := 0
+	if not local_shot.is_empty():
 		_test_fires += 1
-		_local_shot(predicted)
-	if not link.is_host or not link.remote_ready or not is_instance_valid(remote_player):
+		var impact := _cast(local_shot, local_player)
+		_viewmodel.notify_attack(local_shot["weapon"])
+		_feedback(impact, true)
+		if hosting:
+			damage_to_guest = _send_duel_shot(impact, 0)
+	if not hosting:
 		return
-	var other := _next_remote_command()
-	var shot := remote_player.step(other, TICK)
-	if not shot.is_empty():
+	if not other_shot.is_empty():
 		_test_received += 1
-		var impact := _cast(shot, remote_player)
-		impact["slot"] = 1
+		var impact := _cast(other_shot, remote_player)
 		_feedback(impact, false)
-		link.send_shot(impact)
+		damage_to_host = _send_duel_shot(impact, 1)
+	duel.resolve_hits(damage_to_host, damage_to_guest)
+	_send_world_snapshot()
+
+func _send_world_snapshot() -> void:
 	if _world_tick % 2 == 0:
 		link.send_snapshot({"tick": _world_tick, "ack": _ack, "host": local_player.state(),
-			"guest": remote_player.state()})
+			"guest": remote_player.state(), "duel": duel.state()})
+
+func _send_duel_shot(impact: Dictionary, slot: int) -> int:
+	impact["slot"] = slot
+	impact["epoch"] = duel.epoch
+	link.send_shot(impact)
+	return DuelMatch.DAMAGE[impact["weapon"]] if impact["target"] == 99 else 0
 
 func _next_remote_command() -> Dictionary:
 	if not _remote_queue.is_empty():
@@ -462,11 +582,14 @@ func _next_remote_command() -> Dictionary:
 		return _last_remote
 	_silence += 1
 	var repeat_held := _silence < 8
+	# A missing command must not release the trigger and re-arm the semiautomatic pistol.
+	var pistol_held: bool = remote_player.weapon == Fighter.PISTOL and _last_remote.get("fire", false)
 	return {"move": _last_remote.get("move", Vector2.ZERO) if repeat_held else Vector2.ZERO,
+		"fire": pistol_held,
 		"jump": repeat_held and _last_remote.get("jump_held", false),
 		"crouch": repeat_held and _last_remote.get("crouch", false),
 		"walk": repeat_held and _last_remote.get("walk", false),
-		"yaw": _last_remote.get("yaw", 0.0), "pitch": _last_remote.get("pitch", 0.0)}
+		"yaw": _last_remote.get("yaw", remote_player.yaw), "pitch": _last_remote.get("pitch", remote_player.pitch)}
 
 func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 	var origin: Vector3 = shot["origin"]
@@ -488,15 +611,9 @@ func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 	return {"origin": origin, "end": end, "normal": normal, "target": target,
 		"weapon": shot["weapon"], "shots": shot["shots"]}
 
-func _local_shot(shot: Dictionary) -> void:
-	var impact := _cast(shot, local_player)
-	_viewmodel.notify_attack(shot["weapon"])
-	_feedback(impact, true)
-	if link.is_host and link.remote_ready:
-		impact["slot"] = 0
-		link.send_shot(impact)
-
 func _receive_shot(event: Dictionary) -> void:
+	if event.get("epoch", -1) != duel.epoch:
+		return
 	_test_received += 1
 	if int(event.get("slot", -1)) == 0:
 		_feedback(event, false)
@@ -517,9 +634,17 @@ func _feedback(event: Dictionary, own: bool) -> void:
 		_play_weapon_sound(event["weapon"])
 		if not link.remote_ready or link.is_host:
 			_show_hit(event["target"])
+	elif not _opponent_audio.is_empty():
+		if _smoke in ["--smoke-host", "--smoke-client"]:
+			_test_last_remote_weapon = event["weapon"]
+		var voice := _opponent_audio[_opponent_voice]
+		_opponent_voice = (_opponent_voice + 1) % _opponent_audio.size()
+		var bank: Array = _sounds[event["weapon"]]
+		voice.stream = bank[(int(event["shots"]) - 1) % bank.size()]
+		voice.global_position = event["origin"]
+		if DisplayServer.get_name() != "headless":
+			voice.play()
 	if event["weapon"] == Fighter.KNIFE:
-		if not own and _smoke in ["--smoke-host", "--smoke-client"]:
-			_test_saw_remote_swing = true
 		return
 	var origin: Vector3 = event["origin"]
 	var end: Vector3 = event["end"]
@@ -545,7 +670,7 @@ func _show_hit(target: int) -> void:
 	if target > 0:
 		_hit_time = 0.23
 		_number_hits += 1
-		hud.hit_label.text = "命中陪练" if target == 99 else "命中靶标  %02d" % target
+		hud.hit_label.text = "命中对手" if target == 99 else "命中靶标  %02d" % target
 
 func _process(dt: float) -> void:
 	camera.position = _eye_prior.lerp(local_player.eye_position(), Engine.get_physics_interpolation_fraction())
@@ -777,7 +902,9 @@ func _simulate_test(command: Dictionary) -> void:
 
 func _network_test(command: Dictionary) -> void:
 	if not link.remote_ready:
-		if _world_tick > 1536:
+		if _test_verified:
+			get_tree().quit()
+		elif _test_round > 0 or _world_tick > 1536:
 			print("NETWORK_TEST FAIL no peer")
 			get_tree().quit(1)
 		return
@@ -788,11 +915,34 @@ func _network_test(command: Dictionary) -> void:
 		command["weapon"] = Fighter.KNIFE
 	if _test_round in [58, 78, 140]:
 		command["fire_pressed"] = true
-	if _test_round == 180:
-		var valid := _test_fires == 3 and _test_received >= 3 and _test_saw_remote_swing and is_instance_valid(remote_player)
-		valid = valid and remote_player.position.z < 5.4 and local_player.position.z < 5.4
+	if _test_round >= 180 and not _test_verified:
+		var expected := 3 if link.is_host else 6
+		var remote_knife := _test_last_remote_weapon == Fighter.KNIFE
+		var valid := _test_fires == 3 and _test_received == expected and remote_knife and is_instance_valid(remote_player)
+		var local_slot := 0 if link.is_host else 1
+		var local_spawn: Vector3 = DuelArena.SPAWNS[local_slot]
+		var other_spawn: Vector3 = DuelArena.SPAWNS[1 - local_slot]
+		valid = valid and world is DuelArena and absf(local_player.position.z) < absf(local_spawn.z) - 0.6
+		valid = valid and absf(remote_player.position.z) < absf(other_spawn.z) - 0.6
 		valid = valid and local_player.weapon == Fighter.KNIFE and remote_player.weapon == Fighter.KNIFE
+		if not valid and _test_round < 384:
+			return
 		print("NETWORK_TEST ", "PASS" if valid else "FAIL", " role=", "host" if link.is_host else "guest",
 			" local_shots=", _test_fires, " confirmed=", _test_received, " ack=", _ack,
+			" remote_knife=", int(remote_knife),
 			" local_z=", snappedf(local_player.position.z, 0.001), " other_z=", snappedf(remote_player.position.z, 0.001))
-		get_tree().quit(0 if valid else 1)
+		if not valid:
+			get_tree().quit(1)
+			return
+		_test_verified = true
+		_confirm_smoke_result.rpc()
+	if _test_verified and _test_peer_verified:
+		get_tree().quit()
+	elif _test_round >= 640:
+		print("NETWORK_TEST FAIL peer result timed out")
+		get_tree().quit(1)
+
+@rpc("any_peer", "call_remote", "reliable", 3)
+func _confirm_smoke_result() -> void:
+	if _smoke in ["--smoke-host", "--smoke-client"] and link.remote_ready:
+		_test_peer_verified = true

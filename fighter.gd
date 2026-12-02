@@ -155,6 +155,22 @@ func reset_equipment() -> void:
 	_rifle_recoil.reset()
 	_fire_held = false
 
+func respawn(at: Vector3, facing: float) -> void:
+	global_position = at
+	velocity = Vector3.ZERO
+	grounded = false
+	yaw = facing
+	pitch = 0.0
+	_stance = 0.0
+	weapon = RIFLE
+	shots = 0
+	last_fire = 0.0
+	accuracy_speed = 0.0
+	reset_equipment()
+	_apply_stance()
+	_show_avatar_weapon()
+	reset_physics_interpolation()
+
 static func look_direction(yaw_angle: float, pitch_angle: float) -> Vector3:
 	return Vector3(-sin(yaw_angle) * cos(pitch_angle), sin(pitch_angle),
 		-cos(yaw_angle) * cos(pitch_angle))

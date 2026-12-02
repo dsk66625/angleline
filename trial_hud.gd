@@ -6,6 +6,7 @@ signal resumed
 signal host_requested(port: int)
 signal join_requested(address: String, port: int)
 signal leave_requested
+signal rematch_requested
 signal reset_requested
 signal quit_requested
 
@@ -14,6 +15,8 @@ const GREEN := Color("#cdff7a")
 const PAPER := Color("#e6ece8")
 const MUTED := Color("#adbfbe")
 const DARK := Color("#131e22")
+const PRACTICE_KEYS := "WASD 移动 · 长按空格连跳 · 滚轮跳 · Ctrl 蹲 · Shift 静步 · 1 主武器 · 2 手枪 · 3 近战 · R 换弹 · F 检视 · F2 复位 · Esc 设置"
+enum Page { GENERAL, CROSSHAIR, DUEL }
 const CAPS := [0, 60, 120, 144, 165, 240, 360, 480, -1]
 const RESOLUTIONS := [
 	Vector2i.ZERO,
@@ -44,6 +47,26 @@ var _custom_cap: LineEdit
 var _sync: CheckButton
 var _sound: HSlider
 var _connection: Label
+var _play_button: Button
+var _reset_button: Button
+var _duel_page: VBoxContainer
+var _duel_tab: Button
+var _connect_form: VBoxContainer
+var _room_details: VBoxContainer
+var _room_endpoint: Label
+var _host_addresses: HBoxContainer
+var _interface_list: OptionButton
+var _interface_ips := PackedStringArray()
+var _rematch_button: Button
+var _room_result: Label
+var _room_active := false
+var _hosting := false
+var _score_panel: PanelContainer
+var _round_label: Label
+var _score_label: Label
+var _round_result: Label
+var _health_label: Label
+var _keys: Label
 var _settings_profile: Label
 var _settings_error: Label
 var _general_page: VBoxContainer
@@ -165,6 +188,9 @@ func _build_in_game() -> void:
 	var stats := VBoxContainer.new()
 	telemetry.add_child(stats)
 	stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_health_label = _label("", 19, Color.WHITE)
+	stats.add_child(_health_label)
+	_health_label.hide()
 	rig_label = _label("", 16, PAPER)
 	stats.add_child(rig_label)
 	position_label = _label("", 13, MUTED)
@@ -178,9 +204,29 @@ func _build_in_game() -> void:
 	var key_panel := _panel(layout, Color("#19272bd9"), Color("#53696a"), 9, 4)
 	key_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	key_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var keys := _label("WASD 移动 · 长按空格连跳 · 滚轮跳 · Ctrl 蹲 · Shift 静步 · 1 主武器 · 2 手枪 · 3 近战 · R 换弹 · F 检视 · F2 复位 · Esc 设置", 13, PAPER)
-	keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	key_panel.add_child(keys)
+	_keys = _label(PRACTICE_KEYS, 13, PAPER)
+	_keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	key_panel.add_child(_keys)
+
+	var score_anchor := CenterContainer.new()
+	_root.add_child(score_anchor)
+	score_anchor.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	score_anchor.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	score_anchor.offset_top = 22
+	score_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_score_panel = _panel(score_anchor, Color("#19272bf0"), Color("#53696a"), 18, 7)
+	_score_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var score_stack := VBoxContainer.new()
+	score_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	score_stack.add_theme_constant_override("separation", 1)
+	_score_panel.add_child(score_stack)
+	_round_label = _label("", 13, MUTED)
+	_score_label = _label("", 22, PAPER)
+	_round_result = _label("", 15, GREEN)
+	for label in [_round_label, _score_label, _round_result]:
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		score_stack.add_child(label)
+	_score_panel.hide()
 
 	crosshair = Reticle.new()
 	_root.add_child(crosshair)
@@ -211,23 +257,25 @@ func _build_pause() -> void:
 	_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var panel := _panel(_center, DARK, Color("#53696a"), 26, 16)
 	var body := VBoxContainer.new()
+	body.custom_minimum_size.x = 500
 	body.add_theme_constant_override("separation", 8)
 	panel.add_child(body)
 	var header := HBoxContainer.new()
 	body.add_child(header)
 	header.add_child(_label("角线", 34, PAPER))
 	_spacer(header)
-	var play := _button(header, "进入练习", _apply_and_resume)
-	play.add_theme_color_override("font_color", GREEN)
+	_play_button = _button(header, "进入练习", _apply_and_resume)
+	_play_button.add_theme_color_override("font_color", GREEN)
 	_settings_profile = _label("ANGLELINE  /  手感测试场", 14, GREEN)
 	body.add_child(_settings_profile)
 
 	var tabs := HBoxContainer.new()
 	body.add_child(tabs)
 	var group := ButtonGroup.new()
-	_general_tab = _button(tabs, "常规设置", _select_page.bind(false))
-	_crosshair_tab = _button(tabs, "准星设置", _select_page.bind(true))
-	for tab in [_general_tab, _crosshair_tab]:
+	_general_tab = _button(tabs, "常规设置", _select_page.bind(Page.GENERAL))
+	_crosshair_tab = _button(tabs, "准星设置", _select_page.bind(Page.CROSSHAIR))
+	_duel_tab = _button(tabs, "双人对战", _select_page.bind(Page.DUEL))
+	for tab in [_general_tab, _crosshair_tab, _duel_tab]:
 		tab.toggle_mode = true
 		tab.button_group = group
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -287,29 +335,12 @@ func _build_pause() -> void:
 	_sound.step = 1
 	_sound.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.add_child(_sound)
-	var network_bar := HBoxContainer.new()
-	_general_page.add_child(network_bar)
-	network_bar.add_child(_label("局域网", 16, GREEN))
-	_address = LineEdit.new()
-	_address.placeholder_text = "主机 IP"
-	_address.text = "127.0.0.1"
-	_address.custom_minimum_size.x = 119.0
-	network_bar.add_child(_address)
-	_port = SpinBox.new()
-	_port.min_value = 1024
-	_port.max_value = 65535
-	_port.value = 27428
-	network_bar.add_child(_port)
-	_button(network_bar, "开房", func() -> void: host_requested.emit(int(_port.value)))
-	_button(network_bar, "加入", func() -> void: join_requested.emit(_address.text.strip_edges(), int(_port.value)))
-	_button(network_bar, "断开", func() -> void: leave_requested.emit())
-	_connection = _label("当前为离线练习", 13, MUTED)
-	_general_page.add_child(_connection)
 	_crosshair_page = VBoxContainer.new()
 	_crosshair_page.add_theme_constant_override("separation", 8)
 	body.add_child(_crosshair_page)
 	_build_crosshair_page()
-	_select_page(false)
+	_build_duel_page(body)
+	_select_page(Page.GENERAL)
 	_settings_error = _label("", 13, Color("#ffc68e"))
 	body.add_child(_settings_error)
 	_settings_error.hide()
@@ -317,7 +348,7 @@ func _build_pause() -> void:
 	body.add_child(_footer)
 	_footer.add_child(_label("Esc 放弃更改并返回", 13, MUTED))
 	_spacer(_footer)
-	_button(_footer, "复位练习", func() -> void: reset_requested.emit())
+	_reset_button = _button(_footer, "复位练习", func() -> void: reset_requested.emit())
 	_button(_footer, "退出", func() -> void: quit_requested.emit())
 
 func mount_update_menu(menu: Control, open_menu: Callable) -> Button:
@@ -331,11 +362,158 @@ func mount_update_menu(menu: Control, open_menu: Callable) -> Button:
 			button.grab_focus())
 	return button
 
-func _select_page(edit_crosshair: bool) -> void:
-	_general_page.visible = not edit_crosshair
-	_crosshair_page.visible = edit_crosshair
-	_general_tab.set_pressed_no_signal(not edit_crosshair)
-	_crosshair_tab.set_pressed_no_signal(edit_crosshair)
+func _select_page(page: Page) -> void:
+	_general_page.visible = page == Page.GENERAL
+	_crosshair_page.visible = page == Page.CROSSHAIR
+	_duel_page.visible = page == Page.DUEL
+	_settings_profile.visible = not _duel_page.visible
+	_general_tab.set_pressed_no_signal(_general_page.visible)
+	_crosshair_tab.set_pressed_no_signal(_crosshair_page.visible)
+	_duel_tab.set_pressed_no_signal(_duel_page.visible)
+
+func _build_duel_page(body: Container) -> void:
+	_duel_page = VBoxContainer.new()
+	_duel_page.add_theme_constant_override("separation", 10)
+	body.add_child(_duel_page)
+	_duel_page.add_child(_label("D/01   ·   局域网 1 对 1", 23, PAPER))
+	_duel_page.add_child(_label("两人就位后自动开赛，先赢 5 回合获胜。", 15, MUTED))
+
+	_connect_form = VBoxContainer.new()
+	_connect_form.add_theme_constant_override("separation", 8)
+	_duel_page.add_child(_connect_form)
+	var form := GridContainer.new()
+	form.columns = 2
+	form.add_theme_constant_override("h_separation", 12)
+	_connect_form.add_child(form)
+	form.add_child(_label("房主地址", 15, PAPER))
+	_address = LineEdit.new()
+	_address.placeholder_text = "加入时填写房主的局域网 IP"
+	_address.max_length = 253
+	_address.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	form.add_child(_address)
+	_address.text_submitted.connect(func(_text: String) -> void: _request_join())
+	form.add_child(_label("UDP 端口", 15, PAPER))
+	_port = SpinBox.new()
+	_port.min_value = 1
+	_port.max_value = 65535
+	_port.value = 27428
+	form.add_child(_port)
+	var actions := HBoxContainer.new()
+	_connect_form.add_child(actions)
+	_button(actions, "开房", _request_host)
+	_button(actions, "加入", _request_join)
+
+	_room_details = VBoxContainer.new()
+	_room_details.add_theme_constant_override("separation", 8)
+	_duel_page.add_child(_room_details)
+	_room_endpoint = _label("", 16, PAPER)
+	_room_endpoint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	_room_details.add_child(_room_endpoint)
+	_host_addresses = HBoxContainer.new()
+	_room_details.add_child(_host_addresses)
+	_host_addresses.add_child(_label("房主地址", 15, PAPER))
+	_interface_list = OptionButton.new()
+	_interface_list.fit_to_longest_item = false
+	_interface_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_host_addresses.add_child(_interface_list)
+	_button(_host_addresses, "复制地址", func() -> void:
+		var selected := _interface_list.selected
+		if selected >= 0:
+			DisplayServer.clipboard_set(_interface_ips[selected]))
+	_room_result = _label("", 18, GREEN)
+	_room_details.add_child(_room_result)
+	_room_result.hide()
+	var room_actions := HBoxContainer.new()
+	_room_details.add_child(room_actions)
+	_rematch_button = _button(room_actions, "再来一局", func() -> void: rematch_requested.emit())
+	_rematch_button.hide()
+	_button(room_actions, "离开房间", func() -> void: leave_requested.emit())
+	_room_details.hide()
+
+	_connection = _label("请在同一局域网使用相同版本和端口。", 14, MUTED)
+	_connection.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_duel_page.add_child(_connection)
+
+func _request_host() -> void:
+	if _apply_edits():
+		host_requested.emit(int(_port.value))
+
+func _request_join() -> void:
+	var address := _address.text.strip_edges()
+	if address.is_empty():
+		_connection.text = "请填写房主地址。同机试玩可填 127.0.0.1。"
+		_address.grab_focus()
+		return
+	if _apply_edits():
+		join_requested.emit(address, int(_port.value))
+
+func _list_host_addresses() -> void:
+	_interface_list.clear()
+	_interface_ips.clear()
+	var preferred := -1
+	for iface in IP.get_local_interfaces():
+		for value: String in iface["addresses"]:
+			if ":" in value or value.begins_with("127.") or value == "0.0.0.0" or value in _interface_ips:
+				continue
+			if preferred < 0 and not value.begins_with("169.254."):
+				preferred = _interface_ips.size()
+			_interface_ips.append(value)
+			_interface_list.add_item("%s  ·  %s" % [value, iface["friendly"]])
+	if _interface_ips.is_empty():
+		_interface_ips.append("127.0.0.1")
+		_interface_list.add_item("127.0.0.1  ·  仅限本机")
+	_interface_list.select(maxi(preferred, 0))
+	_interface_list.tooltip_text = "选择与另一名玩家连接同一局域网的网卡。"
+
+func set_room(active: bool, hosting: bool, ready: bool, address: String, port: int) -> void:
+	if active and hosting and not _hosting:
+		_list_host_addresses()
+	_room_active = active
+	_hosting = active and hosting
+	_connect_form.visible = not active
+	_room_details.visible = active
+	_host_addresses.visible = _hosting
+	_reset_button.visible = not ready
+	if active:
+		_room_endpoint.text = "房主  ·  UDP %d" % port if hosting else "房主  %s  ·  UDP %d" % [address, port]
+	_play_button.text = "返回对战" if ready else "进入练习"
+	_keys.text = "WASD 移动 · 空格跳 · Ctrl 蹲 · Shift 静步 · 1 / 2 / 3 切换武器 · R 换弹 · Esc 房间与设置" if ready else PRACTICE_KEYS
+
+func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
+	var playing := not state.is_empty()
+	_score_panel.visible = playing
+	_health_label.visible = playing
+	if not playing:
+		_room_result.hide()
+		_rematch_button.hide()
+		return
+	var score = state["score"]
+	var health: int = state["hp"][local_slot]
+	_round_label.text = "D/01   ·   第 %d 回合   ·   先赢 5 回合" % state["round"]
+	_score_label.text = "我方  %d    —    %d  对手" % [score[local_slot], score[1 - local_slot]]
+	_health_label.text = "生命  %d" % health
+	_health_label.modulate = Color("#ffac92") if health <= 30 else GREEN
+	var phase: String = state["phase"]
+	var winner: int = state["winner"]
+	var result := ""
+	if phase == "intermission":
+		if winner < 0:
+			result = "本回合平局"
+		else:
+			result = "本回合胜利" if winner == local_slot else "本回合落败"
+		result += "   ·   %d 秒后开局" % state["remaining"]
+	elif phase == "finished":
+		result = "对局胜利" if winner == local_slot else "对局落败"
+		result += "   ·   Esc 打开房间重赛" if is_host else "   ·   等待房主重赛"
+	_round_result.text = result
+	_round_result.visible = not result.is_empty()
+	_room_result.visible = phase == "finished"
+	_rematch_button.visible = phase == "finished" and is_host
+	if phase == "finished":
+		_room_result.text = "%s   ·   %d — %d" % ["对局胜利" if winner == local_slot else "对局落败",
+			score[local_slot], score[1 - local_slot]]
+		if not is_host:
+			_room_result.text += "   ·   等待房主重赛"
 
 func _build_crosshair_page() -> void:
 	_crosshair_page.custom_minimum_size.x = 460
@@ -448,6 +626,9 @@ func _update_preview() -> void:
 	_preview.apply_style(_edited_style())
 
 func dismiss_crosshair_popup() -> bool:
+	if _interface_list.get_popup().visible:
+		_interface_list.get_popup().hide()
+		return true
 	if _color.get_popup().visible:
 		_color.get_popup().hide()
 		return true
@@ -521,27 +702,33 @@ func load_values(settings: Dictionary) -> void:
 	_sound.value = settings["volume"]
 
 func _apply_and_resume() -> void:
+	if _apply_edits():
+		resumed.emit()
+
+func _apply_edits() -> bool:
 	var fields := [_sense, _axis_x, _axis_y]
 	for field in fields:
 		if not field.text.is_valid_float() or float(field.text) <= 0.0 or float(field.text) > 50.0:
-			_select_page(false)
+			_select_page(Page.GENERAL)
 			_settings_error.text = "灵敏度和轴向倍率请输入大于 0 且不超过 50 的数字。"
 			_settings_error.show()
-			return
+			return false
 	if CAPS[_cap.selected] == -1 and (not _custom_cap.text.is_valid_int() or int(_custom_cap.text) < 30 or int(_custom_cap.text) > 2000):
-		_select_page(false)
+		_select_page(Page.GENERAL)
 		_settings_error.text = "自定义帧率请输入 30 到 2000 之间的整数。"
 		_settings_error.show()
-		return
+		return false
 	_settings_error.hide()
 	applied.emit({"sensitivity": float(_sense.text), "axis_x": float(_axis_x.text),
 		"axis_y": float(_axis_y.text), "view": _preset.selected,
 		"resolution": RESOLUTIONS[_resolution.selected], "fullscreen": _fullscreen.button_pressed,
 		"cap": int(_custom_cap.text) if CAPS[_cap.selected] == -1 else CAPS[_cap.selected],
 		"vsync": _sync.button_pressed, "volume": int(_sound.value), "crosshair": _edited_style()})
-	resumed.emit()
+	return true
 
 func show_menu(visible_menu: bool) -> void:
+	if visible_menu and _room_active:
+		_select_page(Page.DUEL)
 	_center.visible = visible_menu
 	_veil.visible = visible_menu
 	crosshair.visible = not visible_menu
