@@ -160,6 +160,8 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 		_t += dt
 		if _t >= _dur:
 			_state = "idle"
+			if _weapon == TrialFighter.KNIFE:
+				_spin_knife(0.0)
 			_rest_hands()
 	_flash = maxf(_flash - dt, 0.0)
 	_trigger = maxf(_trigger - dt, 0.0)
@@ -178,7 +180,12 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 	if _state == "deploy":
 		var p := clampf(_t / _dur, 0.0, 1.0)
 		var left := pow(1.0 - p, 2.0)
-		pos += Vector3(0.0, -0.30 * left, 0.08 * left)
+		if _weapon == TrialFighter.KNIFE:
+			# Give the rotating blade clearance in front of the camera.
+			var arc := sin(PI * p)
+			pos += Vector3(0.0, -0.045 * left + 0.075 * arc, -0.13 * left - 0.26 * arc)
+		else:
+			pos += Vector3(0.0, -0.30 * left, 0.08 * left)
 		rot += Vector3(-0.75 * left, 0.20 * left, 0.28 * left)
 		_deploy_hands(p)
 	elif _state == "reload":
@@ -401,8 +408,8 @@ func _inspect_hands(u: float) -> void:
 
 func _inspect_pose(weapon: int, u: float) -> Array:
 	if weapon == TrialFighter.KNIFE:
-		var lift := sin(PI * clampf(u / 0.9, 0.0, 1.0)) * 0.05
-		return [Vector3(0.0, lift, -0.04), Vector3(0.15, 0.25, 0.0)]
+		var reach := smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.90, 1.0, u))
+		return [Vector3(0.0, 0.07, -0.275) * reach, Vector3(0.15, 0.25, 0.0) * reach]
 	if weapon == TrialFighter.RIFLE:
 		return _keys(u, [
 			[0.0, Vector3.ZERO, Vector3.ZERO],
