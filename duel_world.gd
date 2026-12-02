@@ -30,6 +30,7 @@ func _ready() -> void:
 	_walkway()
 	_spawn_zone()
 	_skyline()
+	_sightline_panels()
 	_build_batches()
 
 
@@ -201,3 +202,30 @@ func _skyline() -> void:
 	_sym(Vector3(19, 3.5, 8), Vector3(7, 7, 10), "steel")
 	_sym(Vector3(-18, 8.0, 14), Vector3(5, 5, 8), "charcoal")
 	_sym(Vector3(22, 6.5, -14), Vector3(9, 13, 12), "deep")
+
+
+## Matte liners in the eye-height part of the wall, shared by both spawns.
+## A small emission term keeps the same grey readable on the sunless side.
+func _sightline_panels() -> void:
+	var liner := StandardMaterial3D.new()
+	liner.albedo_color = Color("#85908e")
+	liner.roughness = 0.96
+	liner.emission_enabled = true
+	liner.emission = Color("#b1bab6")
+	liner.emission_energy_multiplier = 0.48
+	_materials["liner"] = liner
+	_boxes["liner"] = []
+	# Back walls at the ends of the outer lanes. Leave the spawn markings clear.
+	for x in [-9.45, 9.45]:
+		_sym(Vector3(x, 1.58, 16.68), Vector3(6.12, 1.18, 0.026), "liner", false)
+	# In a crouched peek the staggered baffles themselves obscure the end wall.
+	for z in [4.589, 11.589]:
+		_sym(Vector3(-10.4, 1.54, z), Vector3(1.7, 1.18, 0.018), "liner", false)
+	# Fold the finish around both ends of the mid screens.
+	for x in [-0.21, 4.01]:
+		for z in [7.741, 8.259]:
+			_sym(Vector3(x, 1.53, z), Vector3(0.38, 1.22, 0.016), "liner", false)
+	for x in [-0.408, 4.208]:
+		_sym(Vector3(x, 1.53, 8.0), Vector3(0.014, 1.22, 0.53), "liner", false)
+	# The deck raises the opponent's head by 1.05 m against the long side wall.
+	_sym(Vector3(12.68, 2.56, 6.2), Vector3(0.026, 1.38, 12.4), "liner", false)

@@ -24,11 +24,12 @@ static func materials() -> Dictionary:
 	return VmGeo.mats()
 
 
-static func _hand(materials: Dictionary, parent: Node3D, node_name: String, side: int, live: Dictionary, solved: Dictionary, dual := false, override := {}, moving_sleeve := false) -> Dictionary:
+static func _hand(materials: Dictionary, parent: Node3D, node_name: String, side: int, live: Dictionary, solved: Dictionary, dual := false, override := {}, moving_sleeve := false, sleeve_bend := Vector2.ZERO) -> Dictionary:
 	var pose: Dictionary = solved["pose"].duplicate()
 	for key in override:
 		pose[key] = override[key]
-	var rig := VmHands.build(materials, side, pose, live, dual, solved["dip"], 1.0, 0.28 if moving_sleeve else 0.16, moving_sleeve)
+	var rig := VmHands.build(materials, side, pose, live, dual, solved["dip"], 1.0,
+		0.28 if moving_sleeve else 0.16, moving_sleeve, Transform3D.IDENTITY, sleeve_bend)
 	VmHands.place(rig, solved)
 	for key in override:
 		VmHands.curl(rig, key, (override[key] as Vector2).x, (override[key] as Vector2).y)
@@ -169,7 +170,9 @@ static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false
 		var fire_solve := _right_grip(grip_center, 0.30, 0.019)
 		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
 		var sup_solve := VmHands.wrap_pose(Vector3(0, -0.006, -0.260), Vector3(0, 0, 1), Vector3(0.85, -0.5, 0), Vector3(0.5, 0.85, 0), 0.025)
-		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS, sup_solve, true, {}, moving_sleeves)
+		# The support forearm settles below the wrist that cups the handguard.
+		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS,
+			sup_solve, true, {}, moving_sleeves, Vector2(-0.034, -0.042))
 		_attach_spare(support, mag_node)
 	var muzzle := Vector3(0, 0.012, -0.545)
 	root.add_child(VmGeo.flash(mats, muzzle, 1.0))
@@ -293,11 +296,13 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	# and shows only a stub below the pinky, joined to the ring by a pommel neck.
 	var mcp: Vector3 = solved["origin"] + solved["basis"] * Vector3(0.026, 0.002, VmHands.KNUCKLE_Z)
 	var prox: Vector3 = solved["basis"] * (Basis.from_euler(Vector3(-kpose["index"].x, 0, 0)) * Vector3(0, 0, -1))
-	var ring_axis := prox.normalized()
-	var rim_side := (-fwd + Vector3.DOWN * 0.8).slide(ring_axis).normalized()
+	var finger_axis := prox.normalized()
+	# Cant the rim around the handle, leaving the spin pivot on the index.
+	var ring_axis := finger_axis.rotated(fwd, deg_to_rad(-13.0))
+	var rim_side := (-fwd + Vector3.DOWN * 0.8).slide(finger_axis).normalized()
 	# The index passes through one side of the opening, leaving a crescent of
 	# daylight. Join the handle to the adjacent rim without crossing the hole.
-	var ring_center := mcp + ring_axis * 0.020 + rim_side * 0.0030
+	var ring_center := mcp + finger_axis * 0.020 + rim_side * 0.0030
 	var ring_radius := 0.0145
 	var knife := {}
 	var ycol := (Vector3.UP - fwd * fwd.dot(Vector3.UP)).normalized()
@@ -331,7 +336,7 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	_blade_faces(blade)
 	VmHands._bake_parts(knife, blade, Transform3D(Basis.IDENTITY, fwd * 0.14 + ycol * 0.004))
 	var knife_node := VmGeo.pivot_node(knife, mats, ring_center, "Knife")
-	knife_node.set_meta("spin_axis", ring_axis)
+	knife_node.set_meta("spin_axis", finger_axis)
 	root.add_child(knife_node)
 	root.set_meta("muzzle", Vector3.ZERO)
 	return root

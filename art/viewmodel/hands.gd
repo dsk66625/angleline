@@ -72,7 +72,7 @@ static func fist_pose(center := Vector3(0, -0.030, -0.070), radius := 0.017) -> 
 	return wrap_pose(center, Vector3(1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, -1), radius, 0.5)
 
 
-static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dictionary, dual := false, dip := {}, bulk := 1.0, sleeve_len := 0.16, moving_sleeve := false, thumb_mount := Transform3D.IDENTITY) -> Dictionary:
+static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dictionary, dual := false, dip := {}, bulk := 1.0, sleeve_len := 0.16, moving_sleeve := false, thumb_mount := Transform3D.IDENTITY, sleeve_bend := Vector2.ZERO) -> Dictionary:
 	var mirror := -1.0 if side == RIGHT else 1.0
 	var root := Node3D.new()
 	root.name = "HandR" if side == RIGHT else "HandL"
@@ -128,6 +128,8 @@ static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dict
 	var sleeve_node: MeshInstance3D
 	if moving_sleeve:
 		sleeve_node = VmGeo.merge(sleeve, materials)
+		if sleeve_bend != Vector2.ZERO:
+			_add_cradle_shape(sleeve_node, sleeve_len, sleeve_bend)
 		sleeve_node.name = "Forearm"
 		sleeve_node.material_override = materials[VmGeo.CLOTH]
 		sleeve_node.position = wrist
@@ -200,13 +202,43 @@ static func _drape_sleeve(point: Vector3, length: float) -> Vector3:
 	return Vector3(point.x * drape, point.y * drape, point.z)
 
 
+## One morph on the rifle support sleeve. Both shapes share the cuff and elbow.
+static func _add_cradle_shape(sleeve: MeshInstance3D, length: float, bend: Vector2) -> void:
+	var base := sleeve.mesh.surface_get_arrays(0)
+	var positions: PackedVector3Array = base[Mesh.ARRAY_VERTEX].duplicate()
+	var normals: PackedVector3Array = base[Mesh.ARRAY_NORMAL].duplicate()
+	for i in positions.size():
+		var t := clampf(positions[i].z / length, 0.0, 1.0)
+		var offset := bend * (4.0 * t * (1.0 - t))
+		positions[i] += Vector3(offset.x, offset.y, 0)
+		var slope := bend * (4.0 * (1.0 - 2.0 * t) / length)
+		var n := normals[i]
+		n.z -= slope.dot(Vector2(n.x, n.y))
+		normals[i] = n.normalized()
+	var cradle := []
+	cradle.resize(Mesh.ARRAY_MAX)
+	cradle[Mesh.ARRAY_VERTEX] = positions
+	cradle[Mesh.ARRAY_NORMAL] = normals
+	var mesh := ArrayMesh.new()
+	mesh.add_blend_shape("Cradle")
+	mesh.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_NORMALIZED
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, base, [cradle])
+	sleeve.mesh = mesh
+
+
 ## The cuff follows the wrist. The cloth reaches the same offscreen elbow when
 ## the hand moves to another grip or the weapon rolls during inspection.
 static func aim_forearm(rig: Dictionary, elbow_world: Vector3) -> void:
-	var sleeve: Node3D = rig["forearm"]
+	var sleeve: MeshInstance3D = rig["forearm"]
 	if sleeve == null:
 		return
 	var wrist: Node3D = rig["root"]
+	if sleeve.get_blend_shape_count() > 0:
+		var home: Transform3D = wrist.get_meta("home")
+		# The first 7 cm of travel uncurl the sleeve before the magazine arrives.
+		var cradle := 1.0 - smoothstep(0.0, 0.07, wrist.position.distance_to(home.origin))
+		if not is_equal_approx(sleeve.get_blend_shape_value(0), cradle):
+			sleeve.set_blend_shape_value(0, cradle)
 	var to_elbow := wrist.to_local(elbow_world) - sleeve.position
 	var length := to_elbow.length()
 	if length < 0.001:

@@ -79,33 +79,8 @@ func _ready() -> void:
 func show_avatar(color: Color) -> void:
 	if is_instance_valid(_avatar):
 		return
-	_avatar = Node3D.new()
+	_avatar = VmAvatar.new(color, Vector2(STAND_HEIGHT, DUCK_HEIGHT), func() -> float: return pitch)
 	add_child(_avatar)
-	var vest := StandardMaterial3D.new()
-	vest.albedo_color = color
-	vest.roughness = 0.9
-	var trim := StandardMaterial3D.new()
-	trim.albedo_color = Color("#252e33")
-	trim.roughness = 0.9
-	_piece(Vector3(0.58, 0.69, 0.35), Vector3(0, 1.06, 0), vest)
-	_piece(Vector3(0.32, 0.32, 0.30), Vector3(0, 1.55, 0), trim)
-	_piece(Vector3(0.18, 0.58, 0.19), Vector3(-0.16, 0.42, 0), trim)
-	_piece(Vector3(0.18, 0.58, 0.19), Vector3(0.16, 0.42, 0), trim)
-	var mats := VmWeapons.materials()
-	_avatar_rifle = VmWeapons.build_rifle(mats, true)
-	_avatar_rifle.position = Vector3(0.27, 1.17, -0.20)
-	_avatar_rifle.rotation = Vector3(-0.05, 0, 0)
-	_avatar_rifle.get_node("Flash").visible = false
-	_avatar.add_child(_avatar_rifle)
-	_avatar_pistol = VmWeapons.build_pistol(mats, true)
-	_avatar_pistol.position = Vector3(0.27, 1.15, -0.16)
-	_avatar_pistol.get_node("Flash").visible = false
-	_avatar.add_child(_avatar_pistol)
-	_avatar_knife = Node3D.new()
-	_avatar_knife.position = Vector3(0.27, 1.15, -0.16)
-	_avatar.add_child(_avatar_knife)
-	_avatar_knife.add_child(VmWeapons.build_knife(mats, true))
-	_apply_stance()
 	_show_avatar_weapon()
 
 func _piece(size: Vector3, location: Vector3, material: Material, parent: Node3D = _avatar) -> MeshInstance3D:
@@ -121,16 +96,11 @@ func _piece(size: Vector3, location: Vector3, material: Material, parent: Node3D
 
 func _show_avatar_weapon() -> void:
 	if is_instance_valid(_avatar):
-		_avatar_rifle.visible = weapon == RIFLE
-		_avatar_pistol.visible = weapon == PISTOL
-		_avatar_knife.visible = weapon == KNIFE
+		(_avatar as VmAvatar).sync_pose(yaw, pitch, _stance, weapon)
 
 func _swing_avatar_knife() -> void:
-	if is_instance_valid(_avatar_knife):
-		_avatar_knife.rotation.y = -0.6
-		var swing := _avatar_knife.create_tween()
-		swing.tween_property(_avatar_knife, "rotation:y", 0.85, 0.10)
-		swing.tween_property(_avatar_knife, "rotation:y", 0.0, 0.19)
+	if is_instance_valid(_avatar):
+		(_avatar as VmAvatar).swing_knife()
 
 func _apply_stance() -> void:
 	eye = lerpf(STAND_EYE, DUCK_EYE, _stance)
@@ -138,8 +108,7 @@ func _apply_stance() -> void:
 	_shape.size = Vector3(HULL_WIDTH, height, HULL_WIDTH)
 	_collider.position.y = height * 0.5
 	if is_instance_valid(_avatar):
-		_avatar.scale.y = height / STAND_HEIGHT
-		_avatar.rotation.y = yaw
+		(_avatar as VmAvatar).sync_pose(yaw, pitch, _stance, weapon)
 
 func eye_position() -> Vector3:
 	return global_position + Vector3.UP * eye
