@@ -22,7 +22,7 @@ const GLOVE := Color("#333738")
 const GLOVE_PAD := Color("#494a44")
 const GLOVE_TIP := Color("#363b39")
 const CUFF := Color("#242a2e")
-const SLEEVE := Color("#364646")
+const SLEEVE := Color("#303a39")
 
 const FINGERS := ["index", "middle", "ring", "pinky"]
 const ROOT_X := {"index": -0.026, "middle": -0.009, "ring": 0.009, "pinky": 0.026}
@@ -105,13 +105,17 @@ static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dict
 	# Narrow welt at the cuff, a loose fold below it and a fuller elbow.
 	VmGeo.loft(sleeve, VmGeo.MATTE, SLEEVE, [
 		Vector4(-0.006, 0.0, 0.021, 0.019), Vector4(0.008, 0.0, 0.026, 0.024),
-		Vector4(sleeve_len * 0.13, -0.001, 0.031, 0.027), Vector4(sleeve_len * 0.18, 0.0, 0.028, 0.026),
-		Vector4(sleeve_len * 0.32, 0.002, 0.035, 0.030), Vector4(sleeve_len * 0.65, 0.003, 0.040, 0.036),
-		Vector4(sleeve_len, 0.001, 0.046, 0.039)], Vector3.ZERO, Vector3.ZERO, 12, 0.88)
+		Vector4(sleeve_len * 0.11, -0.001, 0.030, 0.027), Vector4(sleeve_len * 0.16, 0.0, 0.027, 0.024),
+		Vector4(sleeve_len * 0.23, 0.002, 0.033, 0.029), Vector4(sleeve_len * 0.32, 0.001, 0.035, 0.031),
+		Vector4(sleeve_len * 0.40, 0.000, 0.033, 0.029), Vector4(sleeve_len * 0.49, -0.002, 0.039, 0.033),
+		Vector4(sleeve_len * 0.58, -0.001, 0.037, 0.031), Vector4(sleeve_len * 0.76, 0.003, 0.042, 0.036),
+		Vector4(sleeve_len, 0.001, 0.046, 0.039)], Vector3.ZERO, Vector3.ZERO, 14, 0.88,
+		Callable(), _drape_sleeve.bind(sleeve_len))
 	var sleeve_node: MeshInstance3D
 	if moving_sleeve:
 		sleeve_node = VmGeo.merge(sleeve, materials)
 		sleeve_node.name = "Forearm"
+		sleeve_node.material_override = materials[VmGeo.CLOTH]
 		sleeve_node.position = wrist
 		root.add_child(sleeve_node)
 	else:
@@ -164,6 +168,16 @@ static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dict
 		"forearm": sleeve_node, "sleeve_length": sleeve_len}
 	set_live(rig, false)
 	return rig
+
+
+## Bias the fabric folds across the arm while keeping the wrist attachment round.
+static func _drape_sleeve(point: Vector3, length: float) -> Vector3:
+	var t := clampf(point.z / length, 0.0, 1.0)
+	var weight := smoothstep(0.02, 0.20, t) * (1.0 - smoothstep(0.72, 1.0, t))
+	var theta := atan2(point.y, point.x)
+	point.z += length * 0.085 * weight * sin(theta + t * 6.0)
+	var drape := 1.0 + weight * (0.06 * cos(theta * 3.0 - t * 4.0) + 0.04 * cos(theta * 2.0 + t * 6.0))
+	return Vector3(point.x * drape, point.y * drape, point.z)
 
 
 ## The cuff follows the wrist. The cloth reaches the same offscreen elbow when

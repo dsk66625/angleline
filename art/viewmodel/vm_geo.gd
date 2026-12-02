@@ -10,6 +10,7 @@ extends RefCounted
 
 const MATTE := "matte"
 const METAL := "metal"
+const CLOTH := "cloth"
 
 
 static func mats() -> Dictionary:
@@ -20,6 +21,9 @@ static func mats() -> Dictionary:
 	matte.metallic = 0.0
 	# Double-sided: any stray open edge can never show a hollow interior.
 	matte.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var cloth := matte.duplicate() as StandardMaterial3D
+	cloth.roughness = 1.0
+	cloth.metallic_specular = 0.08
 	var metal := StandardMaterial3D.new()
 	metal.vertex_color_use_as_albedo = true
 	metal.albedo_color = Color.WHITE
@@ -32,7 +36,7 @@ static func mats() -> Dictionary:
 	flash.emission = Color("#ffb45e")
 	flash.emission_energy_multiplier = 3.0
 	flash.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	return {MATTE: matte, METAL: metal, "flash": flash}
+	return {MATTE: matte, METAL: metal, CLOTH: cloth, "flash": flash}
 
 
 static func _add(parts: Dictionary, key: String, mesh: Mesh, pos: Vector3, rot: Vector3, col: Color) -> void:
@@ -69,15 +73,16 @@ static func cyl(parts: Dictionary, key: String, col: Color, radius: float, heigh
 
 ## Closed loft along Z. Each station gives Z, Y centre, half width and half height.
 ## Increasing Z and a common section phase give continuous normals across rings.
-static func loft(parts: Dictionary, key: String, col: Color, stations: Array[Vector4], pos := Vector3.ZERO, rot := Vector3.ZERO, sides := 12, power := 1.0) -> void:
+static func loft(parts: Dictionary, key: String, col: Color, stations: Array[Vector4], pos := Vector3.ZERO, rot := Vector3.ZERO, sides := 12, power := 1.0, vertex_tint := Callable(), deform := Callable()) -> void:
 	var points := PackedVector3Array()
 	for station in stations:
 		for side in sides:
 			var angle := TAU * (side + 0.5) / sides
 			var x := cos(angle)
 			var y := sin(angle)
-			points.append(Vector3(station.z * signf(x) * pow(absf(x), power),
-				station.y + station.w * signf(y) * pow(absf(y), power), station.x))
+			var point := Vector3(station.z * signf(x) * pow(absf(x), power),
+				station.y + station.w * signf(y) * pow(absf(y), power), station.x)
+			points.append(deform.call(point) if deform.is_valid() else point)
 	var normals := PackedVector3Array()
 	for ring in stations.size():
 		for side in sides:
@@ -105,6 +110,11 @@ static func loft(parts: Dictionary, key: String, col: Color, stations: Array[Vec
 	arrays[Mesh.ARRAY_VERTEX] = points
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_INDEX] = indices
+	if vertex_tint.is_valid():
+		var tints := PackedColorArray()
+		for point in points:
+			tints.append(vertex_tint.call(point))
+		arrays[Mesh.ARRAY_COLOR] = tints
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	_add(parts, key, mesh, pos, rot, col)
@@ -185,12 +195,13 @@ static func merge(parts: Dictionary, materials: Dictionary) -> MeshInstance3D:
 				var data := mesh.surface_get_arrays(surface_index)
 				var v: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
 				var n: PackedVector3Array = data[Mesh.ARRAY_NORMAL]
+				var local_tints: PackedColorArray = data[Mesh.ARRAY_COLOR] if data[Mesh.ARRAY_COLOR] != null else PackedColorArray()
 				var idx: PackedInt32Array = data[Mesh.ARRAY_INDEX] if data[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 				var base := verts.size()
 				for i in v.size():
 					verts.append(tf * v[i])
 					norms.append((tf.basis * n[i]).normalized())
-					cols.append(col)
+					cols.append(col if local_tints.is_empty() else col * local_tints[i])
 				if idx.is_empty():
 					for i in v.size():
 						indices.append(base + i)

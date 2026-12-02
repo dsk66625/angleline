@@ -8,9 +8,9 @@ extends RefCounted
 ## Roots carry meta "muzzle"; hands are children named HandFire / HandSupport
 ## with meta "home" holding their rest transform.
 
-const WOOD := Color("#7a4a2b")
-const WOOD_LIGHT := Color("#8a5632")
-const BAKELITE := Color("#6b3a2a")
+const WOOD := Color("#513d2a")
+const WOOD_LIGHT := Color("#654c37")
+const BAKELITE := Color("#473b35")
 const STEEL := Color("#4a555e")
 const STEEL_DARK := Color("#333c44")
 const PARKER := Color("#363e45")
@@ -39,6 +39,37 @@ static func _hand(materials: Dictionary, parent: Node3D, node_name: String, side
 	return rig
 
 
+## Bake broad, wavering grain into the stock and handguard vertex colours.
+## The wood stays on the matte weapon surface, with no extra texture or pass.
+static func _wood_tint(point: Vector3) -> Color:
+	var fibre := point.y + point.x * 0.35 + 0.0035 * sin(point.z * 30.0 + point.x * 9.0)
+	var wave := sin(fibre * 660.0 + 1.2 * sin(point.z * 12.0))
+	var pore := smoothstep(0.38, 0.96, wave)
+	var light := 0.94 - 0.22 * pore + 0.055 * sin(fibre * 210.0 - point.z * 13.0)
+	return Color(light, light * (1.0 - 0.06 * pore), light * (1.0 - 0.09 * pore))
+
+
+static func _wood(parts: Dictionary, color: Color, outline: Array[Vector4], power: float) -> void:
+	var rings: Array[Vector4] = []
+	for i in outline.size() - 1:
+		var steps := ceili((outline[i + 1].x - outline[i].x) / 0.015)
+		for j in steps:
+			rings.append(outline[i].lerp(outline[i + 1], float(j) / steps))
+	rings.append(outline[-1])
+	VmGeo.loft(parts, VmGeo.MATTE, color, rings, Vector3.ZERO, Vector3.ZERO, 30, power, _wood_tint)
+
+
+## The index lies at the top of the grip. In cross-section the knuckles sit
+## between its right and front faces, and the fingertips turn onto its left face.
+static func _right_grip(center: Vector3, tilt: float, radius: float) -> Dictionary:
+	var axis := Vector3(0, cos(tilt), sin(tilt))
+	var forward := Vector3(0, sin(tilt), -cos(tilt))
+	var angle := deg_to_rad(44.0)
+	var radial := Vector3.RIGHT * cos(angle) + forward * sin(angle)
+	var tangent := -Vector3.RIGHT * sin(angle) + forward * cos(angle)
+	return VmHands.wrap_pose(center, axis, -radial, tangent, radius, 0.0)
+
+
 static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false) -> Node3D:
 	var root := Node3D.new()
 	root.name = "RifleAK"
@@ -54,6 +85,14 @@ static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false
 			Vector4(z - 0.0025, 0.033, 0.021, 0.0215), Vector4(z + 0.0025, 0.033, 0.021, 0.0215)],
 			Vector3.ZERO, Vector3.ZERO, 14, 0.86)
 	for side: float in [-1.0, 1.0]:
+		# A stamped side recess, folded cover seam and pin heads catch the
+		# light on the long, otherwise flat side seen during inspection.
+		VmGeo.loft(parts, VmGeo.METAL, Color("#252c30"), [
+			Vector4(-0.058, -0.012, 0.0007, 0.003), Vector4(-0.048, -0.012, 0.0014, 0.006),
+			Vector4(-0.020, -0.012, 0.0014, 0.006), Vector4(-0.012, -0.012, 0.0007, 0.003)],
+			Vector3(side * 0.0204, 0, 0), Vector3.ZERO, 8)
+		VmGeo.bevel(parts, VmGeo.METAL, Color("#434d50"), Vector3(0.0018, 0.0025, 0.200),
+			Vector3(side * 0.0200, 0.020, 0.010), Vector3.ZERO, 0.0007)
 		for z: float in [-0.123, -0.091, 0.110]:
 			VmGeo.cyl(parts, VmGeo.METAL, STEEL, 0.0038, 0.0024, Vector3(side * 0.020, 0.007, z), Vector3(0, 0, PI * 0.5), 8)
 	VmGeo.bevel(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.030, 0.020, 0.030), Vector3(0, 0.052, -0.145), Vector3.ZERO, 0.004)
@@ -72,26 +111,28 @@ static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false
 	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.002, 0.020, Vector3(0, 0.046, -0.455), Vector3.ZERO, 6)
 	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.010, 0.045, Vector3(0, 0.012, -0.520), Vector3(PI * 0.5 + 0.35, 0, 0), 10)
 	# Wood handguards with palm swell and groove ribs, gas block cap.
-	VmGeo.loft(parts, VmGeo.MATTE, WOOD, [
+	_wood(parts, WOOD, [
 		Vector4(-0.355, -0.004, 0.020, 0.020), Vector4(-0.321, -0.005, 0.024, 0.021),
 		Vector4(-0.260, -0.007, 0.026, 0.023), Vector4(-0.198, -0.007, 0.024, 0.022),
-		Vector4(-0.165, -0.004, 0.020, 0.020)], Vector3.ZERO, Vector3.ZERO, 12, 0.76)
-	VmGeo.loft(parts, VmGeo.MATTE, WOOD_LIGHT, [
+		Vector4(-0.165, -0.004, 0.020, 0.020)], 0.76)
+	_wood(parts, WOOD_LIGHT, [
 		Vector4(-0.335, 0.041, 0.014, 0.009), Vector4(-0.307, 0.043, 0.019, 0.014),
-		Vector4(-0.216, 0.043, 0.018, 0.014), Vector4(-0.175, 0.040, 0.014, 0.009)])
+		Vector4(-0.216, 0.043, 0.018, 0.014), Vector4(-0.175, 0.040, 0.014, 0.009)], 1.0)
 	VmGeo.bevel(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.040, 0.052, 0.018), Vector3(0, 0.012, -0.360), Vector3.ZERO, 0.004)
 	# Trigger group, bakelite grip, wood stock and butt plate.
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.008, 0.006, 0.070), Vector3(0, -0.072, 0.030))
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.008, 0.026, 0.006), Vector3(0, -0.060, -0.004))
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.008, 0.026, 0.006), Vector3(0, -0.060, 0.062))
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.006, 0.020, 0.008), Vector3(0, -0.056, 0.020), Vector3(0.25, 0, 0))
-	VmGeo.bevel(parts, VmGeo.MATTE, BAKELITE, Vector3(0.040, 0.095, 0.040), Vector3(0, -0.085, 0.075), Vector3(0.30, 0, 0), 0.012)
-	VmGeo.bevel(parts, VmGeo.MATTE, BAKELITE, Vector3(0.042, 0.012, 0.042), Vector3(0, -0.128, 0.088), Vector3(0.30, 0, 0), 0.004)
-	VmGeo.loft(parts, VmGeo.MATTE, WOOD, [
+	var grip_center := Vector3(0, -0.085, 0.075)
+	VmGeo.loft(parts, VmGeo.MATTE, BAKELITE, [
+		Vector4(-0.047, 0.002, 0.0165, 0.018), Vector4(-0.032, 0.000, 0.018, 0.019),
+		Vector4(0.003, 0.000, 0.019, 0.019), Vector4(0.032, 0.001, 0.018, 0.018),
+		Vector4(0.048, 0.003, 0.0195, 0.020)], grip_center, Vector3(PI * 0.5 + 0.30, 0, 0), 12, 0.76)
+	_wood(parts, WOOD, [
 		Vector4(0.147, -0.004, 0.018, 0.026), Vector4(0.174, 0.000, 0.019, 0.022),
 		Vector4(0.205, -0.006, 0.018, 0.022), Vector4(0.238, -0.009, 0.019, 0.030),
-		Vector4(0.302, -0.017, 0.021, 0.036), Vector4(0.355, -0.023, 0.022, 0.043)],
-		Vector3.ZERO, Vector3.ZERO, 14, 0.72)
+		Vector4(0.302, -0.017, 0.021, 0.036), Vector4(0.355, -0.023, 0.022, 0.043)], 0.72)
 	VmGeo.loft(parts, VmGeo.MATTE, STEEL_DARK, [
 		Vector4(0.353, -0.023, 0.0226, 0.0435), Vector4(0.359, -0.023, 0.0226, 0.0435),
 		Vector4(0.363, -0.023, 0.021, 0.042)], Vector3.ZERO, Vector3.ZERO, 14, 0.72)
@@ -125,7 +166,7 @@ static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false
 	handle_node.set_meta("home", handle_node.position)
 	root.add_child(handle_node)
 	if hands:
-		var fire_solve := VmHands.wrap_pose(Vector3(0, -0.085, 0.075), Vector3(0, -0.954, -0.295), Vector3(-1, 0, 0), Vector3(0, 0.295, -0.954), 0.020)
+		var fire_solve := _right_grip(grip_center, 0.30, 0.019)
 		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
 		var sup_solve := VmHands.wrap_pose(Vector3(0, -0.006, -0.260), Vector3(0, 0, 1), Vector3(0.85, -0.5, 0), Vector3(0.5, 0.85, 0), 0.025)
 		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS, sup_solve, true, {}, moving_sleeves)
@@ -194,7 +235,7 @@ static func build_pistol(mats: Dictionary, hands := true, moving_sleeves := fals
 	mag_node.set_meta("home", mag_node.position)
 	root.add_child(mag_node)
 	if hands:
-		var fire_solve := VmHands.wrap_pose(Vector3(0, -0.062, 0.062), Vector3(0, -0.966, -0.259), Vector3(-1, 0, 0), Vector3(0, 0.259, -0.966), 0.018)
+		var fire_solve := _right_grip(grip_center, 0.26, 0.018)
 		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
 		var sup_solve := VmHands.wrap_pose(Vector3(0.004, -0.062, 0.052), Vector3(0, -0.966, -0.259), Vector3(1, 0, 0), Vector3(0, 0.259, -0.966), 0.044)
 		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS, sup_solve, true, {}, moving_sleeves)
@@ -245,26 +286,34 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	# and shows only a stub below the pinky, joined to the ring by a pommel neck.
 	var mcp: Vector3 = solved["origin"] + solved["basis"] * Vector3(0.026, 0.002, VmHands.KNUCKLE_Z)
 	var prox: Vector3 = solved["basis"] * (Basis.from_euler(Vector3(-kpose["index"].x, 0, 0)) * Vector3(0, 0, -1))
-	var ring_center: Vector3 = mcp + prox * 0.008 - solved["basis"].y * 0.012 - fwd * 0.020
+	var ring_axis := prox.normalized()
+	var rim_side := (-fwd).slide(ring_axis).normalized()
+	# The index passes through one side of the opening, leaving a crescent of
+	# daylight. Join the handle to the adjacent rim without crossing the hole.
+	var ring_center := mcp + ring_axis * 0.017 + rim_side * 0.006
+	var ring_radius := 0.018
 	var knife := {}
 	var ycol := (Vector3.UP - fwd * fwd.dot(Vector3.UP)).normalized()
 	var hb := Basis(ycol.cross(fwd), ycol, fwd)
-	VmGeo.bevel(knife, VmGeo.MATTE, POLYMER, Vector3(0.020, 0.020, 0.205), fwd * 0.0375, hb.get_euler(), 0.006)
-	var top: Vector3 = -fwd * 0.065
-	var sz := (ring_center - top).normalized()
-	var sx := sz.cross(Vector3(0, 0, 1))
-	if sx.length() < 0.1:
-		sx = sz.cross(Vector3(1, 0, 0))
-	sx = sx.normalized()
-	var sb := Basis(sx, sz.cross(sx), sz)
-	VmGeo.bevel(knife, VmGeo.MATTE, POLYMER, Vector3(0.016, 0.016, (ring_center - top).length() + 0.010), (top + ring_center) * 0.5, sb.get_euler(), 0.005)
-	var ry := prox
+	VmGeo.loft(knife, VmGeo.MATTE, POLYMER, [
+		Vector4(-0.023, 0.000, 0.004, 0.005), Vector4(-0.014, 0.000, 0.008, 0.009),
+		Vector4(0.005, 0.001, 0.009, 0.011), Vector4(0.034, 0.001, 0.010, 0.012),
+		Vector4(0.066, 0.000, 0.009, 0.010), Vector4(0.106, 0.001, 0.008, 0.012),
+		Vector4(0.140, 0.002, 0.008, 0.011)], Vector3.ZERO, hb.get_euler(), 12, 0.77)
+	var top := -fwd * 0.018
+	var rim := ring_center + (top - ring_center).slide(ring_axis).normalized() * ring_radius
+	var neck := rim - top
+	var sb := Basis(Quaternion(Vector3.BACK, neck.normalized()))
+	VmGeo.loft(knife, VmGeo.MATTE, POLYMER, [
+		Vector4(0.0, 0.0, 0.0068, 0.0065), Vector4(neck.length() * 0.65, 0.0, 0.0048, 0.0055),
+		Vector4(neck.length(), 0.0, 0.0036, 0.0040)], top, sb.get_euler(), 10)
+	var ry := ring_axis
 	var rx := ry.cross(Vector3(0, 0, 1))
 	if rx.length() < 0.1:
 		rx = ry.cross(Vector3(1, 0, 0))
 	rx = rx.normalized()
 	var rb := Basis(rx, ry, rx.cross(ry))
-	VmGeo.torus(knife, VmGeo.METAL, STEEL, 0.0115, 0.0028, ring_center, rb.get_euler())
+	VmGeo.torus(knife, VmGeo.METAL, STEEL, ring_radius, 0.0028, ring_center, rb.get_euler())
 	# Claw as a crescent off the front-top of the handle: root steep, leveling
 	# to a forward-up tip, concave edge down-left toward the ring (matches
 	# idle-video-2.png: blade on the outer right of the fist).
@@ -275,7 +324,7 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	_blade_faces(blade)
 	VmHands._bake_parts(knife, blade, Transform3D(Basis.IDENTITY, fwd * 0.14 + ycol * 0.004))
 	var knife_node := VmGeo.pivot_node(knife, mats, ring_center, "Knife")
-	knife_node.set_meta("spin_axis", prox)
+	knife_node.set_meta("spin_axis", ring_axis)
 	root.add_child(knife_node)
 	root.set_meta("muzzle", Vector3.ZERO)
 	return root
