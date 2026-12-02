@@ -429,6 +429,7 @@ func _inspect_hands(u: float, weight := 1.0) -> void:
 	if fire != null:
 		var closed: Dictionary = fire["rest_pose"]
 		var opened: Dictionary = fire["rest_pose"].duplicate()
+		opened["thumb"] = Vector2(-0.12, 0.48)
 		opened["middle"] = Vector2(0.25, 0.30)
 		opened["ring"] = Vector2(0.25, 0.30)
 		opened["pinky"] = Vector2(0.25, 0.30)

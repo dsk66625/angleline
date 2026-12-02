@@ -150,6 +150,8 @@ func _check_slash() -> void:
 	_equip(TrialFighter.KNIFE)
 	var knife := rig.weapons[TrialFighter.KNIFE]
 	var blade: Node3D = knife.get_node("Knife")
+	var thumb: Node3D = knife.get_node("HandFire/ThumbMCP/ThumbPIP")
+	var closed_thumb := thumb.rotation.x
 	var previous := knife.quaternion
 	var largest := 0.0
 	var reach := 0.0
@@ -168,6 +170,7 @@ func _check_slash() -> void:
 	rig.inspect()
 	for frame in 100:
 		_tick()
+	_expect(absf(thumb.rotation.x - closed_thumb) > 0.5, "Thumb stayed closed during knife inspection")
 	var inspected := knife.position
 	rig.notify_attack(TrialFighter.KNIFE)
 	_tick()
@@ -176,6 +179,7 @@ func _check_slash() -> void:
 	for frame in ceili(VmRig.SWING / DT):
 		_tick()
 	_expect(blade.basis.is_equal_approx(Basis.IDENTITY), "Slash left a stale inspect spin")
+	_expect(is_equal_approx(thumb.rotation.x, closed_thumb), "Knife inspection left the thumb open")
 	print("VM_SLASH max_deg_per_tick=", snappedf(rad_to_deg(largest), 0.001))
 
 
