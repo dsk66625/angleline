@@ -59,6 +59,17 @@ static func _wood(parts: Dictionary, color: Color, outline: Array[Vector4], powe
 	VmGeo.loft(parts, VmGeo.MATTE, color, rings, Vector3.ZERO, Vector3.ZERO, 30, power, _wood_tint)
 
 
+## The index lies at the top of the grip. In cross-section the knuckles sit
+## between its right and front faces, and the fingertips turn onto its left face.
+static func _right_grip(center: Vector3, tilt: float, radius: float) -> Dictionary:
+	var axis := Vector3(0, cos(tilt), sin(tilt))
+	var forward := Vector3(0, sin(tilt), -cos(tilt))
+	var angle := deg_to_rad(44.0)
+	var radial := Vector3.RIGHT * cos(angle) + forward * sin(angle)
+	var tangent := -Vector3.RIGHT * sin(angle) + forward * cos(angle)
+	return VmHands.wrap_pose(center, axis, -radial, tangent, radius, 0.0)
+
+
 static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false) -> Node3D:
 	var root := Node3D.new()
 	root.name = "RifleAK"
@@ -113,8 +124,11 @@ static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.008, 0.026, 0.006), Vector3(0, -0.060, -0.004))
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.008, 0.026, 0.006), Vector3(0, -0.060, 0.062))
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.006, 0.020, 0.008), Vector3(0, -0.056, 0.020), Vector3(0.25, 0, 0))
-	VmGeo.bevel(parts, VmGeo.MATTE, BAKELITE, Vector3(0.040, 0.095, 0.040), Vector3(0, -0.085, 0.075), Vector3(0.30, 0, 0), 0.012)
-	VmGeo.bevel(parts, VmGeo.MATTE, BAKELITE, Vector3(0.042, 0.012, 0.042), Vector3(0, -0.128, 0.088), Vector3(0.30, 0, 0), 0.004)
+	var grip_center := Vector3(0, -0.085, 0.075)
+	VmGeo.loft(parts, VmGeo.MATTE, BAKELITE, [
+		Vector4(-0.047, 0.002, 0.0165, 0.018), Vector4(-0.032, 0.000, 0.018, 0.019),
+		Vector4(0.003, 0.000, 0.019, 0.019), Vector4(0.032, 0.001, 0.018, 0.018),
+		Vector4(0.048, 0.003, 0.0195, 0.020)], grip_center, Vector3(PI * 0.5 + 0.30, 0, 0), 12, 0.76)
 	_wood(parts, WOOD, [
 		Vector4(0.147, -0.004, 0.018, 0.026), Vector4(0.174, 0.000, 0.019, 0.022),
 		Vector4(0.205, -0.006, 0.018, 0.022), Vector4(0.238, -0.009, 0.019, 0.030),
@@ -152,7 +166,7 @@ static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false
 	handle_node.set_meta("home", handle_node.position)
 	root.add_child(handle_node)
 	if hands:
-		var fire_solve := VmHands.wrap_pose(Vector3(0, -0.085, 0.075), Vector3(0, -0.954, -0.295), Vector3(-1, 0, 0), Vector3(0, 0.295, -0.954), 0.020)
+		var fire_solve := _right_grip(grip_center, 0.30, 0.019)
 		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
 		var sup_solve := VmHands.wrap_pose(Vector3(0, -0.006, -0.260), Vector3(0, 0, 1), Vector3(0.85, -0.5, 0), Vector3(0.5, 0.85, 0), 0.025)
 		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS, sup_solve, true, {}, moving_sleeves)
@@ -221,7 +235,7 @@ static func build_pistol(mats: Dictionary, hands := true, moving_sleeves := fals
 	mag_node.set_meta("home", mag_node.position)
 	root.add_child(mag_node)
 	if hands:
-		var fire_solve := VmHands.wrap_pose(Vector3(0, -0.062, 0.062), Vector3(0, -0.966, -0.259), Vector3(-1, 0, 0), Vector3(0, 0.259, -0.966), 0.018)
+		var fire_solve := _right_grip(grip_center, 0.26, 0.018)
 		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
 		var sup_solve := VmHands.wrap_pose(Vector3(0.004, -0.062, 0.052), Vector3(0, -0.966, -0.259), Vector3(1, 0, 0), Vector3(0, 0.259, -0.966), 0.044)
 		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS, sup_solve, true, {}, moving_sleeves)
