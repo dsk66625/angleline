@@ -15,6 +15,8 @@ const GREEN := Color("#cdff7a")
 const PAPER := Color("#e6ece8")
 const MUTED := Color("#adbfbe")
 const DARK := Color("#131e22")
+const DAMAGE_FLASH_SECONDS := 0.28
+const KILLFEED_SECONDS := 3.5
 const PRACTICE_KEYS := "WASD 移动 · 长按空格连跳 · 滚轮跳 · Ctrl 蹲 · Shift 静步 · 1 主武器 · 2 手枪 · 3 近战 · R 换弹 · F 检视 · F2 复位 · Esc 设置"
 enum Page { GENERAL, CROSSHAIR, DUEL }
 const CAPS := [0, 60, 120, 144, 165, 240, 360, 480, -1]
@@ -66,6 +68,13 @@ var _round_label: Label
 var _score_label: Label
 var _round_result: Label
 var _health_label: Label
+var _damage_edge: ColorRect
+var _killfeed: PanelContainer
+var _kill_label: Label
+var _combat_epoch := -1
+var _combat_health := 0
+var _damage_time := 0.0
+var _kill_time := 0.0
 var _keys: Label
 var _settings_profile: Label
 var _settings_error: Label
@@ -99,6 +108,7 @@ func _ready() -> void:
 	_root.theme = ui
 	_build_in_game()
 	_build_pause()
+	set_process(false)
 	show_menu(true)
 
 func _style_theme(ui: Theme) -> void:
@@ -149,6 +159,7 @@ func _panel(parent: Node, fill: Color, outline: Color, x: float, y: float) -> Pa
 	return panel
 
 func _build_in_game() -> void:
+	_build_damage_edge()
 	var overlay := MarginContainer.new()
 	_root.add_child(overlay)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -168,6 +179,7 @@ func _build_in_game() -> void:
 	layout.add_child(bottom)
 
 	var title := _panel(top, Color("#19272bd9"), Color("#53696a"), 13, 8)
+	title.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var title_stack := VBoxContainer.new()
 	title.add_child(title_stack)
@@ -176,12 +188,18 @@ func _build_in_game() -> void:
 	status_label = _label("离线练习", 13, PAPER)
 	title_stack.add_child(status_label)
 	_spacer(top)
+	var top_right := VBoxContainer.new()
+	top_right.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_right.add_theme_constant_override("separation", 6)
+	top.add_child(top_right)
 	frame_label = _label("", 15, PAPER)
-	top.add_child(frame_label)
+	top_right.add_child(frame_label)
 	frame_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	frame_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	frame_label.add_theme_color_override("font_shadow_color", Color("#11181a"))
 	frame_label.add_theme_constant_override("shadow_offset_y", 1)
+	_build_killfeed(top_right)
 
 	var telemetry := _panel(bottom, Color("#19272bd9"), Color("#53696a"), 13, 8)
 	telemetry.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -240,6 +258,35 @@ func _build_in_game() -> void:
 	hit_label.offset_right = 110
 	hit_label.offset_bottom = 55
 	hit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hit_label.add_theme_color_override("font_outline_color", Color("#1b2827"))
+	hit_label.add_theme_constant_override("outline_size", 3)
+
+func _build_damage_edge() -> void:
+	var shader := Shader.new()
+	shader.code = """
+		shader_type canvas_item;
+		void fragment() {
+			vec2 edge = smoothstep(vec2(0.72), vec2(1.0), abs(UV * 2.0 - 1.0));
+			COLOR.a *= 1.0 - (1.0 - edge.x) * (1.0 - edge.y);
+		}
+	"""
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	_damage_edge = ColorRect.new()
+	_root.add_child(_damage_edge)
+	_damage_edge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_damage_edge.material = material
+	_damage_edge.color = Color("#d12e32be")
+	_damage_edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_damage_edge.hide()
+
+func _build_killfeed(column: VBoxContainer) -> void:
+	_killfeed = _panel(column, Color("#19272bf0"), Color("#617775"), 12, 5)
+	_killfeed.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_killfeed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_kill_label = _label("", 15, PAPER)
+	_killfeed.add_child(_kill_label)
+	_killfeed.hide()
 
 func _spacer(parent: Container) -> void:
 	var spacer := Control.new()
@@ -328,7 +375,7 @@ func _build_pause() -> void:
 	_sync = CheckButton.new()
 	_sync.text = "垂直同步"
 	display_options.add_child(_sync)
-	columns.add_child(_label("开火音量", 15, PAPER))
+	columns.add_child(_label("音效音量", 15, PAPER))
 	_sound = HSlider.new()
 	_sound.min_value = 0
 	_sound.max_value = 100
@@ -484,11 +531,13 @@ func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 	_score_panel.visible = playing
 	_health_label.visible = playing
 	if not playing:
+		_clear_combat_feedback()
 		_room_result.hide()
 		_rematch_button.hide()
 		return
 	var score = state["score"]
 	var health: int = state["hp"][local_slot]
+	_update_combat_feedback(state, local_slot, health)
 	_round_label.text = "D/01   ·   第 %d 回合   ·   先赢 5 回合" % state["round"]
 	_score_label.text = "我方  %d    —    %d  对手" % [score[local_slot], score[1 - local_slot]]
 	_health_label.text = "生命  %d" % health
@@ -496,7 +545,9 @@ func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 	var phase: String = state["phase"]
 	var winner: int = state["winner"]
 	var result := ""
-	if phase == "intermission":
+	if phase == "freeze":
+		result = "准备阶段 · %d 秒后开局" % state["remaining"]
+	elif phase == "intermission":
 		if winner < 0:
 			result = "本回合平局"
 		else:
@@ -514,6 +565,53 @@ func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 			score[local_slot], score[1 - local_slot]]
 		if not is_host:
 			_room_result.text += "   ·   等待房主重赛"
+
+func _update_combat_feedback(state: Dictionary, local_slot: int, health: int) -> void:
+	var phase: String = state["phase"]
+	var epoch: int = state["epoch"]
+	var new_round := _combat_epoch != epoch
+	if new_round:
+		_clear_combat_feedback()
+	elif phase != "freeze" and health < _combat_health:
+		_damage_time = DAMAGE_FLASH_SECONDS
+		_damage_edge.modulate.a = 1.0
+		_damage_edge.show()
+		set_process(true)
+	var kills: Array = state.get("kills", [])
+	if not kills.is_empty() and (new_round or _kill_label.text.is_empty()):
+		var lines := PackedStringArray()
+		for kill: Dictionary in kills:
+			var own: bool = kill["slot"] == local_slot
+			var weapon: String = ["USP-S", "AK-47", "刀"][kill["weapon"]]
+			if kill["hitgroup"] == TrialFighter.HIT_HEAD:
+				weapon += " · 爆头"
+			lines.append("%s  [%s]  %s" % ["我方" if own else "对手", weapon, "对手" if own else "我方"])
+		_kill_label.text = "\n".join(lines)
+		_kill_time = KILLFEED_SECONDS
+		_killfeed.show()
+		set_process(true)
+	_combat_epoch = epoch
+	_combat_health = health
+
+func _clear_combat_feedback() -> void:
+	_combat_epoch = -1
+	_damage_time = 0.0
+	_kill_time = 0.0
+	_damage_edge.hide()
+	_killfeed.hide()
+	_kill_label.text = ""
+	set_process(false)
+
+func _process(delta: float) -> void:
+	if _damage_time > 0.0:
+		_damage_time = maxf(0.0, _damage_time - delta)
+		_damage_edge.modulate.a = smoothstep(0.0, DAMAGE_FLASH_SECONDS, _damage_time)
+		_damage_edge.visible = _damage_time > 0.0
+	if _kill_time > 0.0:
+		_kill_time = maxf(0.0, _kill_time - delta)
+		_killfeed.visible = _kill_time > 0.0
+	if _damage_time == 0.0 and _kill_time == 0.0:
+		set_process(false)
 
 func _build_crosshair_page() -> void:
 	_crosshair_page.custom_minimum_size.x = 460

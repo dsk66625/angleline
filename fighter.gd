@@ -4,6 +4,7 @@ extends CharacterBody3D
 const UNIT := 0.0254
 const RifleRecoil = preload("res://rifle_recoil.gd")
 enum { PISTOL, RIFLE, KNIFE }
+enum { HIT_NONE, HIT_BODY, HIT_HEAD, HIT_LEG }
 const RUN_SPEED := [240.0, 215.0, 250.0]
 const CAPACITY := [13, 30]
 const FIRE_CYCLE := [0.15, RifleRecoil.CYCLE]
@@ -112,6 +113,18 @@ func _apply_stance() -> void:
 
 func eye_position() -> Vector3:
 	return global_position + Vector3.UP * eye
+
+func stance_ratio() -> float:
+	return _stance
+
+func hitgroup_at(world_y: float) -> int:
+	var height := lerpf(STAND_HEIGHT, DUCK_HEIGHT, stance_ratio())
+	var ratio := clampf((world_y - global_position.y) / height, 0.0, 1.0)
+	if ratio >= 0.76:
+		return HIT_HEAD
+	if ratio >= 0.38:
+		return HIT_BODY
+	return HIT_LEG
 
 func reset_equipment() -> void:
 	rounds = PackedInt32Array(CAPACITY)
