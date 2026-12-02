@@ -21,6 +21,7 @@ func _run() -> void:
 	for gun in [TrialFighter.PISTOL, TrialFighter.RIFLE]:
 		_check_reload(gun)
 		_check_fire(gun)
+	_check_pistol_inspect()
 	_check_slash()
 	await _check_framing()
 	actor.free()
@@ -65,6 +66,13 @@ func _check_reload(gun: int) -> void:
 	_expect(not mag.visible and spare.is_visible_in_tree(), "Support hand fetched an invisible magazine")
 	_check_sleeves(weapon)
 	var pickup := support.position
+	_reload_phase(0.61)
+	var projected := _screen_bounds(spare.get_child(0))
+	var viewport := root.get_visible_rect()
+	var on_screen := projected.intersection(viewport).get_area() / projected.get_area()
+	var thumb: Node3D = support.get_node("ThumbMCP/ThumbPIP")
+	_expect(on_screen > 0.75 and viewport.has_point(camera.unproject_position(thumb.global_position)),
+		"Carried magazine or supporting thumb was cut off while approaching the well")
 	_reload_phase(seat - 0.00001)
 	_expect(spare.visible and spare.transform.is_equal_approx(grip) and support.position.distance_to(pickup) > 0.08,
 		"Magazine did not travel with the support hand")
@@ -100,7 +108,8 @@ func _check_reload(gun: int) -> void:
 	_expect(mag.visible and not spare.visible and mag.transform.is_equal_approx(rest),
 		"Switch during reload left magazine parts displaced")
 	_expect(support.transform.is_equal_approx(support.get_meta("home")), "Switch left support wrist displaced")
-	print("VM_RELOAD slot=", gun, " seat_gap_mm=", snappedf(gap * 1000.0, 0.00001))
+	print("VM_RELOAD slot=", gun, " seat_gap_mm=", snappedf(gap * 1000.0, 0.00001),
+		" carry_in_frame=", snappedf(on_screen, 0.001))
 
 
 func _mesh_points(weapon: Node3D, part: Node3D) -> PackedVector3Array:
@@ -168,6 +177,57 @@ func _check_slash() -> void:
 		_tick()
 	_expect(blade.basis.is_equal_approx(Basis.IDENTITY), "Slash left a stale inspect spin")
 	print("VM_SLASH max_deg_per_tick=", snappedf(rad_to_deg(largest), 0.001))
+
+
+func _check_pistol_inspect() -> void:
+	var duration: float = VmRig.INSPECT_TIME[TrialFighter.PISTOL]
+	var weapon := rig.weapons[TrialFighter.PISTOL]
+	var support: Node3D = weapon.get_node("HandSupport")
+	var hand: Dictionary = weapon.get_meta("handsupport_rig")
+	var rest: Transform3D = support.get_meta("home")
+	for ending in ["complete", "fire", "reload"]:
+		_equip(TrialFighter.KNIFE)
+		_equip(TrialFighter.PISTOL)
+		rig.inspect()
+		for quarter in 3:
+			_tick(duration * 0.25)
+			var sleeve := _screen_bounds(hand["forearm"])
+			var slide := _screen_bounds(weapon.get_node("Slide").get_child(0))
+			var grip := _screen_bounds(weapon.get_node("Mag").get_child(0))
+			_expect(sleeve.position.y > maxf(slide.end.y, grip.end.y),
+				"Pistol inspect hid the slide or grip behind the sleeve")
+			_expect(not hand["rest"].visible, "Static support fingers persisted through inspect")
+		if ending == "complete":
+			_tick(duration * 0.26)
+		else:
+			if ending == "fire":
+				rig.notify_attack(TrialFighter.PISTOL)
+			else:
+				actor.reloading = TrialFighter.RELOAD_DURATION[TrialFighter.PISTOL]
+			var previous := support.global_position
+			for frame in ceili(VmRig.INSPECT_RELEASE / DT) + 1:
+				_tick()
+				_expect(previous.distance_to(support.global_position) < 0.045, "Support wrist snapped on " + ending)
+				previous = support.global_position
+				if ending == "reload":
+					actor.reloading -= DT
+			if ending == "reload":
+				_expect(rig._sup_live and rig._state == "reload", "Inspect failed to hand off to reload")
+				_reload_phase(1.0)
+		_expect(support.transform.is_equal_approx(rest) and hand["rest"].visible,
+			"Pistol support hand did not return to its baked grip after " + ending)
+
+
+func _screen_bounds(mesh: MeshInstance3D) -> Rect2:
+	var result := Rect2()
+	for surface in mesh.mesh.get_surface_count():
+		var vertices: PackedVector3Array = mesh.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+		for i in vertices.size():
+			var point := camera.unproject_position(mesh.to_global(vertices[i]))
+			if surface == 0 and i == 0:
+				result.position = point
+			result = result.expand(point)
+	return result
 
 
 func _check_sleeves(weapon: Node3D) -> void:

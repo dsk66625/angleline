@@ -242,6 +242,8 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 	var root := weapons[_weapon]
 	var pos: Vector3 = BASE_POS[_weapon]
 	var rot: Vector3 = BASE_ROT[_weapon]
+	var inspect_phase := -1.0
+	var inspect_weight := 1.0
 	if _weapon == TrialFighter.KNIFE:
 		pos.x -= _knife_frame_shift
 	if _state == "deploy":
@@ -258,22 +260,21 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 	elif _state == "reload":
 		var u := clampf(1.0 - player.reloading / TrialFighter.RELOAD_DURATION[_weapon], 0.0, 1.0)
 		var tilt := sin(PI * clampf(u / 0.90, 0.0, 1.0))
-		pos += Vector3(0.02 * tilt, -0.05 * tilt, 0.03 * tilt)
+		var lift := smoothstep(0.08, 0.32, u) * (1.0 - smoothstep(0.67, 0.89, u))
+		pos += Vector3(0.02, -0.022, 0.02) * tilt + Vector3(0.0, 0.074, -0.092) * lift
 		rot += Vector3(-0.12 * tilt, 0.30 * tilt, -0.38 * tilt)
 		_reload_hands(u)
 	elif _state == "inspect":
-		var u := clampf(_t / _dur, 0.0, 1.0)
-		var pose := _inspect_pose(_weapon, u)
-		pos += pose[0]
-		rot += pose[1]
-		_inspect_hands(u)
+		inspect_phase = clampf(_t / _dur, 0.0, 1.0)
 	if _inspect_release > 0.0:
 		_inspect_release = maxf(0.0, _inspect_release - dt)
-		var weight := smoothstep(0.0, INSPECT_RELEASE, _inspect_release)
-		var pose := _inspect_pose(_weapon, _inspect_phase)
-		pos += pose[0] * weight
-		rot += pose[1] * weight
-		_inspect_hands(_inspect_phase, weight)
+		inspect_weight = smoothstep(0.0, INSPECT_RELEASE, _inspect_release)
+		inspect_phase = _inspect_phase
+	if inspect_phase >= 0.0:
+		var pose := _inspect_pose(_weapon, inspect_phase)
+		pos += pose[0] * inspect_weight
+		rot += pose[1] * inspect_weight
+		_inspect_hands(inspect_phase, inspect_weight)
 	if _slash > 0.0:
 		var s := 1.0 - _slash / SWING
 		var arc := sin(PI * s) ** 2
@@ -290,7 +291,8 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 	pos += Vector3(0.0, sin(_clock * 1.6) * 0.0035, 0.0)
 	rot += Vector3(0.0, 0.0, sin(_clock * 1.1) * 0.006)
 	var fire_live := _trigger > 0.0 or (_weapon == TrialFighter.KNIFE and (_state != "idle" or _inspect_release > 0.0))
-	var sup_live := _state == "reload"
+	var pistol_inspect := _weapon == TrialFighter.PISTOL and inspect_phase >= 0.0
+	var sup_live := _state == "reload" or (pistol_inspect and inspect_weight > 0.0)
 	if fire_live != _fire_live:
 		_fire_live = fire_live
 		if _r.get("fire") != null:
@@ -301,6 +303,8 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 			VmHands.set_live(_r["support"], sup_live)
 	root.position = pos
 	root.rotation = rot
+	if pistol_inspect:
+		_pistol_inspect_hand(root, inspect_phase, inspect_weight)
 	if _weapon != TrialFighter.KNIFE:
 		VmHands.aim_forearm(_r["fire"], to_global(Vector3(0.28, -0.31, -0.065)))
 		VmHands.aim_forearm(_r["support"], to_global(Vector3(-0.19, -0.31, -0.10)))
@@ -431,6 +435,26 @@ func _inspect_hands(u: float, weight := 1.0) -> void:
 		VmHands.blend(fire, closed, opened, open * weight)
 
 
+func _pistol_inspect_hand(weapon: Node3D, u: float, weight: float) -> void:
+	var hand: Dictionary = _r["support"]
+	var wrist: Node3D = hand["root"]
+	# An interrupt overlays the outgoing pose on the current reload or grip.
+	if _state != "reload":
+		wrist.transform = wrist.get_meta("home")
+		VmHands.curl_all(hand, hand["rest_pose"])
+	var reach := smoothstep(0.02, 0.22, u) * (1.0 - smoothstep(0.76, 0.98, u)) * weight
+	var low_left := weapon.transform.affine_inverse() * Vector3(-0.09, -0.22, -0.40)
+	wrist.position = wrist.position.lerp(low_left, reach)
+	wrist.basis = Basis.from_euler(Vector3(-0.24, 0.10, -0.20) * reach) * wrist.basis
+	var opening := smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.88, 1.0, u)) * weight
+	for finger in hand["nodes"]:
+		var nodes: Array = hand["nodes"][finger]
+		var current := Vector2(-nodes[0].rotation.x, -nodes[1].rotation.x)
+		var relaxed: Vector2 = _open_hand[finger] + Vector2(0.16, 0.18)
+		var curl := current.lerp(relaxed, opening)
+		VmHands.curl(hand, finger, curl.x, curl.y)
+
+
 func _inspect_pose(weapon: int, u: float) -> Array:
 	if weapon == TrialFighter.KNIFE:
 		var reach := smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.90, 1.0, u))
@@ -444,9 +468,9 @@ func _inspect_pose(weapon: int, u: float) -> Array:
 			[1.0, Vector3.ZERO, Vector3.ZERO]])
 	return _keys(u, [
 		[0.0, Vector3.ZERO, Vector3.ZERO],
-		[0.25, Vector3(0.0, 0.07, -0.05), Vector3(-0.20, 0.60, -0.90)],
-		[0.50, Vector3(0.0, 0.09, -0.03), Vector3(-0.50, 0.40, -0.60)],
-		[0.75, Vector3(0.0, 0.05, -0.04), Vector3(0.15, -0.40, 0.50)],
+		[0.25, Vector3(-0.025, 0.035, -0.055), Vector3(-0.10, 0.64, -0.26)],
+		[0.50, Vector3(-0.030, 0.045, -0.055), Vector3(-0.16, 0.80, -0.33)],
+		[0.75, Vector3(-0.010, 0.035, -0.045), Vector3(0.06, 0.50, 0.20)],
 		[1.0, Vector3.ZERO, Vector3.ZERO]])
 
 
