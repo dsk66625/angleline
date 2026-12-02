@@ -273,9 +273,16 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	var solved := VmHands.wrap_pose(Vector3.ZERO, -fwd, -(Vector3.UP + side), -side, 0.0115, 0.15)
 	var kpose: Dictionary = solved["pose"].duplicate()
 	kpose["index"] = Vector2(kpose["index"].x, kpose["index"].y + 0.10)
-	kpose["thumb"] = Vector2(0.55, 0.60)
+	kpose["thumb"] = Vector2(-0.24, 1.65)
 	if hands:
-		var rig := VmHands.build(mats, VmHands.RIGHT, kpose, {"middle": 2, "ring": 2, "pinky": 2}, true, solved["dip"], 1.10, 0.34)
+		# Opposition rotates the thumb across the grip and then folds the tip
+		# onto the fingers. Keep the first joint live for the inspect release.
+		var thumb_basis := Basis(Vector3.BACK, 1.44) * Basis(Vector3.UP, 0.10)
+		var thumb_mount := Transform3D(thumb_basis, Vector3(0.031, -0.002, -0.023))
+		var dip: Dictionary = solved["dip"].duplicate()
+		dip["thumb"] = 0.48
+		var rig := VmHands.build(mats, VmHands.RIGHT, kpose, {"middle": 2, "ring": 2, "pinky": 2, "thumb": 2},
+			true, dip, 1.10, 0.34, false, thumb_mount)
 		VmHands.place(rig, solved)
 		VmHands.curl_all(rig, kpose)
 		rig["root"].name = "HandFire"
@@ -287,11 +294,11 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	var mcp: Vector3 = solved["origin"] + solved["basis"] * Vector3(0.026, 0.002, VmHands.KNUCKLE_Z)
 	var prox: Vector3 = solved["basis"] * (Basis.from_euler(Vector3(-kpose["index"].x, 0, 0)) * Vector3(0, 0, -1))
 	var ring_axis := prox.normalized()
-	var rim_side := (-fwd).slide(ring_axis).normalized()
+	var rim_side := (-fwd + Vector3.DOWN * 0.8).slide(ring_axis).normalized()
 	# The index passes through one side of the opening, leaving a crescent of
 	# daylight. Join the handle to the adjacent rim without crossing the hole.
-	var ring_center := mcp + ring_axis * 0.017 + rim_side * 0.006
-	var ring_radius := 0.018
+	var ring_center := mcp + ring_axis * 0.020 + rim_side * 0.0030
+	var ring_radius := 0.0145
 	var knife := {}
 	var ycol := (Vector3.UP - fwd * fwd.dot(Vector3.UP)).normalized()
 	var hb := Basis(ycol.cross(fwd), ycol, fwd)
