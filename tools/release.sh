@@ -2,6 +2,7 @@
 # 《角线试玩》Windows 发版流水线，在 Git Bash 中从任意目录运行。
 # bash tools/release.sh x.y.z --stage  演练，产物与 QA 日志留在当前工作树
 # bash tools/release.sh x.y.z          完整发版，交付到游戏成果存放
+set -o igncr  # Git for Windows can check this script out with CRLF.
 set -euo pipefail
 
 VER=${1:-}
