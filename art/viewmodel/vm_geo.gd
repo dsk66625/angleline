@@ -67,6 +67,49 @@ static func cyl(parts: Dictionary, key: String, col: Color, radius: float, heigh
 	_add(parts, key, mesh, pos, rot, col)
 
 
+## Closed loft along Z. Each station gives Z, Y centre, half width and half height.
+## Increasing Z and a common section phase give continuous normals across rings.
+static func loft(parts: Dictionary, key: String, col: Color, stations: Array[Vector4], pos := Vector3.ZERO, rot := Vector3.ZERO, sides := 12, power := 1.0) -> void:
+	var points := PackedVector3Array()
+	for station in stations:
+		for side in sides:
+			var angle := TAU * (side + 0.5) / sides
+			var x := cos(angle)
+			var y := sin(angle)
+			points.append(Vector3(station.z * signf(x) * pow(absf(x), power),
+				station.y + station.w * signf(y) * pow(absf(y), power), station.x))
+	var normals := PackedVector3Array()
+	for ring in stations.size():
+		for side in sides:
+			var tangent := points[ring * sides + (side + 1) % sides] - points[ring * sides + posmod(side - 1, sides)]
+			var along := points[mini(ring + 1, stations.size() - 1) * sides + side] - points[maxi(ring - 1, 0) * sides + side]
+			normals.append(tangent.cross(along).normalized())
+	var indices := PackedInt32Array()
+	for ring in stations.size() - 1:
+		for side in sides:
+			var a := ring * sides + side
+			var b := ring * sides + (side + 1) % sides
+			indices.append_array(PackedInt32Array([a, a + sides, b, b, a + sides, b + sides]))
+	for ring: int in [0, stations.size() - 1]:
+		var base := points.size()
+		for side in sides:
+			points.append(points[ring * sides + side])
+			normals.append(Vector3.FORWARD if ring == 0 else Vector3.BACK)
+		for side in range(1, sides - 1):
+			if ring == 0:
+				indices.append_array(PackedInt32Array([base, base + side, base + side + 1]))
+			else:
+				indices.append_array(PackedInt32Array([base, base + side + 1, base + side]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_add(parts, key, mesh, pos, rot, col)
+
+
 static func sph(parts: Dictionary, key: String, col: Color, radius: float, pos: Vector3, segments := 8, rings := 5) -> void:
 	var mesh := SphereMesh.new()
 	mesh.radius = radius
@@ -107,80 +150,20 @@ static func extrude_z(parts: Dictionary, key: String, col: Color, profile: Packe
 		var b := Vector3(profile[j].x, profile[j].y, -half)
 		var c := Vector3(profile[j].x, profile[j].y, half)
 		var d := Vector3(profile[i].x, profile[i].y, half)
-		for vertex in [a, b, c, a, c, d]:
+		for vertex in [a, c, b, a, d, c]:
 			tool.set_normal(normal)
 			tool.add_vertex(vertex)
 	var cap := Geometry2D.triangulate_polygon(profile)
 	for i in range(0, cap.size(), 3):
-		# +Z cap keeps CCW order; -Z cap reverses it so both face outward.
-		for k in [0, 1, 2]:
+		# Godot front faces use clockwise winding when viewed from outside.
+		for k in [0, 2, 1]:
 			var p := profile[cap[i + k]]
 			tool.set_normal(Vector3(0, 0, 1))
 			tool.add_vertex(Vector3(p.x, p.y, half))
-		for k in [0, 2, 1]:
+		for k in [0, 1, 2]:
 			var p := profile[cap[i + k]]
 			tool.set_normal(Vector3(0, 0, -1))
 			tool.add_vertex(Vector3(p.x, p.y, -half))
-	var mesh := ArrayMesh.new()
-	tool.commit(mesh)
-	_add(parts, key, mesh, pos, rot, col)
-
-
-## Closed profile in XY with per-vertex half thickness along Z: a blade whose
-## curve lies in the profile plane and whose grind tapers spine -> edge.
-## Both broad faces are capped with the per-vertex thickness so the blade is
-## a solid, never an open ribbon you can see inside.
-static func extrude_z_taper(parts: Dictionary, key: String, col: Color, profile: PackedVector2Array, widths: PackedFloat32Array, pos: Vector3, rot := Vector3.ZERO) -> void:
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var count := profile.size()
-	var centroid := Vector2.ZERO
-	for p in profile:
-		centroid += p
-	centroid /= float(count)
-	for i in count:
-		var j := (i + 1) % count
-		var ti := widths[i]
-		var tj := widths[j]
-		var a := Vector3(profile[i].x, profile[i].y, -ti)
-		var b := Vector3(profile[j].x, profile[j].y, -tj)
-		var c := Vector3(profile[j].x, profile[j].y, tj)
-		var d := Vector3(profile[i].x, profile[i].y, ti)
-		var normal := (b - a).cross(d - a).normalized()
-		var mid := (a + b + c + d) * 0.25
-		var outward := Vector3(mid.x - centroid.x, mid.y - centroid.y, 0)
-		if normal.dot(outward) < 0.0:
-			normal = -normal
-			for vertex in [a, d, c, a, c, b]:
-				tool.set_normal(normal)
-				tool.add_vertex(vertex)
-		else:
-			for vertex in [a, b, c, a, c, d]:
-				tool.set_normal(normal)
-				tool.add_vertex(vertex)
-	var cap := Geometry2D.triangulate_polygon(profile)
-	for i in range(0, cap.size(), 3):
-		var p0 := profile[cap[i]]
-		var p1 := profile[cap[i + 1]]
-		var p2 := profile[cap[i + 2]]
-		var w0 := widths[cap[i]]
-		var w1 := widths[cap[i + 1]]
-		var w2 := widths[cap[i + 2]]
-		var f0 := Vector3(p0.x, p0.y, w0)
-		var f1 := Vector3(p1.x, p1.y, w1)
-		var f2 := Vector3(p2.x, p2.y, w2)
-		var n_front := (f1 - f0).cross(f2 - f0).normalized()
-		if n_front.z < 0.0:
-			n_front = -n_front
-		for vertex in [f0, f1, f2]:
-			tool.set_normal(n_front)
-			tool.add_vertex(vertex)
-		var b0 := Vector3(p0.x, p0.y, -w0)
-		var b1 := Vector3(p1.x, p1.y, -w1)
-		var b2 := Vector3(p2.x, p2.y, -w2)
-		for vertex in [b0, b2, b1]:
-			tool.set_normal(-n_front)
-			tool.add_vertex(vertex)
 	var mesh := ArrayMesh.new()
 	tool.commit(mesh)
 	_add(parts, key, mesh, pos, rot, col)
@@ -233,6 +216,7 @@ static func pivot_node(parts: Dictionary, materials: Dictionary, pivot: Vector3,
 	var node := Node3D.new()
 	node.name = node_name
 	node.position = pivot
+	node.set_meta("mesh_pivot", pivot)
 	var shifted := {}
 	for key in parts:
 		shifted[key] = []

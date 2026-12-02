@@ -18,15 +18,16 @@ extends RefCounted
 const RIGHT := 0
 const LEFT := 1
 
-const GLOVE := Color("#333b41")
-const GLOVE_PAD := Color("#3d464c")
-const GLOVE_TIP := Color("#485157")
+const GLOVE := Color("#333738")
+const GLOVE_PAD := Color("#494a44")
+const GLOVE_TIP := Color("#363b39")
 const CUFF := Color("#242a2e")
-const SLEEVE := Color("#41505c")
+const SLEEVE := Color("#364646")
 
 const FINGERS := ["index", "middle", "ring", "pinky"]
 const ROOT_X := {"index": -0.026, "middle": -0.009, "ring": 0.009, "pinky": 0.026}
 const LEN := {
+	"thumb": Vector3(0.028, 0.019, 0.015),
 	"index": Vector3(0.030, 0.019, 0.015),
 	"middle": Vector3(0.034, 0.022, 0.016),
 	"ring": Vector3(0.031, 0.020, 0.015),
@@ -71,137 +72,141 @@ static func fist_pose(center := Vector3(0, -0.030, -0.070), radius := 0.017) -> 
 	return wrap_pose(center, Vector3(1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, -1), radius, 0.5)
 
 
-static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dictionary, dual := false, dip := {}, bulk := 1.0, sleeve_len := 0.100) -> Dictionary:
+static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dictionary, dual := false, dip := {}, bulk := 1.0, sleeve_len := 0.16, moving_sleeve := false) -> Dictionary:
 	var mirror := -1.0 if side == RIGHT else 1.0
 	var root := Node3D.new()
 	root.name = "HandR" if side == RIGHT else "HandL"
 	var palm := {}
-	# Curved-look palm: short block plus thenar / hypothenar pads, kept outside
-	# the grip cylinder by the solver.
-	VmGeo.bevel(palm, VmGeo.MATTE, GLOVE, Vector3(0.070, 0.026, 0.058), Vector3(0, 0.007, -0.030), Vector3.ZERO, 0.009)
-	VmGeo.bevel(palm, VmGeo.MATTE, GLOVE_PAD, Vector3(0.068, 0.020, 0.014), Vector3(0, 0.010, -0.062), Vector3.ZERO, 0.006)
-	VmGeo.sph(palm, VmGeo.MATTE, GLOVE, 0.011, Vector3(mirror * -0.026, 0.004, -0.024), 8, 4)
-	VmGeo.sph(palm, VmGeo.MATTE, GLOVE, 0.010, Vector3(mirror * 0.026, 0.005, -0.024), 8, 4)
-	VmGeo.cyl(palm, VmGeo.MATTE, GLOVE, 0.023, 0.026, Vector3(0, 0, 0.012), Vector3(PI * 0.5, 0, 0), 10)
-	VmGeo.bevel(palm, VmGeo.MATTE, CUFF, Vector3(0.054, 0.048, 0.022), Vector3(0, 0, 0.032), Vector3.ZERO, 0.008)
-	VmGeo.box(palm, VmGeo.MATTE, CUFF, Vector3(0.056, 0.008, 0.006), Vector3(0, 0.023, 0.032))
-	VmGeo.cyl(palm, VmGeo.MATTE, SLEEVE, 0.021, sleeve_len, Vector3(0, 0, 0.042 + sleeve_len * 0.5), Vector3(PI * 0.5, 0, 0), 10, 0.027 + (sleeve_len - 0.100) * 0.03)
+	VmGeo.loft(palm, VmGeo.MATTE, GLOVE, [
+		Vector4(-0.070, 0.003, 0.031, 0.008), Vector4(-0.061, 0.006, 0.039, 0.014),
+		Vector4(-0.042, 0.007, 0.039, 0.016), Vector4(-0.020, 0.005, 0.033, 0.017),
+		Vector4(0.000, 0.003, 0.027, 0.016), Vector4(0.028, 0.000, 0.023, 0.019)])
+	# Back of the glove has a separate fabric panel and four contoured knuckle pads.
+	VmGeo.loft(palm, VmGeo.MATTE, GLOVE_PAD, [
+		Vector4(-0.055, 0.018, 0.027, 0.004), Vector4(-0.042, 0.021, 0.032, 0.005),
+		Vector4(-0.022, 0.019, 0.024, 0.005), Vector4(-0.008, 0.016, 0.015, 0.003)])
+	var thenar := Vector3(mirror * -0.025, -0.002, -0.017)
+	VmGeo.loft(palm, VmGeo.MATTE, GLOVE_PAD, [
+		Vector4(-0.019, 0.0, 0.009, 0.007), Vector4(-0.005, 0.0, 0.014, 0.012),
+		Vector4(0.015, 0.0, 0.008, 0.008)], thenar, Vector3(0, mirror * 0.38, 0))
+	for finger in FINGERS:
+		var radius: float = RADIUS[finger]
+		var knuckle := Vector3(mirror * ROOT_X[finger], 0.012, -0.058)
+		VmGeo.loft(palm, VmGeo.MATTE, GLOVE_PAD, [
+			Vector4(-0.007, 0.0, radius * 0.66, 0.004), Vector4(0.0, 0.002, radius, 0.008),
+			Vector4(0.012, 0.001, radius * 0.58, 0.004)], knuckle, Vector3.ZERO, 8)
+	VmGeo.loft(palm, VmGeo.MATTE, CUFF, [
+		Vector4(0.006, 0.002, 0.026, 0.021), Vector4(0.012, 0.002, 0.029, 0.023),
+		Vector4(0.029, 0.001, 0.028, 0.024), Vector4(0.034, 0.001, 0.026, 0.022)])
+	VmGeo.bevel(palm, VmGeo.MATTE, GLOVE_PAD, Vector3(0.028, 0.005, 0.014),
+		Vector3(mirror * 0.010, 0.023, 0.019), Vector3(0, mirror * 0.17, 0), 0.002)
+	var sleeve := {}
+	var wrist := Vector3(0, 0.001, 0.025)
+	# Narrow welt at the cuff, a loose fold below it and a fuller elbow.
+	VmGeo.loft(sleeve, VmGeo.MATTE, SLEEVE, [
+		Vector4(-0.006, 0.0, 0.021, 0.019), Vector4(0.008, 0.0, 0.026, 0.024),
+		Vector4(sleeve_len * 0.13, -0.001, 0.031, 0.027), Vector4(sleeve_len * 0.18, 0.0, 0.028, 0.026),
+		Vector4(sleeve_len * 0.32, 0.002, 0.035, 0.030), Vector4(sleeve_len * 0.65, 0.003, 0.040, 0.036),
+		Vector4(sleeve_len, 0.001, 0.046, 0.039)], Vector3.ZERO, Vector3.ZERO, 12, 0.88)
+	var sleeve_node: MeshInstance3D
+	if moving_sleeve:
+		sleeve_node = VmGeo.merge(sleeve, materials)
+		sleeve_node.name = "Forearm"
+		sleeve_node.position = wrist
+		root.add_child(sleeve_node)
+	else:
+		_bake_parts(palm, sleeve, Transform3D(Basis.IDENTITY, wrist))
 	var nodes := {}
 	var rest_parts := {}
-	for finger in FINGERS:
+	for finger: String in ["index", "middle", "ring", "pinky", "thumb"]:
+		var thumb := finger == "thumb"
 		var curl: Vector2 = pose.get(finger, Vector2(0.10, 0.14))
-		var bend: float = dip.get(finger, 0.35)
-		var root_pos := Vector3(mirror * ROOT_X[finger], 0.002, KNUCKLE_Z)
+		var bend: float = dip.get(finger, 0.30)
+		var root_pos := Vector3(mirror * -0.033, -0.003, -0.021) if thumb else Vector3(mirror * ROOT_X[finger], 0.002, KNUCKLE_Z)
+		var yaw := mirror * -0.85 if thumb else 0.0
 		var joints: int = live.get(finger, 0)
-		if joints == 0:
-			_bake_finger(palm, finger, root_pos, curl, bend, bulk)
-		else:
-			var mcp := Node3D.new()
-			mcp.name = finger.capitalize() + "MCP"
-			mcp.position = root_pos
-			mcp.rotation.x = -curl.x
-			root.add_child(mcp)
-			var prox := {}
-			_prox(prox, finger, bulk)
-			mcp.add_child(VmGeo.merge(prox, materials))
-			var pip_node: Node3D = null
-			if joints == 2:
-				pip_node = Node3D.new()
-				pip_node.name = finger.capitalize() + "PIP"
-				pip_node.position = Vector3(0, 0, -LEN[finger].x)
-				pip_node.rotation.x = -curl.y
-				mcp.add_child(pip_node)
-				var dist := {}
-				_dist(dist, finger, 0.0, bend, bulk)
-				pip_node.add_child(VmGeo.merge(dist, materials))
-			else:
-				var rest := {}
-				_dist(rest, finger, curl.y, bend, bulk)
-				mcp.add_child(VmGeo.merge(rest, materials))
-			nodes[finger] = [mcp, pip_node]
-			if dual:
-				_bake_finger(rest_parts, finger, root_pos, curl, bend, bulk)
-	var thumb_curl: Vector2 = pose.get("thumb", Vector2(0.22, 0.18))
-	var thumb_yaw := mirror * -0.85
-	var thumb_pos := Vector3(mirror * -0.038, -0.004, -0.024)
-	if live.get("thumb", 0) == 0:
-		var baked := {}
-		_prox(baked, "thumb", bulk)
-		_dist(baked, "thumb", thumb_curl.y, 0.30, bulk)
-		_bake_parts(palm, baked, Transform3D(Basis.from_euler(Vector3(-thumb_curl.x, thumb_yaw, 0)), thumb_pos))
-	else:
-		var mcp := Node3D.new()
-		mcp.name = "ThumbMCP"
-		mcp.position = thumb_pos
-		mcp.rotation = Vector3(-thumb_curl.x, thumb_yaw, 0)
-		mcp.set_meta("yaw", thumb_yaw)
-		root.add_child(mcp)
+		var mcp_tf := Transform3D(Basis.from_euler(Vector3(-curl.x, yaw, 0.0)), root_pos)
+		var pip_tf := Transform3D(Basis.from_euler(Vector3(-curl.y, 0, 0)), Vector3(0, 0, -LEN[finger].x))
 		var prox := {}
-		_prox(prox, "thumb", bulk)
-		mcp.add_child(VmGeo.merge(prox, materials))
-		var pip_node: Node3D = null
-		if live["thumb"] == 2:
+		_prox(prox, finger, bulk)
+		var dist := {}
+		_dist(dist, finger, bend, bulk)
+		if joints == 0 or dual:
+			var baked := palm if joints == 0 else rest_parts
+			_bake_parts(baked, prox, mcp_tf)
+			_bake_parts(baked, dist, mcp_tf * pip_tf)
+		if joints == 0:
+			continue
+		var mcp := Node3D.new()
+		mcp.name = finger.capitalize() + "MCP"
+		mcp.transform = mcp_tf
+		if thumb:
+			mcp.set_meta("yaw", yaw)
+		root.add_child(mcp)
+		var pip_node: Node3D
+		if joints == 2:
 			pip_node = Node3D.new()
-			pip_node.name = "ThumbPIP"
-			pip_node.position = Vector3(0, 0, -0.028)
-			pip_node.rotation.x = -thumb_curl.y
+			pip_node.name = finger.capitalize() + "PIP"
+			pip_node.transform = pip_tf
 			mcp.add_child(pip_node)
-			var dist := {}
-			_dist(dist, "thumb", 0.0, 0.30, bulk)
 			pip_node.add_child(VmGeo.merge(dist, materials))
 		else:
-			var rest := {}
-			_dist(rest, "thumb", thumb_curl.y, 0.30, bulk)
-			mcp.add_child(VmGeo.merge(rest, materials))
-		nodes["thumb"] = [mcp, pip_node]
-		if dual:
-			var baked := {}
-			_prox(baked, "thumb", bulk)
-			_dist(baked, "thumb", thumb_curl.y, 0.30, bulk)
-			_bake_parts(rest_parts, baked, Transform3D(Basis.from_euler(Vector3(-thumb_curl.x, thumb_yaw, 0)), thumb_pos))
-	var rest_node: MeshInstance3D = null
+			_bake_parts(prox, dist, pip_tf)
+		mcp.add_child(VmGeo.merge(prox, materials))
+		nodes[finger] = [mcp, pip_node]
+	var rest_node: MeshInstance3D
 	if dual and not rest_parts.is_empty():
 		rest_node = VmGeo.merge(rest_parts, materials)
 		rest_node.name = "RestFingers"
 		root.add_child(rest_node)
 	root.add_child(VmGeo.merge(palm, materials))
-	return {"root": root, "nodes": nodes, "side": side, "rest": rest_node}
+	var rig := {"root": root, "nodes": nodes, "side": side, "rest": rest_node,
+		"forearm": sleeve_node, "sleeve_length": sleeve_len}
+	set_live(rig, false)
+	return rig
 
 
-## Continuous tapered phalanges (no bead-like joint balls). bulk > 1 adds glove
-## thickness and joint fillers so a closed fist reads as one mass (knife).
-static func _prox(parts: Dictionary, finger: String, bulk := 1.0) -> void:
-	var length: float = LEN[finger].x if finger != "thumb" else 0.028
+## The cuff follows the wrist. The cloth reaches the same offscreen elbow when
+## the hand moves to another grip or the weapon rolls during inspection.
+static func aim_forearm(rig: Dictionary, elbow_world: Vector3) -> void:
+	var sleeve: Node3D = rig["forearm"]
+	if sleeve == null:
+		return
+	var wrist: Node3D = rig["root"]
+	var to_elbow := wrist.to_local(elbow_world) - sleeve.position
+	var length := to_elbow.length()
+	if length < 0.001:
+		return
+	var align := Basis(Quaternion(Vector3.BACK, to_elbow / length))
+	sleeve.basis = align.scaled_local(Vector3(1.0, 1.0, length / float(rig["sleeve_length"])))
+
+
+static func _prox(parts: Dictionary, finger: String, bulk: float) -> void:
+	var length: float = LEN[finger].x
 	var radius: float = RADIUS.get(finger, 0.0092) * bulk
-	VmGeo.cyl(parts, VmGeo.MATTE, GLOVE, radius, length, Vector3(0, 0, -length * 0.5), Vector3(PI * 0.5, 0, 0), 8, radius * 0.93)
-	VmGeo.sph(parts, VmGeo.MATTE, GLOVE_PAD, radius * 0.95, Vector3(0, 0, -length * 0.06), 8, 4)
-	if bulk > 1.0:
-		VmGeo.sph(parts, VmGeo.MATTE, GLOVE, radius * 0.95, Vector3(0, 0, -length), 8, 4)
+	VmGeo.loft(parts, VmGeo.MATTE, GLOVE, [
+		Vector4(-length - radius * 0.18, 0.0, radius * 0.77, radius * 0.74),
+		Vector4(-length * 0.72, 0.0, radius * 0.86, radius * 0.85),
+		Vector4(-length * 0.20, radius * 0.08, radius, radius),
+		Vector4(radius * 0.35, 0.0, radius * 0.83, radius * 0.80)],
+		Vector3.ZERO, Vector3.ZERO, 8, 0.85)
 
 
-static func _dist(parts: Dictionary, finger: String, baked_pip := 0.0, baked_dip := 0.35, bulk := 1.0) -> void:
-	var lengths: Vector3 = LEN[finger] if finger != "thumb" else Vector3(0.028, 0.019, 0.015)
+static func _dist(parts: Dictionary, finger: String, bend: float, bulk: float) -> void:
+	var lengths: Vector3 = LEN[finger]
 	var radius: float = RADIUS.get(finger, 0.0092) * bulk
-	var local := {}
-	if bulk > 1.0:
-		VmGeo.sph(local, VmGeo.MATTE, GLOVE, radius * 0.92, Vector3.ZERO, 8, 4)
-	VmGeo.cyl(local, VmGeo.MATTE, GLOVE, radius * 0.93, lengths.y, Vector3(0, 0, -lengths.y * 0.5), Vector3(PI * 0.5, 0, 0), 8, radius * 0.85)
-	var tip := {}
-	VmGeo.cyl(tip, VmGeo.MATTE, GLOVE_TIP, radius * 0.85, lengths.z, Vector3(0, 0, -lengths.z * 0.5), Vector3(PI * 0.5, 0, 0), 8, radius * 0.58)
-	VmGeo.sph(tip, VmGeo.MATTE, GLOVE_TIP, radius * (0.85 if bulk > 1.0 else 0.60), Vector3(0, 0, -lengths.z), 8, 4)
-	_bake_parts(local, tip, Transform3D(Basis.from_euler(Vector3(-baked_dip, 0, 0)), Vector3(0, 0, -lengths.y)))
-	_bake_parts(parts, local, Transform3D(Basis.from_euler(Vector3(-baked_pip, 0, 0)), Vector3.ZERO))
-
-
-static func _bake_finger(parts: Dictionary, finger: String, root_pos: Vector3, curl: Vector2, bend: float, bulk := 1.0) -> void:
-	var prox := {}
-	_prox(prox, finger, bulk)
-	var mcp_tf := Transform3D(Basis.from_euler(Vector3(-curl.x, 0, 0)), root_pos)
-	_bake_parts(parts, prox, mcp_tf)
-	var dist := {}
-	_dist(dist, finger, 0.0, bend, bulk)
-	var pip_tf := mcp_tf * Transform3D(Basis.from_euler(Vector3(-curl.y, 0, 0)), Vector3(0, 0, -LEN[finger].x))
-	_bake_parts(parts, dist, pip_tf)
+	VmGeo.loft(parts, VmGeo.MATTE, GLOVE, [
+		Vector4(-lengths.y - radius * 0.23, 0.0, radius * 0.74, radius * 0.70),
+		Vector4(-lengths.y * 0.55, 0.0, radius * 0.84, radius * 0.83),
+		Vector4(0.0, radius * 0.08, radius * 0.92, radius * 0.95),
+		Vector4(radius * 0.38, 0.0, radius * 0.73, radius * 0.71)],
+		Vector3.ZERO, Vector3.ZERO, 8)
+	VmGeo.loft(parts, VmGeo.MATTE, GLOVE_TIP, [
+		Vector4(-lengths.z - radius * 0.27, 0.0, radius * 0.26, radius * 0.22),
+		Vector4(-lengths.z * 0.86, -radius * 0.05, radius * 0.68, radius * 0.56),
+		Vector4(-lengths.z * 0.44, 0.0, radius * 0.81, radius * 0.72),
+		Vector4(radius * 0.26, 0.0, radius * 0.75, radius * 0.69)],
+		Vector3(0, 0, -lengths.y), Vector3(-bend, 0, 0), 8)
 
 
 static func _bake_parts(target: Dictionary, source: Dictionary, tf: Transform3D) -> void:
