@@ -239,7 +239,7 @@ func _check_sleeves(weapon: Node3D) -> void:
 		var hand: Dictionary = weapon.get_meta(key)
 		var sleeve: Node3D = hand["forearm"]
 		var elbow := rig.to_local(sleeve.to_global(Vector3.BACK * float(hand["sleeve_length"])))
-		var expected := Vector3(0.28, -0.31, -0.065) if key == "handfire_rig" else Vector3(-0.19, -0.31, -0.10)
+		var expected := VmRig.ELBOW_FIRE if key == "handfire_rig" else VmRig.ELBOW_SUPPORT
 		_expect(elbow.distance_to(expected) < 0.001, "Sleeve missed its elbow during reload")
 
 

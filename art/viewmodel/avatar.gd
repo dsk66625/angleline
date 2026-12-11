@@ -3,14 +3,14 @@ extends Node3D
 
 ## Rigid, vertex-coloured pieces for the D/01 opponent. Moving pieces share
 ## one surface each, with a second finish on the head for the reflective trim.
-const FABRIC := Color("#3c5057")
-const WEBBING := Color("#27343a")
-const ARMOUR := Color("#475758")
-const EDGE := Color("#85928b")
-const HELMET := Color("#4d5b5d")
-const RUBBER := Color("#242d30")
-const GLOVE := Color("#534e43")
-const OPTIC := Color("#c99049")
+const FABRIC := Color("#465b62")
+const WEBBING := Color("#2f3d44")
+const ARMOUR := Color("#546668")
+const EDGE := Color("#9ba8a0")
+const HELMET := Color("#5e6e70")
+const RUBBER := Color("#293337")
+const GLOVE := Color("#5f594c")
+const OPTIC := Color("#d89c4f")
 const REFLECTIVE := "reflective"
 enum { PISTOL, RIFLE, KNIFE }
 const THIGH := 0.434
@@ -76,11 +76,21 @@ func _pad(parts: Dictionary, colour: Color, size: Vector3, at: Vector3, tilt := 
 
 
 func _build_head(team: Color) -> void:
+	# Subtle silhouette lift keeps the dark uniform readable inside shadowed lanes
+	# without adding extra nodes, surfaces, or lights.
+	var matte := _materials[VmGeo.MATTE] as StandardMaterial3D
+	matte.rim_enabled = true
+	matte.rim = 0.52
+	matte.rim_tint = 0.45
+	matte.emission_enabled = true
+	matte.emission = Color("#28353b")
+	matte.emission_energy_multiplier = 0.20
 	# These small surfaces carry the reflected sky tone into the shaded corridor.
-	var reflective := (_materials[VmGeo.MATTE] as StandardMaterial3D).duplicate() as StandardMaterial3D
+	var reflective := matte.duplicate() as StandardMaterial3D
+	reflective.rim_enabled = false
 	reflective.emission_enabled = true
-	reflective.emission = Color("#dec79a")
-	reflective.emission_energy_multiplier = 0.52
+	reflective.emission = Color("#ebd4a4")
+	reflective.emission_energy_multiplier = 0.62
 	_materials[REFLECTIVE] = reflective
 	var shell := {}
 	# The face, goggle gasket and helmet all keep the same dimensions. The
@@ -107,7 +117,7 @@ func _build_head(team: Color) -> void:
 		Vector4(-0.126, 0.006, 0.160, 0.157), Vector4(-0.081, 0.004, 0.154, 0.155),
 		Vector4(-0.036, 0.000, 0.129, 0.130), Vector4(-0.010, 0.000, 0.082, 0.095),
 		Vector4(0.000, 0.000, 0.049, 0.063)])
-	_pad(shell, team.lightened(0.24), Vector3(0.071, 0.031, 0.020), Vector3(0, -0.090, -0.153))
+	_pad(shell, team.lightened(0.30), Vector3(0.088, 0.036, 0.022), Vector3(0, -0.090, -0.153), Vector3.ZERO, REFLECTIVE)
 	_mesh(_head, "Shell", shell)
 	var neck := {}
 	_rings(neck, FABRIC, [Vector4(0.000, 0.002, 0.130, 0.093), Vector4(0.022, 0.0, 0.144, 0.115),
@@ -124,10 +134,11 @@ func _build_body(team: Color) -> void:
 	_rings(vest, team.darkened(0.34), [
 		Vector4(0.115, 0.003, 0.180, 0.146), Vector4(0.167, 0.006, 0.209, 0.159),
 		Vector4(0.415, 0.023, 0.224, 0.154), Vector4(0.496, 0.023, 0.188, 0.125)])
-	_pad(vest, team, Vector3(0.293, 0.164, 0.055), Vector3(0, 0.363, -0.173), Vector3(-0.09, 0, 0))
+	_pad(vest, team.lightened(0.10), Vector3(0.293, 0.164, 0.055), Vector3(0, 0.363, -0.173), Vector3(-0.09, 0, 0))
 	_pad(vest, ARMOUR, Vector3(0.304, 0.247, 0.094), Vector3(0, 0.322, 0.141), Vector3(-0.11, 0, 0))
-	_pad(vest, team, Vector3(0.262, 0.055, 0.023), Vector3(0, 0.375, 0.192))
+	_pad(vest, team.lightened(0.10), Vector3(0.262, 0.055, 0.023), Vector3(0, 0.375, 0.192))
 	for side: float in [-1.0, 1.0]:
+		_pad(vest, EDGE, Vector3(0.058, 0.030, 0.095), Vector3(side * 0.185, 0.495, 0.005), Vector3(0.06, 0, -side * 0.18))
 		_pad(vest, WEBBING, Vector3(0.050, 0.201, 0.043), Vector3(side * 0.164, 0.397, -0.14), Vector3(-0.17, 0, -side * 0.22))
 		_pad(vest, ARMOUR, Vector3(0.083, 0.129, 0.059), Vector3(side * 0.106, 0.187, -0.157))
 	_pad(vest, ARMOUR, Vector3(0.087, 0.13, 0.067), Vector3(0, 0.19, -0.167))

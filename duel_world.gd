@@ -145,7 +145,7 @@ func _corridor() -> void:
 	_sym(Vector3(-9.48, 1.1, 5.0), Vector3(0.05, 2.2, 0.82), "orange")
 	# Duct: underside 1.50 m — crouch hull 1.37 m fits, stand hull 1.83 m does not.
 	_sym(Vector3(-10.85, 1.9, 6.8), Vector3(3.7, 0.8, 1.2), "steel", true)
-	_sym(Vector3(-9.15, 0.75, 6.8), Vector3(0.3, 1.5, 0.3), "steel", true)
+	_sym(Vector3(-9.15, 0.75, 6.8), Vector3(0.3, 1.5, 0.3), "cream", true)
 	_sym(Vector3(-10.85, 1.505, 6.8), Vector3(2.2, 0.02, 0.26), "lamp")
 	_sym(Vector3(-10.85, 2.34, 6.8), Vector3(3.78, 0.08, 1.28), "charcoal")
 	_sym_sign("LOW   /   LINE", Vector3(-10.85, 1.9, 7.41), 0.006, Color("#e9e5d0"))
@@ -217,10 +217,13 @@ func _sightline_panels() -> void:
 	_boxes["liner"] = []
 	# Back walls at the ends of the outer lanes. Leave the spawn markings clear.
 	for x in [-9.45, 9.45]:
-		_sym(Vector3(x, 1.58, 16.68), Vector3(6.12, 1.18, 0.026), "liner", false)
+		_sym(Vector3(x, 1.48, 16.68), Vector3(6.12, 1.38, 0.026), "liner", false)
 	# In a crouched peek the staggered baffles themselves obscure the end wall.
+	# Cover both crouch and standing head/torso heights on the shaded baffle faces.
 	for z in [4.589, 11.589]:
-		_sym(Vector3(-10.4, 1.54, z), Vector3(1.7, 1.18, 0.018), "liner", false)
+		_sym(Vector3(-10.58, 1.38, z), Vector3(2.05, 1.48, 0.018), "liner", false)
+	_sym(Vector3(-7.90, 1.38, 8.089), Vector3(2.96, 1.48, 0.018), "liner", false)
+	_sym(Vector3(-9.15, 1.06, 6.641), Vector3(0.28, 0.88, 0.016), "liner", false)
 	# Fold the finish around both ends of the mid screens.
 	for x in [-0.21, 4.01]:
 		for z in [7.741, 8.259]:
