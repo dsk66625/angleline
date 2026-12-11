@@ -50,4 +50,6 @@ $env:APPDATA = $qa
 
 **2026-11-20 性能基线。** 已导出的 v0.7.0 在本机 Core Ultra 9 275HX、RTX 5080 Laptop（驱动 621.24）上，以 1920×1080、GL Compatibility、Dummy 音频连续运行两次。平均帧率分别为 1070.8、902.7 FPS，P99 帧时间分别为 1.37、2.02 ms。后续用同样参数顺序运行改前、改后的 Windows 导出包，分别保存日志。本机原始日志在主工作树的 `.toolchain/handoff-v070-qa/bench-1080p-1.log` 和 `bench-1080p-2.log`。两次退出时均有 `ObjectDB instances leaked at exit` 提示，交由逻辑与性能侧追踪。
 
+**发版打包与更新器门禁（2026-12-11 更新）。** `tools/release.sh`（由 `.toolchain/release.sh` 转发）现将 `Angleline.exe`、`LICENSE`、`Godot-LICENSES.txt`、`试玩说明.txt` 平铺在 `Angleline-vX.Y.Z-Windows-x64.zip` 根目录，直接兼容内置更新器 `update_install.ps1` 与 GitHub Releases，不再需要发布时人工重打包。打包后会通过 `tools/check_release_zip.py` 自动检查 4 个根目录条目、UTF-8 标记、SHA-256，并在 Windows PowerShell 5.1 下实际调用 `update_install.ps1` 的 `Read-GamePackage` 验包解包。非 `--stage` 正式交付完成后，脚本会自动清理 `.toolchain/release-qa/<版本>/` 内的重复暂存包、extracted PCK 和临时 `appdata.*`，只保留 QA 日志。`export_presets.cfg` 仍保持 `application/modify_resources=false`（本机未安装 `rcedit`，开启会导致 `--export-release` 失败）。
+
 美术交回时提供分支提交、改动场景、查看效果的站位，以及有意调整过的碰撞或测试锚点。逻辑侧据此在 `main` 集成，复核移动、命中、联机和帧时间。完整操作与手感数据见[试玩说明](./试玩说明.txt)。

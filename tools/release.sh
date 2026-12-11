@@ -171,8 +171,14 @@ gate packed-leaks '^LEAK_CHECK PASS' python tools/check_leaks.py --main-pack "$P
 
 echo "[release] 4/5 组装并压缩"
 cp -f LICENSE .toolchain/release-assets/Godot-LICENSES.txt 试玩说明.txt "$OUT/"
-"$TAR" -a --options "zip:hdrcharset=UTF-8" -cf "$QA/$ZIP" -C "$QA/pkg" "$FOLDER"
+rm -f "$QA/$ZIP"
+# 四个文件平铺在 ZIP 根目录，兼容旧版及当前 update_install.ps1（只读取根目录 Angleline.exe）。
+"$TAR" -a --options "zip:hdrcharset=UTF-8" -cf "$QA/$ZIP" -C "$OUT" Angleline.exe LICENSE Godot-LICENSES.txt 试玩说明.txt
 [[ -s "$QA/$ZIP" ]] || { echo "[release] 失败: zip 为空" >&2; exit 1; }
+gate release-zip '^RELEASE_ZIP_CHECK PASS' python "$ROOT/tools/check_release_zip.py" "$QA/$ZIP" "$OUT" --installer "$ROOT/update_install.ps1"
+
+EXE_SIZE="$(du -h "$EXE" | cut -f1)"
+ZIP_SIZE="$(du -h "$QA/$ZIP" | cut -f1)"
 
 if [[ "$MODE" == --stage ]]; then
   restore_versions
@@ -187,8 +193,10 @@ else
   mkdir -p "$DEST"
   cp -rT "$OUT" "$DEST/$FOLDER"
   cp -f "$QA/$ZIP" "$DEST/$ZIP"
+  # 交付完成后清理 QA 目录内的重复暂存成品与临时配置，保留全部检查日志。
+  rm -rf "$QA/pkg" "$QA/$ZIP" "$PCK" "$APPDATA"
 fi
 
 echo "[release] === 完成 v$VER ==="
-echo "[release] exe: $(du -h "$EXE" | cut -f1)  zip: $(du -h "$QA/$ZIP" | cut -f1)"
+echo "[release] exe: $EXE_SIZE  zip: $ZIP_SIZE"
 echo "[release] QA 日志: $QA"
