@@ -18,11 +18,11 @@ extends RefCounted
 const RIGHT := 0
 const LEFT := 1
 
-const GLOVE := Color("#333738")
-const GLOVE_PAD := Color("#494a44")
-const GLOVE_TIP := Color("#363b39")
-const CUFF := Color("#242a2e")
-const SLEEVE := Color("#303a39")
+const GLOVE := Color("#3d3c39")
+const GLOVE_PAD := Color("#464540")
+const GLOVE_TIP := Color("#363633")
+const CUFF := Color("#2a2c2e")
+const SLEEVE := Color("#2e3635")
 
 const FINGERS := ["index", "middle", "ring", "pinky"]
 const ROOT_X := {"index": -0.026, "middle": -0.009, "ring": 0.009, "pinky": 0.026}
@@ -78,53 +78,64 @@ static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dict
 	root.name = "HandR" if side == RIGHT else "HandL"
 	var palm := {}
 	VmGeo.loft(palm, VmGeo.MATTE, GLOVE, [
-		Vector4(-0.070, 0.003, 0.031, 0.008), Vector4(-0.061, 0.006, 0.039, 0.014),
-		Vector4(-0.042, 0.007, 0.039, 0.016), Vector4(-0.020, 0.005, 0.033, 0.017),
-		Vector4(0.000, 0.003, 0.027, 0.016), Vector4(0.028, 0.000, 0.023, 0.019)])
-	# Back of the glove has a separate fabric panel and four contoured knuckle pads.
+		Vector4(-0.070, 0.002, 0.030, 0.008), Vector4(-0.065, 0.004, 0.036, 0.012),
+		Vector4(-0.056, 0.006, 0.039, 0.015), Vector4(-0.044, 0.007, 0.039, 0.016),
+		Vector4(-0.030, 0.006, 0.037, 0.017), Vector4(-0.015, 0.005, 0.033, 0.017),
+		Vector4(0.000, 0.003, 0.029, 0.017), Vector4(0.015, 0.002, 0.027, 0.019),
+		Vector4(0.030, 0.000, 0.026, 0.021)], Vector3.ZERO, Vector3.ZERO, 24, 0.86)
+	# Sleek low-profile dorsal reinforcement panel and subtle contoured knuckles.
 	VmGeo.loft(palm, VmGeo.MATTE, GLOVE_PAD, [
-		Vector4(-0.055, 0.018, 0.027, 0.004), Vector4(-0.042, 0.021, 0.032, 0.005),
-		Vector4(-0.022, 0.019, 0.024, 0.005), Vector4(-0.008, 0.016, 0.015, 0.003)])
+		Vector4(-0.056, 0.0145, 0.019, 0.0018), Vector4(-0.049, 0.0165, 0.027, 0.0028),
+		Vector4(-0.039, 0.0174, 0.030, 0.0032), Vector4(-0.027, 0.0170, 0.027, 0.0030),
+		Vector4(-0.016, 0.0158, 0.022, 0.0026), Vector4(-0.007, 0.0142, 0.015, 0.0018)],
+		Vector3.ZERO, Vector3.ZERO, 20, 0.86)
 	var thenar := Vector3(mirror * -0.025, -0.002, -0.017)
 	VmGeo.loft(palm, VmGeo.MATTE, GLOVE_PAD, [
-		Vector4(-0.019, 0.0, 0.009, 0.007), Vector4(-0.005, 0.0, 0.014, 0.012),
-		Vector4(0.015, 0.0, 0.008, 0.008)], thenar, Vector3(0, mirror * 0.38, 0))
+		Vector4(-0.020, 0.0, 0.008, 0.006), Vector4(-0.010, 0.001, 0.013, 0.011),
+		Vector4(0.002, 0.001, 0.014, 0.012), Vector4(0.016, 0.0, 0.008, 0.007)],
+		thenar, Vector3(0, mirror * 0.38, 0), 16, 0.88)
 	for finger in FINGERS:
 		var radius: float = RADIUS[finger]
-		var knuckle := Vector3(mirror * ROOT_X[finger], 0.012, -0.058)
+		var knuckle := Vector3(mirror * ROOT_X[finger], 0.0092, -0.058)
 		VmGeo.loft(palm, VmGeo.MATTE, GLOVE_PAD, [
-			Vector4(-0.007, 0.0, radius * 0.66, 0.004), Vector4(0.0, 0.002, radius, 0.008),
-			Vector4(0.012, 0.001, radius * 0.58, 0.004)], knuckle, Vector3.ZERO, 8)
+			Vector4(-0.008, 0.0, radius * 0.56, 0.0022), Vector4(-0.002, 0.0010, radius * 0.90, 0.0046),
+			Vector4(0.004, 0.0009, radius * 0.86, 0.0042), Vector4(0.012, 0.0002, radius * 0.50, 0.0020)],
+			knuckle, Vector3.ZERO, 12, 0.88)
 	VmGeo.loft(palm, VmGeo.MATTE, CUFF, [
-		Vector4(0.006, 0.002, 0.026, 0.021), Vector4(0.012, 0.002, 0.029, 0.023),
-		Vector4(0.029, 0.001, 0.028, 0.024), Vector4(0.034, 0.001, 0.026, 0.022)])
-	VmGeo.bevel(palm, VmGeo.MATTE, GLOVE_PAD, Vector3(0.028, 0.005, 0.014),
-		Vector3(mirror * 0.010, 0.023, 0.019), Vector3(0, mirror * 0.17, 0), 0.002)
+		Vector4(0.004, 0.002, 0.028, 0.022), Vector4(0.010, 0.002, 0.032, 0.025),
+		Vector4(0.022, 0.001, 0.032, 0.026), Vector4(0.031, 0.001, 0.031, 0.025),
+		Vector4(0.036, 0.000, 0.029, 0.024)], Vector3.ZERO, Vector3.ZERO, 24, 0.88)
+	# Rounded wrist strap tab instead of flat-shaded chamfered box.
+	VmGeo.loft(palm, VmGeo.MATTE, GLOVE_PAD, [
+		Vector4(-0.008, 0.0, 0.011, 0.0018), Vector4(-0.004, 0.0005, 0.015, 0.0028),
+		Vector4(0.004, 0.0005, 0.015, 0.0028), Vector4(0.008, 0.0, 0.011, 0.0018)],
+		Vector3(mirror * 0.008, 0.0225, 0.019), Vector3(0, mirror * 0.17, 0), 16, 0.82)
 	if thumb_mount != Transform3D.IDENTITY:
-		# The exposed thumb side of the knife glove joins the thumb pad to the
-		# metacarpals. The diagonal fastening follows the contour of the hand.
+		# Smoothly contoured thumb web and diagonal tactical wrist strap.
 		VmGeo.loft(palm, VmGeo.MATTE, GLOVE, [
-			Vector4(-0.026, 0.000, 0.007, 0.007), Vector4(-0.017, 0.003, 0.013, 0.014),
-			Vector4(0.001, 0.004, 0.014, 0.015), Vector4(0.016, 0.002, 0.010, 0.012),
-			Vector4(0.025, 0.000, 0.005, 0.007)], Vector3(0.029, -0.003, -0.031),
-			Vector3(0.08, -0.13, 0), 12)
+			Vector4(-0.027, 0.000, 0.007, 0.007), Vector4(-0.017, 0.003, 0.013, 0.014),
+			Vector4(0.001, 0.004, 0.0145, 0.015), Vector4(0.016, 0.002, 0.011, 0.012),
+			Vector4(0.026, 0.000, 0.006, 0.007)], Vector3(0.028, -0.003, -0.031),
+			Vector3(0.08, -0.13, 0), 16, 0.88)
 		VmGeo.loft(palm, VmGeo.MATTE, CUFF, [
-			Vector4(-0.008, 0.0, 0.036, 0.0188), Vector4(-0.006, 0.0, 0.037, 0.0200),
-			Vector4(0.006, 0.0, 0.034, 0.0192), Vector4(0.008, 0.0, 0.033, 0.0180)],
-			Vector3(0.002, 0.005, -0.025), Vector3(0.10, -0.14, 0), 16, 0.83)
-		VmGeo.cyl(palm, VmGeo.MATTE, GLOVE_PAD, 0.0055, 0.0025, Vector3(0.0375, 0.007, -0.020),
-			Vector3(0, 0, PI * 0.5), 12)
+			Vector4(-0.009, 0.0, 0.032, 0.0195), Vector4(-0.005, 0.0, 0.035, 0.0220),
+			Vector4(0.000, 0.0, 0.035, 0.0222), Vector4(0.005, 0.0, 0.0335, 0.0215),
+			Vector4(0.009, 0.0, 0.031, 0.0195)],
+			Vector3(0.001, 0.0035, 0.006), Vector3(0.07, -0.10, 0), 24, 0.86)
+		VmGeo.cyl(palm, VmGeo.MATTE, Color("#1f2428"), 0.0042, 0.0026, Vector3(-0.021, 0.0185, 0.006),
+			Vector3(0.10, 0.0, 0.68), 14)
 	var sleeve := {}
 	var wrist := Vector3(0, 0.001, 0.025)
-	# Narrow welt at the cuff, a loose fold below it and a fuller elbow.
+	# Snug cuff insertion tucked cleanly inside the glove cuff, widening smoothly
+	# through natural fabric gathers into a full forearm.
 	VmGeo.loft(sleeve, VmGeo.MATTE, SLEEVE, [
-		Vector4(-0.006, 0.0, 0.021, 0.019), Vector4(0.008, 0.0, 0.026, 0.024),
-		Vector4(sleeve_len * 0.11, -0.001, 0.030, 0.027), Vector4(sleeve_len * 0.16, 0.0, 0.027, 0.024),
-		Vector4(sleeve_len * 0.23, 0.002, 0.033, 0.029), Vector4(sleeve_len * 0.32, 0.001, 0.035, 0.031),
-		Vector4(sleeve_len * 0.40, 0.000, 0.033, 0.029), Vector4(sleeve_len * 0.49, -0.002, 0.039, 0.033),
-		Vector4(sleeve_len * 0.58, -0.001, 0.037, 0.031), Vector4(sleeve_len * 0.76, 0.003, 0.042, 0.036),
-		Vector4(sleeve_len, 0.001, 0.046, 0.039)], Vector3.ZERO, Vector3.ZERO, 14, 0.88,
-		Callable(), _drape_sleeve.bind(sleeve_len))
+		Vector4(0.002, 0.0, 0.023, 0.020), Vector4(0.011, 0.0, 0.028, 0.024),
+		Vector4(sleeve_len * 0.09, -0.001, 0.034, 0.030), Vector4(sleeve_len * 0.16, 0.0, 0.032, 0.028),
+		Vector4(sleeve_len * 0.25, 0.002, 0.039, 0.035), Vector4(sleeve_len * 0.36, 0.001, 0.043, 0.038),
+		Vector4(sleeve_len * 0.46, 0.000, 0.042, 0.037), Vector4(sleeve_len * 0.58, -0.002, 0.049, 0.043),
+		Vector4(sleeve_len * 0.72, -0.001, 0.053, 0.046), Vector4(sleeve_len * 0.86, 0.002, 0.057, 0.050),
+		Vector4(sleeve_len, 0.001, 0.061, 0.053)], Vector3.ZERO, Vector3.ZERO, 20, 0.88,
+		_sleeve_tint.bind(sleeve_len), _drape_sleeve.bind(sleeve_len))
 	var sleeve_node: MeshInstance3D
 	if moving_sleeve:
 		sleeve_node = VmGeo.merge(sleeve, materials)
@@ -195,11 +206,22 @@ static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dict
 ## Bias the fabric folds across the arm while keeping the wrist attachment round.
 static func _drape_sleeve(point: Vector3, length: float) -> Vector3:
 	var t := clampf(point.z / length, 0.0, 1.0)
-	var weight := smoothstep(0.02, 0.20, t) * (1.0 - smoothstep(0.72, 1.0, t))
+	var weight := smoothstep(0.02, 0.20, t) * (1.0 - smoothstep(0.76, 1.0, t))
 	var theta := atan2(point.y, point.x)
-	point.z += length * 0.085 * weight * sin(theta + t * 6.0)
-	var drape := 1.0 + weight * (0.06 * cos(theta * 3.0 - t * 4.0) + 0.04 * cos(theta * 2.0 + t * 6.0))
+	point.z += length * 0.075 * weight * sin(theta + t * 6.0)
+	var drape := 1.0 + weight * (0.075 * cos(theta * 3.0 - t * 4.5) + 0.045 * cos(theta * 2.0 + t * 6.5))
 	return Vector3(point.x * drape, point.y * drape, point.z)
+
+
+## Bake subtle cloth crease and cuff-seam shading into sleeve vertex colours.
+static func _sleeve_tint(point: Vector3, length: float) -> Color:
+	var t := clampf(point.z / length, 0.0, 1.0)
+	var theta := atan2(point.y, point.x)
+	var wrist_ao := 0.82 + 0.18 * smoothstep(0.0, 0.07, t)
+	var cuff_seam := 1.0 - 0.15 * exp(-pow((t - 0.13) / 0.042, 2.0))
+	var fold := 0.95 + 0.10 * cos(theta * 3.0 - t * 4.5) + 0.05 * cos(theta * 2.0 + t * 6.5)
+	var v := clampf(wrist_ao * cuff_seam * fold, 0.74, 1.12)
+	return Color(v, v, v)
 
 
 ## One morph on the rifle support sleeve. Both shapes share the cuff and elbow.
@@ -252,27 +274,27 @@ static func _prox(parts: Dictionary, finger: String, bulk: float) -> void:
 	var radius: float = RADIUS.get(finger, 0.0092) * bulk
 	VmGeo.loft(parts, VmGeo.MATTE, GLOVE, [
 		Vector4(-length - radius * 0.18, 0.0, radius * 0.77, radius * 0.74),
-		Vector4(-length * 0.72, 0.0, radius * 0.86, radius * 0.85),
-		Vector4(-length * 0.20, radius * 0.08, radius, radius),
-		Vector4(radius * 0.35, 0.0, radius * 0.83, radius * 0.80)],
-		Vector3.ZERO, Vector3.ZERO, 8, 0.85)
+		Vector4(-length * 0.72, 0.0, radius * 0.87, radius * 0.85),
+		Vector4(-length * 0.22, radius * 0.07, radius, radius),
+		Vector4(radius * 0.35, 0.0, radius * 0.84, radius * 0.81)],
+		Vector3.ZERO, Vector3.ZERO, 12, 0.88)
 
 
 static func _dist(parts: Dictionary, finger: String, bend: float, bulk: float) -> void:
 	var lengths: Vector3 = LEN[finger]
 	var radius: float = RADIUS.get(finger, 0.0092) * bulk
 	VmGeo.loft(parts, VmGeo.MATTE, GLOVE, [
-		Vector4(-lengths.y - radius * 0.23, 0.0, radius * 0.74, radius * 0.70),
-		Vector4(-lengths.y * 0.55, 0.0, radius * 0.84, radius * 0.83),
-		Vector4(0.0, radius * 0.08, radius * 0.92, radius * 0.95),
-		Vector4(radius * 0.38, 0.0, radius * 0.73, radius * 0.71)],
-		Vector3.ZERO, Vector3.ZERO, 8)
+		Vector4(-lengths.y - radius * 0.23, 0.0, radius * 0.75, radius * 0.71),
+		Vector4(-lengths.y * 0.55, 0.0, radius * 0.85, radius * 0.84),
+		Vector4(0.0, radius * 0.07, radius * 0.93, radius * 0.95),
+		Vector4(radius * 0.38, 0.0, radius * 0.74, radius * 0.72)],
+		Vector3.ZERO, Vector3.ZERO, 12, 0.88)
 	VmGeo.loft(parts, VmGeo.MATTE, GLOVE_TIP, [
-		Vector4(-lengths.z - radius * 0.27, 0.0, radius * 0.26, radius * 0.22),
-		Vector4(-lengths.z * 0.86, -radius * 0.05, radius * 0.68, radius * 0.56),
-		Vector4(-lengths.z * 0.44, 0.0, radius * 0.81, radius * 0.72),
-		Vector4(radius * 0.26, 0.0, radius * 0.75, radius * 0.69)],
-		Vector3(0, 0, -lengths.y), Vector3(-bend, 0, 0), 8)
+		Vector4(-lengths.z - radius * 0.27, 0.0, radius * 0.28, radius * 0.24),
+		Vector4(-lengths.z * 0.84, -radius * 0.04, radius * 0.70, radius * 0.58),
+		Vector4(-lengths.z * 0.44, 0.0, radius * 0.82, radius * 0.73),
+		Vector4(radius * 0.26, 0.0, radius * 0.76, radius * 0.70)],
+		Vector3(0, 0, -lengths.y), Vector3(-bend, 0, 0), 12, 0.88)
 
 
 static func _bake_parts(target: Dictionary, source: Dictionary, tf: Transform3D) -> void:

@@ -292,6 +292,36 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 		rig["rest_pose"] = kpose
 		root.add_child(rig["root"])
 		root.set_meta("handfire_rig", rig)
+		# Left guard hand matching idle-video-2.png: enters from bottom-left at an
+		# upward diagonal with gently arched fingers and thumb tucked forward-right.
+		var lfinger := Vector3(0.68, 0.24, -0.69).normalized()
+		var lz := -lfinger
+		var lback := Vector3(-0.28, 0.88, 0.39).normalized()
+		var ly := (lback - lz * lback.dot(lz)).normalized()
+		var lx := ly.cross(lz).normalized()
+		var lsolved := {
+			"basis": Basis(lx, ly, lz),
+			"origin": Vector3(-0.255, -0.022, -0.062),
+			"pose": {
+				"index": Vector2(0.22, 0.26),
+				"middle": Vector2(0.28, 0.34),
+				"ring": Vector2(0.36, 0.44),
+				"pinky": Vector2(0.46, 0.54),
+				"thumb": Vector2(0.18, 0.20),
+			},
+			"dip": {"index": 0.22, "middle": 0.26, "ring": 0.32, "pinky": 0.38, "thumb": 0.16},
+		}
+		var lthumb_mount := Transform3D(
+			Basis(Vector3.UP, -0.22) * Basis(Vector3.RIGHT, 0.08),
+			Vector3(0.032, -0.007, -0.026)
+		)
+		var lrig := VmHands.build(mats, VmHands.RIGHT, lsolved["pose"], {}, false,
+			lsolved["dip"], 1.04, 0.36, false, lthumb_mount)
+		VmHands.place(lrig, lsolved)
+		lrig["root"].name = "HandSupport"
+		lrig["rest_pose"] = lsolved["pose"]
+		root.add_child(lrig["root"])
+		root.set_meta("handsupport_rig", lrig)
 	# Ring loops the index proximal phalanx; the handle runs through the fist
 	# and shows only a stub below the pinky, joined to the ring by a pommel neck.
 	var mcp: Vector3 = solved["origin"] + solved["basis"] * Vector3(0.026, 0.002, VmHands.KNUCKLE_Z)

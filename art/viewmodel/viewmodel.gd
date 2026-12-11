@@ -15,6 +15,8 @@ const INSPECT_RELEASE := 0.14
 const INSPECT_TIME := [3.4, 3.0, 3.2]
 const BASE_POS := [Vector3(0.16, -0.075, -0.42), Vector3(0.15, -0.10, -0.52), Vector3(0.11, -0.08, -0.20)]
 const BASE_ROT := [Vector3(-0.02, 0.10, 0.02), Vector3(-0.02, 0.10, 0.02), Vector3.ZERO]
+const ELBOW_FIRE := Vector3(0.28, -0.31, -0.065)
+const ELBOW_SUPPORT := Vector3(-0.34, -0.36, -0.30)
 
 var weapons: Array[Node3D] = []
 var _weapon := -1
@@ -303,11 +305,13 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 			VmHands.set_live(_r["support"], sup_live)
 	root.position = pos
 	root.rotation = rot
+	if _weapon == TrialFighter.KNIFE:
+		_knife_support_hand(root, inspect_phase, inspect_weight)
 	if pistol_inspect:
 		_pistol_inspect_hand(root, inspect_phase, inspect_weight)
 	if _weapon != TrialFighter.KNIFE:
-		VmHands.aim_forearm(_r["fire"], to_global(Vector3(0.28, -0.31, -0.065)))
-		VmHands.aim_forearm(_r["support"], to_global(Vector3(-0.19, -0.31, -0.10)))
+		VmHands.aim_forearm(_r["fire"], to_global(ELBOW_FIRE))
+		VmHands.aim_forearm(_r["support"], to_global(ELBOW_SUPPORT))
 	var flash: Node3D = _r["flash"]
 	if flash:
 		flash.visible = show_flash
@@ -434,6 +438,38 @@ func _inspect_hands(u: float, weight := 1.0) -> void:
 		opened["ring"] = Vector2(0.25, 0.30)
 		opened["pinky"] = Vector2(0.25, 0.30)
 		VmHands.blend(fire, closed, opened, open * weight)
+
+
+func _knife_support_hand(weapon: Node3D, inspect_phase: float, inspect_weight: float) -> void:
+	var hand = _r.get("support")
+	if hand == null:
+		return
+	var wrist: Node3D = hand["root"]
+	var home: Transform3D = wrist.get_meta("home")
+	# Keep the left guard hand steady in camera-left frame across 4:3 shifts and
+	# right-hand deploy / inspect / slash sweeps while sharing idle sway & breath.
+	var subtle_pos := Vector3(_sway.x, _sway.y + 0.014 * _air + sin(_clock * 1.6) * 0.0035, 0.0)
+	var subtle_rot := Vector3(_sway.y * 1.2 + 0.02 * _air, -_sway.x * 1.2, sin(_clock * 1.1) * 0.006)
+	var base := Transform3D(Basis.from_euler(BASE_ROT[TrialFighter.KNIFE] + subtle_rot), BASE_POS[TrialFighter.KNIFE] + subtle_pos)
+	var idle_rig := base * home
+	idle_rig.origin.x += _knife_frame_shift * 0.45
+	var offset := Vector3.ZERO
+	var tilt := Vector3.ZERO
+	if _state == "deploy":
+		var left := pow(1.0 - clampf(_t / _dur, 0.0, 1.0), 2.0)
+		offset += Vector3(-0.05, -0.20, 0.07) * left
+		tilt += Vector3(-0.35, 0.0, 0.25) * left
+	if inspect_phase >= 0.0:
+		var reach := smoothstep(0.0, 0.14, inspect_phase) * (1.0 - smoothstep(0.86, 1.0, inspect_phase)) * inspect_weight
+		offset += Vector3(-0.045, -0.075, -0.02) * reach
+		tilt += Vector3(-0.14, -0.15, 0.12) * reach
+	if _slash > 0.0:
+		var s := 1.0 - _slash / SWING
+		var arc := sin(PI * s) ** 2
+		offset += Vector3(-0.07, -0.08, 0.05) * arc
+		tilt += Vector3(-0.20, -0.10, 0.16) * arc
+	var target_rig := Transform3D(Basis.from_euler(tilt) * idle_rig.basis, idle_rig.origin + offset)
+	wrist.transform = weapon.transform.affine_inverse() * target_rig
 
 
 func _pistol_inspect_hand(weapon: Node3D, u: float, weight: float) -> void:
