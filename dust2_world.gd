@@ -459,13 +459,9 @@ func _t_spawn_and_plat() -> void:
 	# Supporting lower retaining wall beneath T Spawn drop into Suicide.
 	_slab(-560, -340, -615, -575, -32, 130, "sandstone", true)
 
-	# Suicide alley (drops smoothly from East T-Spawn ledge down into Top Mid at Z = 0).
-	_slab(-540, -220, -590, -450, -32, 0, "sand_floor", true)
-	_ramp_x(-240, -50, -590, -450, 0, 0, "sand_floor", true)
+	# Suicide alley (flat Z = 0 floor connecting Suicide smoothly east into Outside Long & T-Spawn east slope).
+	_slab(-540, 110, -595, -450, -32, 0, "sand_floor", true)
 	_slab(-540, -350, -470, 260, -32, 0, "sand_floor", true)
-	# Suicide jump-down landing crate/curb from T Spawn east side.
-	_slab(-240, 110, -600, -440, -32, 0, "sand_floor", true)
-	_ramp_x(-240, -20, -580, -450, 64, 0, "stone_trim", true)
 
 	# Outside Long (east of central T courtyard building, Z = 0).
 	_slab(80, 780, -460, 320, -32, 0, "sand_floor", true)
@@ -518,8 +514,8 @@ func _tunnels() -> void:
 	_building(-1660, -1240, 1300, 1520, 32, 280, "tunnel_wall", "tunnel_wall", true)
 
 	# L-shaped stairs connecting Upper Tunnels (+64) down to Lower Tunnels (-120).
-	# Flight 1: East-ward down along X: [-1380 -> -1080] at Y: [1040..1240], Z: +64 -> -28.
-	_stairs_x(-1380, -1080, 1040, 1240, 64, -28, 8, "stone_trim")
+	# Flight 1: East-ward down along X: [-1380 -> -1080] at Y: [1040..1220], Z: +64 -> -28 (meets Flight 2 cleanly at Y=1220!).
+	_stairs_x(-1380, -1080, 1040, 1220, 64, -28, 8, "stone_trim")
 	# Corner landing at X: [-1120..-1010], Y: [1030..1220], Z = -28 (flush with Flight 2 Y=1220!).
 	_slab(-1120, -1010, 1030, 1220, -56, -28, "tunnel_floor", true)
 	# Flight 2: North-ward down along Y: [1220 -> 1440] at X: [-1230..-1020], Z: -28 -> -120.
