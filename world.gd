@@ -14,6 +14,16 @@ var shared_sky: Sky
 const _JITTERED := ["floor", "concrete", "cream", "steel", "teal", "deep", "charcoal", "rubber"]
 
 
+static func callout_at(pos: Vector3) -> String:
+	if pos.x >= 6.8 and pos.z <= 5.0 and pos.z >= -13.0:
+		return "KZ 跳台区"
+	if pos.z <= -4.0:
+		return "靶场靶区"
+	if pos.x <= 1.2 and pos.z <= 4.0 and pos.z >= -2.5:
+		return "C/01 急停角"
+	return "靶场出生区"
+
+
 func _ready() -> void:
 	_palette()
 	_lighting()

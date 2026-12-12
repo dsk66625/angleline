@@ -21,7 +21,7 @@ func _initialize() -> void:
 			push_error("Test driver exported in release pack: " + path)
 			quit(1)
 			return
-	for required in ["res://main.tscn", "res://duel_bot.gd", "res://dust2_world.gd", "res://utility_system.gd", "res://art/viewmodel/avatar.gd"]:
+	for required in ["res://main.tscn", "res://duel_bot.gd", "res://dust2_world.gd", "res://utility_system.gd", "res://radar_hud.gd", "res://art/viewmodel/avatar.gd"]:
 		if not ResourceLoader.exists(required):
 			push_error("Missing release resource: " + required)
 			quit(1)

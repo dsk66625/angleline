@@ -99,6 +99,77 @@ static func bomb_site_at(pos: Vector3) -> String:
 		return "B"
 	return ""
 
+
+static func callout_at(pos: Vector3) -> String:
+	var site := bomb_site_at(pos)
+	if site == "A":
+		return "A 包点"
+	if site == "B":
+		return "B 包点"
+	var sx := pos.x / U + OX
+	var sy := -pos.z / U + OY
+	var sz := pos.y / U + OZ
+	# T Spawn, T Plat & Suicide
+	if sy <= -580.0:
+		if sx <= -1250.0:
+			return "T 台"
+		if sx >= 80.0:
+			return "T 家东坡"
+		return "T 出生点"
+	if sx >= -530.0 and sx <= -320.0 and sy > -580.0 and sy <= 220.0:
+		return "暗道"
+	# B Site & Tunnels
+	if sx <= -1280.0 and sy >= 1800.0:
+		if sy >= 2640.0 and sx >= -1420.0:
+			return "B 狗洞"
+		if sx >= -1420.0 and sy >= 2040.0 and sy <= 2380.0:
+			return "B 门"
+		if sx <= -1840.0 and sy >= 2400.0:
+			return "B 后高台"
+		return "B 包点外"
+	if sx <= -1200.0 and sy >= 650.0 and sy < 1800.0:
+		return "上 B 洞"
+	if sx <= -520.0 and sx > -1200.0 and sy >= 1040.0 and sy <= 1560.0:
+		return "下 B 洞"
+	if sx <= -1320.0 and sy > -580.0 and sy < 650.0:
+		return "B 洞外"
+	# A Site, Goose, A Short, Catwalk & CT Spawn
+	if sx >= 980.0 and sy >= 2720.0:
+		return "鹅位"
+	if sx >= 820.0 and sy >= 2160.0:
+		if sz >= 70.0:
+			return "A 包点"
+		return "A 斜坡"
+	if sx >= 240.0 and sx < 980.0 and sy >= 1800.0 and sy <= 2780.0:
+		if sz >= 50.0:
+			return "A 小"
+		return "CT 出生点"
+	if sx >= -120.0 and sx <= 460.0 and sy >= 1320.0 and sy < 1880.0 and sz >= -30.0:
+		return "猫道"
+	if sx >= -1280.0 and sx <= 520.0 and sy >= 1980.0:
+		if sx >= -150.0:
+			return "CT 出生点"
+		return "CT 中路"
+	# Mid & Mid Doors
+	if sx >= -620.0 and sx <= -220.0 and sy >= 1460.0 and sy <= 1980.0:
+		return "中门"
+	if sx >= -760.0 and sx <= 260.0 and sy > 220.0 and sy < 1560.0:
+		if sy < 920.0:
+			return "中路顶"
+		return "中路"
+	# Long A, Pit & Long Doors
+	if sx >= 1100.0 and sy >= 180.0 and sy <= 820.0:
+		if sz <= -70.0:
+			return "A 坑"
+		return "A 坑高台"
+	if sx >= 450.0 and sx <= 980.0 and sy >= 200.0 and sy <= 840.0:
+		return "A 门（小黑屋）"
+	if sx >= 820.0 and sy > 820.0 and sy < 2160.0:
+		return "A 大"
+	if sx >= 100.0 and sy <= 480.0:
+		return "A 门外"
+	return "Dust2"
+
 ## Free-roam practice teleport points across iconic CS2 Dust2 callouts.
 const TELEPORTS := [
 	{"name": "T 出生点", "pos": Vector3((-696.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-806.0 - OY) * U), "yaw": 0.0},

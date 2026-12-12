@@ -36,6 +36,24 @@ const SPEC_VIEW := {"pos": Vector3(-7.5, 3.8, 11.5), "yaw": -0.58, "pitch": -0.2
 const BOUNDS := AABB(Vector3(-13.3, -0.5, -17.3), Vector3(26.6, 5.0, 34.6))
 
 
+static func callout_at(pos: Vector3) -> String:
+	if pos.z >= 12.0:
+		return "A 阵营出生点"
+	if pos.z <= -12.0:
+		return "B 阵营出生点"
+	if absf(pos.x) <= 3.3 and absf(pos.z) <= 3.3:
+		return "中廊中心台"
+	if pos.x >= 6.2:
+		if pos.y >= 0.65:
+			return "东侧高架"
+		return "东侧斜坡"
+	if pos.x <= -6.2:
+		if absf(pos.z) >= 5.2 and absf(pos.z) <= 8.5:
+			return "西侧低矮管道"
+		return "西侧折廊"
+	return "中廊"
+
+
 func _ready() -> void:
 	_palette()
 	_materials["floor"].uv1_scale = Vector3(13.3, 17.3, 1)

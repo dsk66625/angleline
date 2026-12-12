@@ -31,7 +31,7 @@ enum MotionContact { SPAWN, FLOOR, AIR }
 
 var options := {"sensitivity": 1.0, "axis_x": 1.0, "axis_y": 1.0, "nickname": "", "view": 0,
 	"resolution": Vector2i.ZERO, "fullscreen": false, "cap": 0, "vsync": false, "volume": 65,
-	"crosshair": Reticle.DEFAULTS.duplicate()}
+	"radar": 0, "crosshair": Reticle.DEFAULTS.duplicate()}
 var _last_window_target := Vector2i(-1, -1)
 var world: TrialWorld
 var practice_map_id := "RANGE"
@@ -46,6 +46,11 @@ var utility: UtilitySystem
 var _bot_controllers: Dictionary = {} # bot_id (< 0) -> DuelBot
 var _bot_blind: Dictionary = {}       # bot_id -> remaining blind seconds
 var _solo_bot_blind := 0.0
+var _radar_spotted: Dictionary = {}   # enemy_id -> {"pos", "yaw", "ttl", "seen", "has_c4"}
+var _radar_c4_spotted := false
+var _radar_spot_tick := 0
+var _radar_ui_accum := 0.0
+var _radar_ui_dirty := true
 var _room_address := ""
 var _room_port := 27428
 var local_player: TrialFighter
@@ -301,6 +306,14 @@ func _input(event: InputEvent) -> void:
 						get_viewport().set_input_as_handled()
 				return
 		if active_play and not hud.is_team_modal_open():
+			if event.physical_keycode == KEY_N:
+				var next_mode := hud.radar.cycle_mode()
+				options["radar"] = next_mode
+				hud.set_radar_mode(next_mode)
+				_radar_ui_dirty = true
+				hud.connection_status("小地图：%s" % ("全局俯瞰" if next_mode == TacticalRadar.MODE_OVERVIEW else "旋转跟随"))
+				get_viewport().set_input_as_handled()
+				return
 			if _is_spectating():
 				if event.physical_keycode == KEY_SPACE:
 					_cycle_spectate(1)
@@ -391,6 +404,7 @@ func _load_options() -> void:
 			options["view"] = 0
 	options["cap"] = clampi(options["cap"], 0, 2000)
 	options["volume"] = clampi(options["volume"], 0, 100)
+	options["radar"] = clampi(int(options.get("radar", 0)), 0, 2)
 	options["crosshair"] = Reticle.normalize(options["crosshair"])
 
 
@@ -406,6 +420,8 @@ func _save_options(values: Dictionary) -> void:
 
 func _apply_options() -> void:
 	hud.crosshair.apply_style(options["crosshair"])
+	hud.set_radar_mode(int(options.get("radar", 0)))
+	_radar_ui_dirty = true
 	var window := get_window()
 	Engine.max_fps = options["cap"]
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if options["vsync"] else DisplayServer.VSYNC_DISABLED)
@@ -992,6 +1008,9 @@ func _return_to_warmup() -> void:
 func _spawn_team_round() -> void:
 	_reset_motion_audio()
 	utility.clear_all()
+	_radar_spotted.clear()
+	_radar_c4_spotted = false
+	_radar_ui_dirty = true
 	hud.clear_flash_and_smoke()
 	hud.set_bomb_prompt("")
 	_spectate_id = 0
@@ -1037,6 +1056,9 @@ func _sync_c4_possession() -> void:
 
 
 func _load_world(next: TrialWorld) -> void:
+	_radar_spotted.clear()
+	_radar_c4_spotted = false
+	_radar_ui_dirty = true
 	if is_instance_valid(world):
 		# Keep the common sky RID alive across swaps, including before its first GL update.
 		next.shared_sky = world.shared_sky
@@ -1049,6 +1071,9 @@ func _load_world(next: TrialWorld) -> void:
 func _spawn_round() -> void:
 	_reset_motion_audio()
 	utility.clear_all()
+	_radar_spotted.clear()
+	_radar_c4_spotted = false
+	_radar_ui_dirty = true
 	hud.clear_flash_and_smoke()
 	_solo_bot_blind = 0.0
 	var local_slot := 0 if bot != null or link.is_host else 1
@@ -1146,6 +1171,9 @@ func _clear_network() -> void:
 	_bot_controllers.clear()
 	_bot_blind.clear()
 	_solo_bot_blind = 0.0
+	_radar_spotted.clear()
+	_radar_c4_spotted = false
+	_radar_ui_dirty = true
 	if is_instance_valid(utility):
 		utility.clear_all()
 	if is_instance_valid(hud):
@@ -1380,6 +1408,7 @@ func _physics_process(_dt: float) -> void:
 
 	if link.in_room and duel.mode == "team":
 		_physics_team(command)
+		_update_radar_spotting(TICK)
 		return
 
 	# Offline practice range, Dust2 free-roam, single-player Bot, or legacy combat_feedback_check.
@@ -1442,6 +1471,7 @@ func _physics_process(_dt: float) -> void:
 		duel.resolve_hits(local_impact, other_impact)
 	if hosting:
 		_send_world_snapshot()
+	_update_radar_spotting(TICK)
 
 
 func _physics_team(command: Dictionary) -> void:
@@ -2260,6 +2290,229 @@ func _update_bomb_hud() -> void:
 	hud.set_bomb_prompt("")
 
 
+func _current_radar_map_id() -> String:
+	if is_instance_valid(world):
+		var script: Script = world.get_script()
+		if script == Dust2Arena:
+			return "DUST2"
+		if script == DuelArena:
+			return "D01"
+	return "RANGE"
+
+
+func _callout_for_pos(map_id: String, pos: Vector3) -> String:
+	if map_id == "DUST2":
+		return Dust2Arena.callout_at(pos)
+	if map_id == "D01":
+		return DuelArena.callout_at(pos)
+	return Arena.callout_at(pos)
+
+
+func _can_radar_spot(space: PhysicsDirectSpaceState3D, viewer: TrialFighter, target: TrialFighter) -> bool:
+	var eye := viewer.eye_position()
+	var head := target.eye_position()
+	var chest := target.global_position.lerp(head, 0.72)
+	var dist := eye.distance_to(chest)
+	if dist > 95.0:
+		return false
+	if dist > 4.5:
+		var look := Fighter.look_direction(viewer.yaw, viewer.pitch)
+		if look.dot((chest - eye).normalized()) < 0.25:
+			return false
+	var chest_clear := not utility.ray_blocked_by_smoke(eye, chest) and space.intersect_ray(PhysicsRayQueryParameters3D.create(eye, chest, 1)).is_empty()
+	if chest_clear:
+		return true
+	return not utility.ray_blocked_by_smoke(eye, head) and space.intersect_ray(PhysicsRayQueryParameters3D.create(eye, head, 1)).is_empty()
+
+
+func _update_radar_spotting(dt: float, force_scan: bool = false) -> void:
+	# Always decay last-known enemy timestamps smoothly.
+	for eid: int in _radar_spotted.keys().duplicate():
+		var rec: Dictionary = _radar_spotted[eid]
+		if not bool(rec.get("seen", false)):
+			rec["ttl"] = float(rec.get("ttl", 0.0)) - dt
+			if float(rec["ttl"]) <= 0.0:
+				_radar_spotted.erase(eid)
+
+	_radar_spot_tick += 1
+	if not force_scan and _radar_spot_tick % 8 != 0:
+		return
+	if not is_instance_valid(world) or not is_inside_tree():
+		return
+	var space := get_world_3d().direct_space_state
+	var local_flashed := hud != null and hud.is_flash_blinded()
+
+	if link.in_room and duel.mode == "team":
+		var my_team := local_player.team
+		if my_team not in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
+			_radar_spotted.clear()
+			_radar_c4_spotted = false
+			return
+		var viewers: Array[TrialFighter] = []
+		if local_player.alive and not local_flashed:
+			viewers.append(local_player)
+		var enemies: Dictionary = {}
+		for pid: int in remote_fighters.keys():
+			var f: TrialFighter = remote_fighters[pid]
+			if not is_instance_valid(f) or not f.alive:
+				continue
+			if f.team == my_team:
+				viewers.append(f)
+			elif f.team == 1 - my_team:
+				enemies[pid] = f
+		for eid: int in _radar_spotted.keys().duplicate():
+			if not enemies.has(eid):
+				_radar_spotted.erase(eid)
+		for eid: int in enemies.keys():
+			var enemy: TrialFighter = enemies[eid]
+			var spotted := false
+			for v: TrialFighter in viewers:
+				if _can_radar_spot(space, v, enemy):
+					spotted = true
+					break
+			if spotted:
+				_radar_spotted[eid] = {
+					"pos": enemy.global_position,
+					"yaw": enemy.yaw,
+					"ttl": 1.8,
+					"seen": true,
+					"has_c4": enemy.has_c4,
+				}
+			elif _radar_spotted.has(eid):
+				_radar_spotted[eid]["seen"] = false
+		if duel.is_bomb_mode() and str(duel.bomb.get("state", "")) == "dropped":
+			if my_team == DuelMatch.TEAM_B and not _radar_c4_spotted:
+				var bpt: Vector3 = duel.bomb.get("pos", Vector3.ZERO) + Vector3.UP * 0.25
+				for v: TrialFighter in viewers:
+					var eye := v.eye_position()
+					if not utility.ray_blocked_by_smoke(eye, bpt) and space.intersect_ray(PhysicsRayQueryParameters3D.create(eye, bpt, 1)).is_empty():
+						_radar_c4_spotted = true
+						break
+		else:
+			_radar_c4_spotted = false
+		return
+
+	# Solo 1v1 Bot Duel or legacy 1v1 network duel.
+	if (bot != null or link.remote_ready) and is_instance_valid(remote_player):
+		if not remote_player.alive:
+			_radar_spotted.erase(-999)
+			return
+		var spotted_solo := local_player.alive and not local_flashed and _can_radar_spot(space, local_player, remote_player)
+		if spotted_solo:
+			_radar_spotted[-999] = {
+				"pos": remote_player.global_position,
+				"yaw": remote_player.yaw,
+				"ttl": 1.8,
+				"seen": true,
+				"has_c4": false,
+			}
+		elif _radar_spotted.has(-999):
+			_radar_spotted[-999]["seen"] = false
+	else:
+		_radar_spotted.clear()
+		_radar_c4_spotted = false
+
+
+func _update_radar_hud() -> void:
+	if hud == null or hud.radar == null or not hud.radar.visible:
+		return
+	var mid := _current_radar_map_id()
+	var spectating := _is_spectating()
+	var free_spec := link.in_room and duel.mode == "team" and local_player.team == DuelMatch.TEAM_SPEC
+	var viewer_pos := local_player.global_position
+	var viewer_yaw := aim.x
+	var viewer_team := local_player.team
+	var bomb_carried := link.in_room and duel.is_bomb_mode() and str(duel.bomb.get("state", "none")) == "carried"
+	var viewer_has_c4 := bomb_carried and local_player.has_c4
+	var followed_id := 0
+	if spectating:
+		if _spectate_id != 0 and remote_fighters.has(_spectate_id) and is_instance_valid(remote_fighters[_spectate_id]) and remote_fighters[_spectate_id].alive:
+			var sf: TrialFighter = remote_fighters[_spectate_id]
+			viewer_pos = sf.global_position
+			viewer_yaw = sf.yaw
+			viewer_team = sf.team
+			viewer_has_c4 = bomb_carried and sf.has_c4
+			followed_id = _spectate_id
+			free_spec = false
+		else:
+			viewer_pos = camera.global_position
+			viewer_yaw = camera.rotation.y
+			viewer_has_c4 = false
+
+	var friendlies: Array[Dictionary] = []
+	var enemies: Array[Dictionary] = []
+	if link.in_room and duel.mode == "team":
+		var is_observer := local_player.team == DuelMatch.TEAM_SPEC
+		for pid: int in remote_fighters.keys():
+			if pid == followed_id:
+				continue
+			var f: TrialFighter = remote_fighters[pid]
+			if not is_instance_valid(f) or not f.alive or f.team not in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
+				continue
+			if is_observer or f.team == local_player.team:
+				friendlies.append({
+					"pos": f.global_position,
+					"yaw": f.yaw,
+					"team": f.team,
+					"has_c4": f.has_c4 and (is_observer or f.team == DuelMatch.TEAM_A),
+				})
+		if not is_observer:
+			for eid: int in _radar_spotted.keys():
+				var rec: Dictionary = _radar_spotted[eid]
+				var seen := bool(rec.get("seen", false))
+				var alpha := 1.0 if seen else clampf(float(rec.get("ttl", 0.0)) / 1.8, 0.0, 1.0)
+				if alpha > 0.02:
+					enemies.append({
+						"pos": rec["pos"],
+						"yaw": float(rec.get("yaw", 0.0)),
+						"seen": seen,
+						"alpha": alpha,
+						"has_c4": seen and bool(rec.get("has_c4", false)),
+					})
+	elif bot != null or link.remote_ready:
+		if _radar_spotted.has(-999):
+			var rec: Dictionary = _radar_spotted[-999]
+			var seen := bool(rec.get("seen", false))
+			var alpha := 1.0 if seen else clampf(float(rec.get("ttl", 0.0)) / 1.8, 0.0, 1.0)
+			if alpha > 0.02:
+				enemies.append({
+					"pos": rec["pos"],
+					"yaw": float(rec.get("yaw", 0.0)),
+					"seen": seen,
+					"alpha": alpha,
+					"has_c4": false,
+				})
+
+	var smoke_positions: Array[Vector3] = []
+	for s: Dictionary in utility.smokes:
+		if int(s.get("ticks", 0)) >= 16:
+			smoke_positions.append(s["pos"])
+
+	var bomb_icon: Dictionary = {}
+	if link.in_room and duel.is_bomb_mode():
+		var bstate := str(duel.bomb.get("state", "none"))
+		if bstate == "planted":
+			bomb_icon = {"pos": duel.bomb.get("pos", Vector3.ZERO), "planted": true}
+		elif bstate == "dropped":
+			if local_player.team == DuelMatch.TEAM_A or local_player.team == DuelMatch.TEAM_SPEC or _radar_c4_spotted:
+				bomb_icon = {"pos": duel.bomb.get("pos", Vector3.ZERO), "planted": false}
+
+	hud.update_radar({
+		"map_id": mid,
+		"callout": _callout_for_pos(mid, viewer_pos),
+		"viewer_pos": viewer_pos,
+		"viewer_yaw": viewer_yaw,
+		"viewer_team": viewer_team,
+		"viewer_has_c4": viewer_has_c4,
+		"spectating": spectating,
+		"free_spec": free_spec,
+		"friendlies": friendlies,
+		"enemies": enemies,
+		"smokes": smoke_positions,
+		"bomb": bomb_icon,
+	})
+
+
 func _process(dt: float) -> void:
 	# Interpolate remote proxies smoothly on guests.
 	if link.in_room and not link.is_host and duel.mode == "team":
@@ -2296,6 +2549,11 @@ func _process(dt: float) -> void:
 	hud.set_scoreboard_visible(active_play and link.in_room and duel.mode == "team" and Input.is_physical_key_pressed(KEY_TAB))
 	_update_teammate_markers()
 	_update_bomb_hud()
+	_radar_ui_accum += dt
+	if _radar_ui_dirty or _radar_ui_accum >= 1.0 / 60.0:
+		_radar_ui_accum = 0.0
+		_radar_ui_dirty = false
+		_update_radar_hud()
 	var bomb_dict := duel.bomb if (link.in_room and duel.is_bomb_mode()) else {}
 	if utility.tick_visuals(dt, bomb_dict):
 		_play_spatial_or_local_util("c4_beep", bomb_dict.get("pos", Vector3.ZERO))

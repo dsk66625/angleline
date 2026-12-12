@@ -23,6 +23,7 @@ signal reset_requested
 signal quit_requested
 
 const Reticle = preload("res://crosshair.gd")
+const Radar = preload("res://radar_hud.gd")
 const Dust2Arena = preload("res://dust2_world.gd")
 const DuelMatch = preload("res://duel_match.gd")
 const GREEN := Color("#cdff7a")
@@ -34,9 +35,9 @@ const TEAM_B_COLOR := Color("#8ad2df")
 const DAMAGE_FLASH_SECONDS := 0.28
 const KILLFEED_SECONDS := 3.5
 const TEAM_KILLFEED_SECONDS := 4.5
-const PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · Ctrl 蹲 · Shift 静步 · 1/2/3 武器 · 4 闪光 · 5 烟雾(左远/右近) · R 换弹 · F2 复位 · Esc 设置"
-const DUST2_PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · 1/2/3 武器 · 4 闪光 · 5 烟雾 · F2 复位当前点 · F3 切换点位 · Esc 设置"
-const MP_KEYS := "WASD 移动 · 1/2/3 武器 · 4 闪光 · 5 烟雾(左远/右近) · 6/E 安拆C4 · G 丢包 · M 选边 · Tab 计分板 · Esc 房间"
+const PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · Ctrl 蹲 · Shift 静步 · 1-3 武器 · 4 闪光 · 5 烟雾 · N 小地图 · R 换弹 · F2 复位 · Esc 设置"
+const DUST2_PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · 1-3 武器 · 4 闪光 · 5 烟雾 · N 小地图 · F2 复位 · F3 换点 · Esc 设置"
+const MP_KEYS := "WASD 移动 · 1-3 武器 · 4/5 闪烟 · 6/E 安拆C4 · G 丢包 · N 小地图 · M 选边 · Tab 计分板 · Esc 房间"
 enum Page { GENERAL, CROSSHAIR, DUEL }
 const CAPS := [0, 60, 120, 144, 165, 240, 360, 480, -1]
 const RESOLUTIONS := [
@@ -53,6 +54,7 @@ var status_label: Label
 var hit_label: Label
 var position_label: Label
 var crosshair: Reticle
+var radar: TacticalRadar
 var _root: Control
 var _marker_layer: Control
 var _teammate_markers: Array[Label] = []
@@ -80,6 +82,7 @@ var _cap: OptionButton
 var _custom_cap: LineEdit
 var _sync: CheckButton
 var _sound: HSlider
+var _radar_opt: OptionButton
 var _connection: Label
 var _play_button: Button
 var _reset_button: Button
@@ -315,14 +318,24 @@ func _build_in_game() -> void:
 	_spec_panel.hide()
 	layout.add_child(bottom)
 
-	var title := _panel(top, Color("#19272bd9"), Color("#53696a"), 13, 8)
+	var top_left := VBoxContainer.new()
+	top_left.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	top_left.add_theme_constant_override("separation", 6)
+	top_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(top_left)
+	radar = Radar.new()
+	top_left.add_child(radar)
+	var title := _panel(top_left, Color("#19272bd9"), Color("#53696a"), 10, 6)
+	title.custom_minimum_size.x = Radar.RADAR_SIZE + 8
 	title.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var title_stack := VBoxContainer.new()
+	title_stack.add_theme_constant_override("separation", 1)
 	title.add_child(title_stack)
 	title_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	title_stack.add_child(_label("角线   ANGLELINE", 19, GREEN))
-	status_label = _label("离线练习", 13, PAPER)
+	title_stack.add_child(_label("角线   ANGLELINE", 14, GREEN))
+	status_label = _label("离线练习", 12, PAPER)
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title_stack.add_child(status_label)
 	_spacer(top)
 	var top_right := VBoxContainer.new()
@@ -641,6 +654,23 @@ func set_smoke_tint(density: float) -> void:
 	_smoke_overlay.visible = a > 0.01
 
 
+func is_flash_blinded() -> bool:
+	return _flash_full > 0.0
+
+
+func update_radar(payload: Dictionary) -> void:
+	if radar != null:
+		radar.update_radar(payload)
+
+
+func set_radar_mode(mode: int) -> void:
+	var clamped := clampi(mode, Radar.MODE_ROTATE, Radar.MODE_HIDDEN)
+	if radar != null:
+		radar.set_radar_mode(clamped)
+	if _radar_opt != null:
+		_radar_opt.select(clamped)
+
+
 func set_bomb_prompt(text: String, progress: float = -1.0, is_defuse: bool = false) -> void:
 	if text.is_empty() or _center.visible:
 		_bomb_panel.hide()
@@ -797,6 +827,11 @@ func _build_pause() -> void:
 	_sound.step = 1
 	_sound.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.add_child(_sound)
+	columns.add_child(_label("战术小地图", 15, PAPER))
+	_radar_opt = OptionButton.new()
+	for rlabel in ["旋转跟随（CS2）", "全局俯瞰", "隐藏小地图"]:
+		_radar_opt.add_item(rlabel)
+	columns.add_child(_radar_opt)
 	_crosshair_page = VBoxContainer.new()
 	_crosshair_page.add_theme_constant_override("separation", 8)
 	body.add_child(_crosshair_page)
@@ -1159,7 +1194,7 @@ func set_bot_mode(difficulty: int, map_id: String = "D01") -> void:
 	if _bot_active:
 		var map_label := "Dust2  ·  " if map_id == "DUST2" else ""
 		_play_button.text = "返回陪练"
-		_keys.text = "WASD 移动 · 1 / 2 / 3 切换武器 · R 换弹 · Esc 暂停陪练"
+		_keys.text = "WASD 移动 · 1-3 武器 · 4 闪光 · 5 烟雾 · N 小地图 · R 换弹 · Esc 暂停陪练"
 		status_label.text = "单人 AI 陪练  ·  " + map_label + bot_difficulty.get_item_text(difficulty)
 		_bot_title.text = status_label.text
 	else:
@@ -1859,6 +1894,8 @@ func load_values(settings: Dictionary) -> void:
 		_custom_cap.text = str(settings["cap"])
 	_sync.button_pressed = settings["vsync"]
 	_sound.value = settings["volume"]
+	if _radar_opt != null:
+		_radar_opt.select(clampi(int(settings.get("radar", 0)), 0, 2))
 
 
 func _apply_and_resume() -> void:
@@ -1884,7 +1921,8 @@ func _apply_edits() -> bool:
 		"axis_y": float(_axis_y.text), "nickname": player_name(), "view": _preset.selected,
 		"resolution": RESOLUTIONS[_resolution.selected], "fullscreen": _fullscreen.button_pressed,
 		"cap": int(_custom_cap.text) if CAPS[_cap.selected] == -1 else CAPS[_cap.selected],
-		"vsync": _sync.button_pressed, "volume": int(_sound.value), "crosshair": _edited_style()})
+		"vsync": _sync.button_pressed, "volume": int(_sound.value),
+		"radar": _radar_opt.selected if _radar_opt != null else 0, "crosshair": _edited_style()})
 	return true
 
 
