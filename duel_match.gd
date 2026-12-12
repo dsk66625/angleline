@@ -8,6 +8,7 @@ const TEAM_B := 1
 const MAX_HP := 100
 const WIN_SCORE := 5
 const VALID_WIN_SCORES := [5, 8, 13]
+const VALID_GAME_MODES := ["elim", "bomb"]
 const DAMAGE_BY_GROUP := {
 	TrialFighter.HIT_BODY: [34, 40, 55], # Pistol, rifle, knife.
 	TrialFighter.HIT_HEAD: [70, 100, 55],
@@ -16,12 +17,25 @@ const DAMAGE_BY_GROUP := {
 const FREEZE_TICKS := 192
 const INTERMISSION_TICKS := 256
 const WARMUP_RESPAWN_TICKS := 256
+const ROUND_TIME_TICKS := 115 * 128 # 1:55 CS2 standard bomb round timer
+const PLANT_TICKS := 410            # 3.20 s at 128 Hz
+const DEFUSE_TICKS := 640           # 5.00 s at 128 Hz
+const C4_FUSE_TICKS := 40 * 128     # 40.0 s bomb fuse
+const C4_INTERACT_RADIUS := 2.2
+const C4_PICKUP_RADIUS := 1.15
+const C4_BLAST_RADIUS := 26.0
 const MAX_KILLFEED := 6
+const BOT_CALLSIGNS := [
+	"阿尔法", "布拉沃", "查理", "德尔塔", "艾科", "福克斯", "高尔夫", "霍特尔",
+	"印第安", "朱丽叶", "凯洛", "利马", "迈克", "诺文伯", "奥斯卡", "帕帕",
+]
 
 var mode := "bot"
+var game_mode := "elim" # "elim" | "bomb" (Dust2 only)
 var phase := "offline"
 var map_id := "D01"
 var win_score := WIN_SCORE
+var bot_difficulty := 1
 var epoch := 0
 var round_number := 0
 var score := [0, 0]
@@ -31,8 +45,21 @@ var remaining := 0
 var _ticks_left := 0
 var players: Dictionary = {}
 var kills: Array = []
+var bomb: Dictionary = {}
 var _kill_seq := 0
 var _name_counter := 1
+var _next_bot_id := -1
+var _bomb_sync_div := 0
+var _drop_ignore_peer := 0
+var _drop_ignore_ticks := 0
+
+
+func _init() -> void:
+	_clear_bomb()
+
+
+static func is_bot_id(peer_id: int) -> bool:
+	return peer_id < 0
 
 
 static func damage_for(weapon: int, hitgroup: int) -> int:
@@ -65,20 +92,51 @@ static func team_color(team: int) -> Color:
 	return Color("#adbfbe")
 
 
+static func format_clock(ticks: int) -> String:
+	var sec := maxi(0, ceili(float(ticks) / 128.0))
+	return "%d:%02d" % [sec / 60, sec % 60]
+
+
+func _clear_bomb() -> void:
+	bomb = {
+		"state": "none",
+		"carrier_id": 0,
+		"pos": Vector3.ZERO,
+		"site": "",
+		"fuse_ticks": 0,
+		"planter_id": 0,
+		"plant_ticks": 0,
+		"defuser_id": 0,
+		"defuse_ticks": 0,
+		"round_ticks": 0,
+		"win_reason": "",
+	}
+	_bomb_sync_div = 0
+	_drop_ignore_peer = 0
+	_drop_ignore_ticks = 0
+
+
+func is_bomb_mode() -> bool:
+	return mode == "team" and map_id == "DUST2" and game_mode == "bomb"
+
+
 # --- Single-player 1v1 Bot API (preserved for full compatibility) ---
 func begin(next_map_id: String = "D01") -> void:
 	mode = "bot"
+	game_mode = "elim"
 	map_id = next_map_id if next_map_id in ["D01", "DUST2"] else "D01"
 	win_score = WIN_SCORE
 	players.clear()
 	score = [0, 0]
 	round_number = 0
 	_kill_seq = 0
+	_clear_bomb()
 	_begin_round()
 
 
 func close() -> void:
 	mode = "bot"
+	game_mode = "elim"
 	phase = "offline"
 	map_id = "D01"
 	win_score = WIN_SCORE
@@ -91,8 +149,10 @@ func close() -> void:
 	_ticks_left = 0
 	players.clear()
 	kills.clear()
+	_clear_bomb()
 	_kill_seq = 0
 	_name_counter = 1
+	_next_bot_id = -1
 	changed.emit()
 
 
@@ -160,11 +220,13 @@ func advance() -> bool:
 	return false
 
 
-# --- Multi-player Free-Side Team Versus API ---
-func open_room(next_map_id: String = "D01", next_win_score: int = WIN_SCORE) -> void:
+# --- Multi-player Free-Side Team & Dust2 Bomb Mode API ---
+func open_room(next_map_id: String = "D01", next_win_score: int = WIN_SCORE, next_game_mode: String = "elim", next_bot_diff: int = 1) -> void:
 	mode = "team"
 	map_id = next_map_id if next_map_id in ["D01", "DUST2"] else "D01"
+	game_mode = next_game_mode if (map_id == "DUST2" and next_game_mode in VALID_GAME_MODES) else "elim"
 	win_score = next_win_score if next_win_score in VALID_WIN_SCORES else WIN_SCORE
+	bot_difficulty = clampi(next_bot_diff, 0, 2)
 	phase = "waiting"
 	round_number = 0
 	epoch += 1
@@ -175,14 +237,35 @@ func open_room(next_map_id: String = "D01", next_win_score: int = WIN_SCORE) -> 
 	_ticks_left = 0
 	players.clear()
 	kills.clear()
+	_clear_bomb()
 	_kill_seq = 0
 	_name_counter = 1
+	_next_bot_id = -1
 	changed.emit()
 
 
 func set_win_score(next_win_score: int) -> void:
 	if next_win_score in VALID_WIN_SCORES and win_score != next_win_score:
 		win_score = next_win_score
+		changed.emit()
+
+
+func set_game_mode(next_game_mode: String) -> void:
+	var resolved := next_game_mode if (map_id == "DUST2" and next_game_mode in VALID_GAME_MODES) else "elim"
+	if game_mode != resolved:
+		game_mode = resolved
+		if phase == "waiting":
+			_clear_bomb()
+		changed.emit()
+
+
+func set_bot_difficulty(level: int) -> void:
+	var resolved := clampi(level, 0, 2)
+	if bot_difficulty != resolved:
+		bot_difficulty = resolved
+		for entry: Dictionary in players.values():
+			if bool(entry.get("is_bot", false)):
+				entry["bot_diff"] = resolved
 		changed.emit()
 
 
@@ -205,6 +288,20 @@ func _unique_name(peer_id: int, raw_name: String) -> String:
 	return "%s (%d)" % [base, suffix]
 
 
+func _unique_bot_name() -> String:
+	var existing := {}
+	for entry: Dictionary in players.values():
+		existing[entry["name"]] = true
+	for callsign: String in BOT_CALLSIGNS:
+		var candidate: String = "[Bot] " + callsign
+		if not existing.has(candidate):
+			return candidate
+	var idx := 1
+	while existing.has("[Bot] %d" % idx):
+		idx += 1
+	return "[Bot] %d" % idx
+
+
 func _free_spawn_index(team: int, ignore_peer: int = 0) -> int:
 	var used := {}
 	for id: int in players.keys():
@@ -225,6 +322,8 @@ func add_player(peer_id: int, raw_name: String = "", initial_team: int = TEAM_SP
 		"id": peer_id,
 		"name": resolved_name,
 		"team": TEAM_SPEC,
+		"is_bot": false,
+		"bot_diff": bot_difficulty,
 		"alive": false,
 		"hp": 0,
 		"kills": 0,
@@ -240,11 +339,81 @@ func add_player(peer_id: int, raw_name: String = "", initial_team: int = TEAM_SP
 	return players[peer_id]
 
 
+func add_bot(team: int, difficulty: int = -1) -> Dictionary:
+	if mode != "team" or team not in [TEAM_A, TEAM_B]:
+		return {}
+	if players.size() >= TrialLink.MAX_PLAYERS:
+		return {}
+	var diff := bot_difficulty if difficulty < 0 else clampi(difficulty, 0, 2)
+	var bot_id := _next_bot_id
+	_next_bot_id -= 1
+	var entry := {
+		"id": bot_id,
+		"name": _unique_bot_name(),
+		"team": TEAM_SPEC,
+		"is_bot": true,
+		"bot_diff": diff,
+		"alive": false,
+		"hp": 0,
+		"kills": 0,
+		"deaths": 0,
+		"spawn_index": 0,
+		"respawn_ticks": 0,
+	}
+	players[bot_id] = entry
+	set_player_team(bot_id, team)
+	return players[bot_id]
+
+
+func remove_bot(team: int = -99) -> Dictionary:
+	var candidate := 0
+	for pid: int in players.keys():
+		if not is_bot_id(pid):
+			continue
+		if team != -99 and int(players[pid]["team"]) != team:
+			continue
+		# Pick the most recently added bot (most negative ID).
+		if candidate == 0 or pid < candidate:
+			candidate = pid
+	if candidate == 0:
+		return {"removed_id": 0, "round_ended": false, "returned_to_waiting": false}
+	var res := remove_player(candidate)
+	res["removed_id"] = candidate
+	return res
+
+
+func bot_ids(team: int = -99) -> Array[int]:
+	var ids: Array[int] = []
+	for pid: int in players.keys():
+		if is_bot_id(pid) and (team == -99 or int(players[pid]["team"]) == team):
+			ids.append(pid)
+	ids.sort()
+	return ids
+
+
+func bot_count(team: int = -99) -> int:
+	return bot_ids(team).size()
+
+
+func human_count() -> int:
+	var n := 0
+	for pid: int in players.keys():
+		if not is_bot_id(pid):
+			n += 1
+	return n
+
+
 func remove_player(peer_id: int) -> Dictionary:
 	var result := {"round_ended": false, "returned_to_waiting": false}
 	if not players.has(peer_id):
 		return result
 	players.erase(peer_id)
+	if int(bomb.get("planter_id", 0)) == peer_id:
+		bomb["planter_id"] = 0
+		bomb["plant_ticks"] = 0
+	if int(bomb.get("defuser_id", 0)) == peer_id:
+		bomb["defuser_id"] = 0
+		bomb["defuse_ticks"] = 0
 	if phase in ["freeze", "live", "intermission"]:
 		if not can_start_match():
 			enter_waiting()
@@ -275,12 +444,14 @@ func set_player_team(peer_id: int, next_team: int) -> Dictionary:
 		else:
 			entry["alive"] = false
 			entry["hp"] = 0
-		if phase == "freeze" and not can_start_match():
-			enter_waiting()
-			result["returned_to_waiting"] = true
-			return result
+		if phase == "freeze":
+			if not can_start_match():
+				enter_waiting()
+				result["returned_to_waiting"] = true
+				return result
+			if is_bomb_mode() and bomb.get("state", "none") == "carried" and int(bomb.get("carrier_id", 0)) == peer_id and next_team != TEAM_A:
+				_assign_bomb_carrier()
 	elif phase == "live":
-		# Mid-round side swap takes effect from the next round (player sits out current round).
 		entry["alive"] = false
 		entry["hp"] = 0
 		if not can_start_match():
@@ -300,12 +471,22 @@ func set_player_team(peer_id: int, next_team: int) -> Dictionary:
 
 
 func team_members(team: int) -> Array[int]:
-	var ids: Array[int] = []
+	var humans: Array[int] = []
+	var bots: Array[int] = []
 	for id: int in players.keys():
-		if int(players[id]["team"]) == team:
-			ids.append(id)
-	ids.sort()
-	return ids
+		if int(players[id]["team"]) != team:
+			continue
+		if is_bot_id(id):
+			bots.append(id)
+		else:
+			humans.append(id)
+	humans.sort()
+	bots.sort()
+	bots.reverse() # -1, -2, -3 in creation order
+	var out: Array[int] = []
+	out.append_array(humans)
+	out.append_array(bots)
+	return out
 
 
 func team_count(team: int) -> int:
@@ -342,9 +523,13 @@ func start_team_match() -> bool:
 	return true
 
 
-func enter_waiting(next_map_id: String = "") -> void:
+func enter_waiting(next_map_id: String = "", next_game_mode: String = "") -> void:
 	if next_map_id in ["D01", "DUST2"]:
 		map_id = next_map_id
+	if not next_game_mode.is_empty() and next_game_mode in VALID_GAME_MODES:
+		game_mode = next_game_mode if map_id == "DUST2" else "elim"
+	elif map_id != "DUST2":
+		game_mode = "elim"
 	phase = "waiting"
 	round_number = 0
 	epoch += 1
@@ -353,6 +538,7 @@ func enter_waiting(next_map_id: String = "") -> void:
 	remaining = 0
 	_ticks_left = 0
 	kills.clear()
+	_clear_bomb()
 	_assign_team_spawns(true)
 	changed.emit()
 
@@ -375,6 +561,29 @@ func _assign_team_spawns(for_warmup: bool) -> void:
 		entry["respawn_ticks"] = 0
 
 
+func _assign_bomb_carrier() -> void:
+	var t_members := team_members(TEAM_A)
+	var living_humans: Array[int] = []
+	var living_all: Array[int] = []
+	for pid in t_members:
+		if bool(players[pid].get("alive", false)):
+			living_all.append(pid)
+			if not is_bot_id(pid):
+				living_humans.append(pid)
+	var pool := living_humans if not living_humans.is_empty() else living_all
+	if pool.is_empty():
+		bomb["state"] = "none"
+		bomb["carrier_id"] = 0
+		return
+	var carrier := pool[(round_number - 1) % pool.size()]
+	bomb["state"] = "carried"
+	bomb["carrier_id"] = carrier
+	bomb["pos"] = Vector3.ZERO
+	bomb["site"] = ""
+	bomb["planter_id"] = 0
+	bomb["plant_ticks"] = 0
+
+
 func _begin_team_round() -> void:
 	phase = "freeze"
 	round_number += 1
@@ -384,7 +593,183 @@ func _begin_team_round() -> void:
 	_ticks_left = FREEZE_TICKS
 	remaining = ceili(float(_ticks_left) / Engine.physics_ticks_per_second)
 	_assign_team_spawns(false)
+	_clear_bomb()
+	if is_bomb_mode():
+		bomb["round_ticks"] = ROUND_TIME_TICKS
+		_assign_bomb_carrier()
 	changed.emit()
+
+
+func drop_bomb(carrier_id: int, at_pos: Vector3, cooldown_ticks: int = 0) -> bool:
+	if not is_bomb_mode() or bomb.get("state", "none") != "carried":
+		return false
+	if int(bomb.get("carrier_id", 0)) != carrier_id:
+		return false
+	bomb["state"] = "dropped"
+	bomb["carrier_id"] = 0
+	bomb["pos"] = at_pos
+	bomb["planter_id"] = 0
+	bomb["plant_ticks"] = 0
+	_drop_ignore_peer = carrier_id if cooldown_ticks > 0 else 0
+	_drop_ignore_ticks = cooldown_ticks
+	changed.emit()
+	return true
+
+
+func try_pickup_bomb(peer_id: int, at_pos: Vector3) -> bool:
+	if not is_bomb_mode() or bomb.get("state", "none") != "dropped":
+		return false
+	if _drop_ignore_ticks > 0 and peer_id == _drop_ignore_peer:
+		return false
+	if not players.has(peer_id):
+		return false
+	var entry: Dictionary = players[peer_id]
+	if int(entry["team"]) != TEAM_A or not bool(entry["alive"]):
+		return false
+	if at_pos.distance_to(bomb["pos"]) > C4_PICKUP_RADIUS:
+		return false
+	bomb["state"] = "carried"
+	bomb["carrier_id"] = peer_id
+	bomb["pos"] = Vector3.ZERO
+	_drop_ignore_peer = 0
+	_drop_ignore_ticks = 0
+	changed.emit()
+	return true
+
+
+func step_bomb(fighters: Dictionary, actions: Dictionary) -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	if phase != "live" or not is_bomb_mode():
+		return events
+	var bstate: String = bomb["state"]
+	var dirty := false
+
+	if _drop_ignore_ticks > 0:
+		_drop_ignore_ticks -= 1
+		if _drop_ignore_ticks == 0:
+			_drop_ignore_peer = 0
+
+	# 1. Dropped C4 pickup check for living Ts.
+	if bstate == "dropped":
+		for pid: int in team_members(TEAM_A):
+			var fighter: TrialFighter = fighters.get(pid, null)
+			if fighter != null and fighter.alive and try_pickup_bomb(pid, fighter.global_position):
+				events.append({"type": "picked_up", "peer_id": pid, "pos": fighter.global_position})
+				bstate = "carried"
+				break
+
+	# 2. Carried C4: drop or plant inside A/B bomb site!
+	if bstate == "carried":
+		var carrier_id := int(bomb["carrier_id"])
+		var carrier: TrialFighter = fighters.get(carrier_id, null)
+		var act: Dictionary = actions.get(carrier_id, {})
+		if carrier == null or not carrier.alive:
+			if drop_bomb(carrier_id, bomb["pos"]):
+				events.append({"type": "dropped", "peer_id": carrier_id, "pos": bomb["pos"]})
+				bstate = "dropped"
+		elif bool(act.get("drop_c4", false)):
+			var drop_pos := carrier.global_position
+			if drop_bomb(carrier_id, drop_pos, 128):
+				events.append({"type": "dropped", "peer_id": carrier_id, "pos": drop_pos})
+				bstate = "dropped"
+		else:
+			var site: String = act.get("site", "")
+			var wants_plant: bool = carrier.grounded and not site.is_empty() and (bool(act.get("use", false)) or (carrier.weapon == TrialFighter.C4 and bool(act.get("fire", false))))
+			if wants_plant:
+				if int(bomb["planter_id"]) != carrier_id:
+					bomb["planter_id"] = carrier_id
+					bomb["plant_ticks"] = 0
+					events.append({"type": "plant_start", "peer_id": carrier_id, "site": site, "pos": carrier.global_position})
+					dirty = true
+				bomb["plant_ticks"] = int(bomb["plant_ticks"]) + 1
+				_bomb_sync_div += 1
+				if _bomb_sync_div % 8 == 0:
+					dirty = true
+				if int(bomb["plant_ticks"]) >= PLANT_TICKS:
+					bomb["state"] = "planted"
+					bomb["carrier_id"] = 0
+					bomb["planter_id"] = 0
+					bomb["plant_ticks"] = 0
+					bomb["pos"] = carrier.global_position
+					bomb["site"] = site
+					bomb["fuse_ticks"] = C4_FUSE_TICKS
+					events.append({"type": "planted", "peer_id": carrier_id, "site": site, "pos": bomb["pos"]})
+					dirty = true
+					bstate = "planted"
+			elif int(bomb["planter_id"]) != 0:
+				bomb["planter_id"] = 0
+				bomb["plant_ticks"] = 0
+				dirty = true
+
+	# 3. Round clock (ticks down only while C4 is NOT yet planted).
+	if bstate != "planted":
+		var prev_sec := ceili(float(int(bomb["round_ticks"])) / 128.0)
+		bomb["round_ticks"] = maxi(0, int(bomb["round_ticks"]) - 1)
+		var next_sec := ceili(float(int(bomb["round_ticks"])) / 128.0)
+		if next_sec != prev_sec:
+			dirty = true
+		if int(bomb["round_ticks"]) <= 0:
+			events.append({"type": "time_up"})
+			_finish_team_round(TEAM_B, "time")
+			changed.emit()
+			return events
+
+	# 4. Planted C4: CT defuse check + 40 s fuse countdown!
+	if bstate == "planted":
+		var current_defuser := int(bomb["defuser_id"])
+		var active_defuser := 0
+		# Prefer keeping existing defuser if still valid.
+		var ct_ids := team_members(TEAM_B)
+		if current_defuser != 0 and current_defuser in ct_ids:
+			ct_ids.erase(current_defuser)
+			ct_ids.push_front(current_defuser)
+		for pid in ct_ids:
+			var fighter: TrialFighter = fighters.get(pid, null)
+			var act: Dictionary = actions.get(pid, {})
+			if fighter != null and fighter.alive and fighter.grounded and bool(act.get("use", false)):
+				if fighter.global_position.distance_to(bomb["pos"]) <= C4_INTERACT_RADIUS:
+					active_defuser = pid
+					break
+		if active_defuser != 0:
+			if current_defuser != active_defuser:
+				bomb["defuser_id"] = active_defuser
+				bomb["defuse_ticks"] = 0
+				events.append({"type": "defuse_start", "peer_id": active_defuser, "pos": bomb["pos"]})
+				dirty = true
+			bomb["defuse_ticks"] = int(bomb["defuse_ticks"]) + 1
+			_bomb_sync_div += 1
+			if _bomb_sync_div % 8 == 0:
+				dirty = true
+			if int(bomb["defuse_ticks"]) >= DEFUSE_TICKS:
+				bomb["state"] = "defused"
+				bomb["defuser_id"] = 0
+				bomb["defuse_ticks"] = 0
+				events.append({"type": "defused", "peer_id": active_defuser, "site": bomb["site"], "pos": bomb["pos"]})
+				_finish_team_round(TEAM_B, "defused")
+				changed.emit()
+				return events
+		elif current_defuser != 0:
+			bomb["defuser_id"] = 0
+			bomb["defuse_ticks"] = 0
+			dirty = true
+
+		var prev_fuse_sec := ceili(float(int(bomb["fuse_ticks"])) / 128.0)
+		bomb["fuse_ticks"] = maxi(0, int(bomb["fuse_ticks"]) - 1)
+		var next_fuse_sec := ceili(float(int(bomb["fuse_ticks"])) / 128.0)
+		if next_fuse_sec != prev_fuse_sec:
+			dirty = true
+		if int(bomb["fuse_ticks"]) <= 0:
+			bomb["state"] = "exploded"
+			bomb["defuser_id"] = 0
+			bomb["defuse_ticks"] = 0
+			events.append({"type": "exploded", "site": bomb["site"], "pos": bomb["pos"]})
+			_finish_team_round(TEAM_A, "exploded")
+			changed.emit()
+			return events
+
+	if dirty:
+		changed.emit()
+	return events
 
 
 func resolve_team_hits(impacts: Array) -> Array[int]:
@@ -413,6 +798,12 @@ func resolve_team_hits(impacts: Array) -> Array[int]:
 		if int(victim["hp"]) == 0:
 			victim["alive"] = false
 			killed.append(victim_id)
+			if int(bomb.get("planter_id", 0)) == victim_id:
+				bomb["planter_id"] = 0
+				bomb["plant_ticks"] = 0
+			if int(bomb.get("defuser_id", 0)) == victim_id:
+				bomb["defuser_id"] = 0
+				bomb["defuse_ticks"] = 0
 			if phase == "live":
 				attacker["kills"] = int(attacker["kills"]) + 1
 				victim["deaths"] = int(victim["deaths"]) + 1
@@ -442,21 +833,11 @@ func resolve_team_hits(impacts: Array) -> Array[int]:
 	return killed
 
 
-func _check_team_elimination() -> bool:
-	if phase != "live":
-		return false
-	var alive_a := alive_count(TEAM_A)
-	var alive_b := alive_count(TEAM_B)
-	if alive_a > 0 and alive_b > 0:
-		return false
-	if alive_a > 0 and alive_b == 0:
-		winner = TEAM_A
-		score[TEAM_A] += 1
-	elif alive_b > 0 and alive_a == 0:
-		winner = TEAM_B
-		score[TEAM_B] += 1
-	else:
-		winner = -1
+func _finish_team_round(round_winner: int, reason: String) -> void:
+	winner = round_winner
+	bomb["win_reason"] = reason
+	if winner >= 0:
+		score[winner] += 1
 	if winner >= 0 and score[winner] >= win_score:
 		phase = "finished"
 		remaining = 0
@@ -465,6 +846,29 @@ func _check_team_elimination() -> bool:
 		phase = "intermission"
 		_ticks_left = INTERMISSION_TICKS
 		remaining = ceili(float(_ticks_left) / Engine.physics_ticks_per_second)
+
+
+func _check_team_elimination() -> bool:
+	if phase != "live":
+		return false
+	var alive_a := alive_count(TEAM_A)
+	var alive_b := alive_count(TEAM_B)
+	var bomb_planted := is_bomb_mode() and str(bomb.get("state", "none")) == "planted"
+	if alive_a > 0 and alive_b > 0:
+		return false
+	# Authentic CS2 Bomb Mode: if Ts are eliminated AFTER planting C4, CTs must still defuse!
+	if bomb_planted and alive_a == 0 and alive_b > 0:
+		return false
+	if alive_a > 0 and alive_b == 0:
+		_finish_team_round(TEAM_A, "elim")
+	elif alive_b > 0 and alive_a == 0:
+		_finish_team_round(TEAM_B, "elim")
+	else:
+		# Both teams wiped simultaneously; if C4 is planted, T wins!
+		if bomb_planted:
+			_finish_team_round(TEAM_A, "elim")
+		else:
+			_finish_team_round(-1, "draw")
 	return true
 
 
@@ -518,9 +922,11 @@ func state() -> Dictionary:
 	if mode == "team":
 		return {
 			"mode": "team",
+			"game_mode": game_mode,
 			"phase": phase,
 			"map": map_id,
 			"win_score": win_score,
+			"bot_diff": bot_difficulty,
 			"round": round_number,
 			"epoch": epoch,
 			"score": score.duplicate(),
@@ -528,6 +934,7 @@ func state() -> Dictionary:
 			"remaining": remaining,
 			"players": players.duplicate(true),
 			"kills": kills.duplicate(true),
+			"bomb": bomb.duplicate(true),
 		}
 	return {
 		"mode": "bot",
@@ -548,18 +955,24 @@ func restore(data: Dictionary) -> void:
 	var next_mode: String = data.get("mode", "bot")
 	var next_map: String = data.get("map", "D01")
 	if next_mode == "team":
+		var next_gmode: String = data.get("game_mode", "elim")
 		var next_players: Dictionary = data.get("players", {})
 		var next_kills: Array = data.get("kills", [])
+		var next_bomb: Dictionary = data.get("bomb", {})
 		var next_win := int(data.get("win_score", WIN_SCORE))
-		if (mode == "team" and epoch == int(data["epoch"]) and phase == str(data["phase"])
-				and map_id == next_map and win_score == next_win and remaining == int(data["remaining"])
+		var next_diff := int(data.get("bot_diff", bot_difficulty))
+		if (mode == "team" and game_mode == next_gmode and epoch == int(data["epoch"])
+				and phase == str(data["phase"]) and map_id == next_map and win_score == next_win
+				and bot_difficulty == next_diff and remaining == int(data["remaining"])
 				and score == data["score"] and winner == int(data["winner"])
-				and players == next_players and kills == next_kills):
+				and players == next_players and kills == next_kills and bomb == next_bomb):
 			return
 		mode = "team"
 		phase = data["phase"]
 		map_id = next_map if next_map in ["D01", "DUST2"] else "D01"
+		game_mode = next_gmode if (map_id == "DUST2" and next_gmode in VALID_GAME_MODES) else "elim"
 		win_score = next_win if next_win in VALID_WIN_SCORES else WIN_SCORE
+		bot_difficulty = clampi(next_diff, 0, 2)
 		round_number = int(data["round"])
 		epoch = int(data["epoch"])
 		score = data["score"].duplicate()
@@ -567,11 +980,16 @@ func restore(data: Dictionary) -> void:
 		remaining = int(data["remaining"])
 		players = next_players.duplicate(true)
 		kills = next_kills.duplicate(true)
+		if next_bomb.is_empty():
+			_clear_bomb()
+		else:
+			bomb = next_bomb.duplicate(true)
 		changed.emit()
 		return
 	if epoch == data["epoch"] and phase == data["phase"] and map_id == next_map and hp == data["hp"] and remaining == data["remaining"]:
 		return
 	mode = "bot"
+	game_mode = "elim"
 	phase = data["phase"]
 	map_id = next_map if next_map in ["D01", "DUST2"] else "D01"
 	round_number = data["round"]

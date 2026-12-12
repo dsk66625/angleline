@@ -81,19 +81,34 @@ func _run() -> void:
 				if is_instance_id_valid(old_dust2) or game.world.get_script() != Game.Arena:
 					_fail("Dust2 survived return to range")
 					return
-				# Exercise multi-player team room with multiple avatars, side switches, and map switch.
+				# Exercise multi-player Dust2 Bomb room with avatars, Room Bot-fill, utility clouds, C4 prop, side switches, and map switch.
 				game.link.is_host = true
 				game.link.in_room = true
 				game.link.local_id = 1
 				game.link.room_map_id = "DUST2"
+				game.link.room_game_mode = "bomb"
+				game.duel_map_id = "DUST2"
+				game.duel_game_mode = "bomb"
 				game._on_room_opened()
 				game._select_local_team(0)
 				for fake_id in [2, 3, 4]:
 					game._on_peer_joined(fake_id, "玩家 %d" % fake_id)
 					game._apply_team_choice(fake_id, fake_id % 2)
 				game._apply_team_choice(3, 0) # Side switch swaps avatar color cleanly
+				game._handle_bot_fill(-1, 5)   # Fill 5v5 with Room Bots
 				game._start_team_match()
 				await process_frame
+				# Spawn active Flash/Smoke projectiles, bloomed 19-puff Smoke MultiMesh, pop sphere, world C4 prop & utility SFX.
+				game.utility.spawn_grenade(0, 1, game.local_player.eye_position(), Vector3(0.0, 2.0, -6.0))
+				game.utility.spawn_grenade(1, 1, game.local_player.eye_position(), Vector3(1.0, 0.0, -4.0))
+				game.utility.smokes.append({"id": 9901, "pos": game.local_player.global_position + Vector3(0, 1.4, -3.0), "ticks": 60})
+				game.utility._update_smoke_visual(game.utility.smokes[0])
+				game.utility.spawn_pop_effect(game.local_player.global_position + Vector3(0, 1.5, -2.0), false)
+				game.utility.tick_visuals(0.02, {"state": "planted", "pos": game.local_player.global_position, "fuse_ticks": 5120})
+				game._play_utility_2d("flash_ring")
+				game._play_spatial_sound(game.utility.sounds["c4_beep"], game.local_player.global_position)
+				await physics_frame
+				game._handle_bot_fill(-1, 0)   # Clear all Room Bots
 				game._change_room_map("D01")
 				await process_frame
 				game.link.is_host = false
@@ -102,8 +117,8 @@ func _run() -> void:
 				game._on_room_closed()
 				await process_frame
 				await process_frame
-				if not game.remote_fighters.is_empty() or game.world.get_script() != Game.Arena:
-					_fail("multiplayer fighters or world survived room close")
+				if not game.remote_fighters.is_empty() or not game.utility.projectiles.is_empty() or not game.utility.smokes.is_empty() or game.world.get_script() != Game.Arena:
+					_fail("multiplayer fighters, bots, utility, or world survived room close")
 					return
 				game._resume(false)
 			# Quit with all three distinct WAVs in flight, even on a fast renderer.

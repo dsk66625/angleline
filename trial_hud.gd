@@ -11,7 +11,10 @@ signal team_selected(team: int)
 signal match_start_requested
 signal warmup_requested
 signal room_map_changed(map_id: String)
+signal game_mode_changed(game_mode: String)
 signal win_score_changed(win_score: int)
+signal bot_fill_requested(team: int, delta: int)
+signal room_bot_diff_changed(difficulty: int)
 signal bot_requested(difficulty: int)
 signal bot_exit_requested
 signal practice_map_changed(map_id: String, spot_index: int)
@@ -31,9 +34,9 @@ const TEAM_B_COLOR := Color("#8ad2df")
 const DAMAGE_FLASH_SECONDS := 0.28
 const KILLFEED_SECONDS := 3.5
 const TEAM_KILLFEED_SECONDS := 4.5
-const PRACTICE_KEYS := "WASD 移动 · 长按空格连跳 · 滚轮跳 · Ctrl 蹲 · Shift 静步 · 1 主武器 · 2 手枪 · 3 近战 · R 换弹 · F 检视 · F2 复位 · Esc 设置"
-const DUST2_PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · Ctrl 蹲 · Shift 静步 · 1/2/3 武器 · R 换弹 · F 检视 · F2 复位当前点 · F3 切换点位 · Esc 设置"
-const MP_KEYS := "WASD 移动 · 空格跳 · Ctrl 蹲 · Shift 静步 · 1/2/3 武器 · R 换弹 · M 自由选边 · Tab 计分板 · Esc 房间"
+const PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · Ctrl 蹲 · Shift 静步 · 1/2/3 武器 · 4 闪光 · 5 烟雾(左远/右近) · R 换弹 · F2 复位 · Esc 设置"
+const DUST2_PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · 1/2/3 武器 · 4 闪光 · 5 烟雾 · F2 复位当前点 · F3 切换点位 · Esc 设置"
+const MP_KEYS := "WASD 移动 · 1/2/3 武器 · 4 闪光 · 5 烟雾(左远/右近) · 6/E 安拆C4 · G 丢包 · M 选边 · Tab 计分板 · Esc 房间"
 enum Page { GENERAL, CROSSHAIR, DUEL }
 const CAPS := [0, 60, 120, 144, 165, 240, 360, 480, -1]
 const RESOLUTIONS := [
@@ -45,6 +48,7 @@ const RESOLUTIONS := [
 var frame_label: Label
 var rig_label: Label
 var ammo_label: Label
+var util_label: Label
 var status_label: Label
 var hit_label: Label
 var position_label: Label
@@ -52,6 +56,14 @@ var crosshair: Reticle
 var _root: Control
 var _marker_layer: Control
 var _teammate_markers: Array[Label] = []
+var _smoke_overlay: ColorRect
+var _flash_overlay: ColorRect
+var _flash_full := 0.0
+var _flash_fade := 0.0
+var _flash_fade_max := 1.0
+var _bomb_panel: PanelContainer
+var _bomb_label: Label
+var _bomb_bar: ProgressBar
 var _veil: ColorRect
 var _center: CenterContainer
 var _sense: LineEdit
@@ -81,6 +93,7 @@ var _duel_page: VBoxContainer
 var _duel_tab: Button
 var _duel_map_row: HBoxContainer
 var duel_map: OptionButton
+var duel_mode: OptionButton
 var _lan_title: Label
 var _lan_section: VBoxContainer
 var _bot_section: VBoxContainer
@@ -98,7 +111,16 @@ var _interface_list: OptionButton
 var _interface_ips := PackedStringArray()
 var _host_room_controls: HBoxContainer
 var _room_map_opt: OptionButton
+var _room_mode_opt: OptionButton
 var _room_win_opt: OptionButton
+var _host_bot_row: HBoxContainer
+var _room_bot_diff: OptionButton
+var add_bot_a_btn: Button
+var rem_bot_a_btn: Button
+var add_bot_b_btn: Button
+var rem_bot_b_btn: Button
+var fill_5v5_btn: Button
+var clear_bots_btn: Button
 var _team_a_header: Label
 var _team_b_header: Label
 var _team_a_roster: Label
@@ -256,6 +278,18 @@ func _build_in_game() -> void:
 		_teammate_markers.append(tag)
 
 	_build_damage_edge()
+	_smoke_overlay = ColorRect.new()
+	_smoke_overlay.color = Color(0.62, 0.64, 0.63, 0.0)
+	_smoke_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_smoke_overlay)
+	_smoke_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_smoke_overlay.hide()
+	_flash_overlay = ColorRect.new()
+	_flash_overlay.color = Color(0.99, 0.99, 0.96, 0.0)
+	_flash_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_flash_overlay)
+	_flash_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_flash_overlay.hide()
 	var overlay := MarginContainer.new()
 	_root.add_child(overlay)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -319,9 +353,16 @@ func _build_in_game() -> void:
 	_spacer(bottom)
 	var kit := _panel(bottom, Color("#19272bd9"), Color("#53696a"), 16, 8)
 	kit.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ammo_label = _label("", 23, GREEN)
-	kit.add_child(ammo_label)
-	ammo_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var kit_stack := VBoxContainer.new()
+	kit_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	kit_stack.add_theme_constant_override("separation", 2)
+	kit.add_child(kit_stack)
+	ammo_label = _label("", 22, GREEN)
+	kit_stack.add_child(ammo_label)
+	ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	util_label = _label("4 闪光×1  ·  5 烟雾×1", 13, MUTED)
+	util_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	kit_stack.add_child(util_label)
 	var key_panel := _panel(layout, Color("#19272bd9"), Color("#53696a"), 9, 4)
 	key_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	key_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -363,6 +404,34 @@ func _build_in_game() -> void:
 	hit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hit_label.add_theme_color_override("font_outline_color", Color("#1b2827"))
 	hit_label.add_theme_constant_override("outline_size", 3)
+
+	var bomb_anchor := CenterContainer.new()
+	_root.add_child(bomb_anchor)
+	bomb_anchor.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	bomb_anchor.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	bomb_anchor.offset_top = 38
+	bomb_anchor.offset_bottom = 104
+	bomb_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bomb_panel = _panel(bomb_anchor, Color("#152226e8"), TEAM_A_COLOR, 16, 8)
+	_bomb_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bomb_stack := VBoxContainer.new()
+	bomb_stack.custom_minimum_size.x = 260
+	bomb_stack.add_theme_constant_override("separation", 5)
+	bomb_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bomb_panel.add_child(bomb_stack)
+	_bomb_label = _label("", 15, PAPER)
+	_bomb_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bomb_stack.add_child(_bomb_label)
+	_bomb_bar = ProgressBar.new()
+	_bomb_bar.min_value = 0.0
+	_bomb_bar.max_value = 1.0
+	_bomb_bar.show_percentage = false
+	_bomb_bar.custom_minimum_size.y = 10
+	_bomb_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bomb_bar.add_theme_stylebox_override("background", _box(Color("#0d1518"), Color("#3e5456"), 0, 0))
+	_bomb_bar.add_theme_stylebox_override("fill", _box(TEAM_A_COLOR, TEAM_A_COLOR, 0, 0))
+	bomb_stack.add_child(_bomb_bar)
+	_bomb_panel.hide()
 
 
 func _build_team_modal() -> void:
@@ -542,6 +611,50 @@ func update_teammate_markers(markers: Array) -> void:
 func set_spectator_banner(text: String) -> void:
 	_spec_label.text = text
 	_spec_panel.visible = not text.is_empty() and not _center.visible
+
+
+func trigger_flash_blind(full_s: float, fade_s: float) -> void:
+	if full_s + fade_s <= 0.0:
+		return
+	if full_s > _flash_full:
+		_flash_full = full_s
+	if fade_s > _flash_fade:
+		_flash_fade = fade_s
+		_flash_fade_max = maxf(0.1, fade_s)
+	_flash_overlay.color.a = 1.0 if _flash_full > 0.0 else clampf(_flash_fade / _flash_fade_max, 0.0, 1.0)
+	_flash_overlay.show()
+	set_process(true)
+
+
+func clear_flash_and_smoke() -> void:
+	_flash_full = 0.0
+	_flash_fade = 0.0
+	_flash_overlay.color.a = 0.0
+	_flash_overlay.hide()
+	_smoke_overlay.color.a = 0.0
+	_smoke_overlay.hide()
+
+
+func set_smoke_tint(density: float) -> void:
+	var a := clampf(density, 0.0, 0.94)
+	_smoke_overlay.color.a = a
+	_smoke_overlay.visible = a > 0.01
+
+
+func set_bomb_prompt(text: String, progress: float = -1.0, is_defuse: bool = false) -> void:
+	if text.is_empty() or _center.visible:
+		_bomb_panel.hide()
+		return
+	_bomb_label.text = text
+	_bomb_bar.visible = progress >= 0.0
+	if progress >= 0.0:
+		_bomb_bar.value = clampf(progress, 0.0, 1.0)
+		var col := TEAM_B_COLOR if is_defuse else TEAM_A_COLOR
+		_bomb_bar.add_theme_stylebox_override("fill", _box(col, col, 0, 0))
+		_bomb_panel.add_theme_stylebox_override("panel", _box(Color("#152226e8"), col, 16, 8))
+	else:
+		_bomb_panel.add_theme_stylebox_override("panel", _box(Color("#152226e8"), TEAM_A_COLOR, 16, 8))
+	_bomb_panel.show()
 
 
 func _build_damage_edge() -> void:
@@ -737,6 +850,15 @@ func _build_duel_page(body: Container) -> void:
 	duel_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	duel_map.item_selected.connect(_duel_map_selected)
 	_duel_map_row.add_child(duel_map)
+	duel_mode = OptionButton.new()
+	duel_mode.add_item("团队全歼")
+	duel_mode.add_item("爆破模式（安包/拆包）")
+	duel_mode.item_selected.connect(func(idx: int) -> void:
+		if not _syncing_room_opts:
+			_refresh_duel_map_labels()
+			game_mode_changed.emit("bomb" if idx == 1 else "elim"))
+	duel_mode.hide()
+	_duel_map_row.add_child(duel_mode)
 	_lan_section = VBoxContainer.new()
 	_lan_section.add_theme_constant_override("separation", 8)
 	_duel_page.add_child(_lan_section)
@@ -818,6 +940,13 @@ func _build_duel_page(body: Container) -> void:
 		if not _syncing_room_opts:
 			room_map_changed.emit("DUST2" if idx == 1 else "D01"))
 	_host_room_controls.add_child(_room_map_opt)
+	_room_mode_opt = OptionButton.new()
+	_room_mode_opt.add_item("团队全歼")
+	_room_mode_opt.add_item("爆破安拆")
+	_room_mode_opt.item_selected.connect(func(idx: int) -> void:
+		if not _syncing_room_opts:
+			game_mode_changed.emit("bomb" if idx == 1 else "elim"))
+	_host_room_controls.add_child(_room_mode_opt)
 	_room_win_opt = OptionButton.new()
 	for target_score in DuelMatch.VALID_WIN_SCORES:
 		_room_win_opt.add_item("抢 %d" % target_score)
@@ -865,6 +994,29 @@ func _build_duel_page(body: Container) -> void:
 	scroll_b.add_child(_team_b_roster)
 	join_team_b_btn = _button(vb, "加入 B 阵营", func() -> void: team_selected.emit(DuelMatch.TEAM_B))
 	join_team_b_btn.add_theme_color_override("font_color", TEAM_B_COLOR)
+
+	_host_bot_row = HBoxContainer.new()
+	_host_bot_row.add_theme_constant_override("separation", 5)
+	_room_details.add_child(_host_bot_row)
+	_host_bot_row.add_child(_label("Bot补位", 13, MUTED))
+	_room_bot_diff = OptionButton.new()
+	for title in ["入门", "标准", "困难"]:
+		_room_bot_diff.add_item(title)
+	_room_bot_diff.select(1)
+	_room_bot_diff.item_selected.connect(func(idx: int) -> void:
+		if not _syncing_room_opts:
+			room_bot_diff_changed.emit(idx))
+	_host_bot_row.add_child(_room_bot_diff)
+	add_bot_a_btn = _button(_host_bot_row, "+A", func() -> void: bot_fill_requested.emit(DuelMatch.TEAM_A, 1))
+	add_bot_a_btn.add_theme_color_override("font_color", TEAM_A_COLOR)
+	rem_bot_a_btn = _button(_host_bot_row, "-A", func() -> void: bot_fill_requested.emit(DuelMatch.TEAM_A, -1))
+	add_bot_b_btn = _button(_host_bot_row, "+B", func() -> void: bot_fill_requested.emit(DuelMatch.TEAM_B, 1))
+	add_bot_b_btn.add_theme_color_override("font_color", TEAM_B_COLOR)
+	rem_bot_b_btn = _button(_host_bot_row, "-B", func() -> void: bot_fill_requested.emit(DuelMatch.TEAM_B, -1))
+	fill_5v5_btn = _button(_host_bot_row, "补5v5", func() -> void: bot_fill_requested.emit(-99, 5))
+	fill_5v5_btn.add_theme_color_override("font_color", GREEN)
+	clear_bots_btn = _button(_host_bot_row, "清Bot", func() -> void: bot_fill_requested.emit(-99, 0))
+	_host_bot_row.hide()
 
 	var spec_row := HBoxContainer.new()
 	spec_row.add_theme_constant_override("separation", 8)
@@ -923,6 +1075,12 @@ func selected_duel_map() -> String:
 	return "DUST2" if duel_map.selected == 1 else "D01"
 
 
+func selected_game_mode() -> String:
+	if selected_duel_map() != "DUST2":
+		return "elim"
+	return "bomb" if duel_mode.selected == 1 else "elim"
+
+
 func selected_win_score() -> int:
 	return DuelMatch.VALID_WIN_SCORES[clampi(_win_score_opt.selected, 0, DuelMatch.VALID_WIN_SCORES.size() - 1)]
 
@@ -952,7 +1110,11 @@ func _duel_map_selected(_index: int) -> void:
 
 func _refresh_duel_map_labels() -> void:
 	var is_dust2 := selected_duel_map() == "DUST2"
-	_lan_title.text = "Dust2   ·   局域网多人对战" if is_dust2 else "D/01   ·   局域网多人对战"
+	duel_mode.visible = is_dust2
+	if is_dust2 and duel_mode.selected == 1:
+		_lan_title.text = "Dust2   ·   爆破模式（安包/拆包）"
+	else:
+		_lan_title.text = "Dust2   ·   局域网多人对战" if is_dust2 else "D/01   ·   局域网多人对战"
 	if not _bot_active:
 		_bot_title.text = "单人 Dust2 陪练" if is_dust2 else "单人折廊陪练"
 
@@ -1065,7 +1227,10 @@ func set_room(active: bool, hosting: bool, in_room: bool, address: String, port:
 		set_team_modal_open(false)
 		set_scoreboard_visible(false)
 		set_spectator_banner("")
+		set_bomb_prompt("")
+		clear_flash_and_smoke()
 		update_teammate_markers([])
+		_host_bot_row.hide()
 		if not _bot_active:
 			_refresh_duel_map_labels()
 			_play_button.text = "进入 Dust2" if _practice_map_id == "DUST2" else "进入练习"
@@ -1132,7 +1297,9 @@ func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 
 func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> void:
 	var map_id: String = state.get("map", "D01")
-	var arena_label := "Dust2" if map_id == "DUST2" else "D/01"
+	var gmode: String = state.get("game_mode", "elim")
+	var is_bomb := map_id == "DUST2" and gmode == "bomb"
+	var arena_label := ("Dust2 爆破" if is_bomb else "Dust2") if map_id == "DUST2" else "D/01"
 	var label_a := DuelMatch.team_label(DuelMatch.TEAM_A, map_id)
 	var label_b := DuelMatch.team_label(DuelMatch.TEAM_B, map_id)
 	var short_a := DuelMatch.team_short(DuelMatch.TEAM_A, map_id)
@@ -1142,6 +1309,8 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 	var target_win := int(state.get("win_score", DuelMatch.WIN_SCORE))
 	var winner := int(state.get("winner", -1))
 	var players: Dictionary = state.get("players", {})
+	var bomb: Dictionary = state.get("bomb", {})
+	var bstate: String = bomb.get("state", "none")
 	var me: Dictionary = players.get(local_peer_id, {})
 	var my_team := int(me.get("team", DuelMatch.TEAM_SPEC))
 	var my_alive := bool(me.get("alive", false))
@@ -1153,14 +1322,19 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 		_health_label.modulate = Color("#ffac92") if my_hp <= 30 or not my_alive else GREEN
 	_update_team_combat_feedback(state, my_hp, my_alive)
 
-	# Partition players into rosters sorted by peer ID.
+	# Partition players into rosters sorted (humans first, then bots).
 	var list_a: Array[Dictionary] = []
 	var list_b: Array[Dictionary] = []
 	var list_spec: Array[Dictionary] = []
 	var ids: Array[int] = []
 	for pid: int in players.keys():
 		ids.append(pid)
-	ids.sort()
+	ids.sort_custom(func(a: int, b: int) -> bool:
+		var ab := a < 0
+		var bb := b < 0
+		if ab != bb:
+			return not ab
+		return a > b if ab else a < b)
 	var alive_a := 0
 	var alive_b := 0
 	for pid in ids:
@@ -1177,12 +1351,21 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 		else:
 			list_spec.append(entry)
 
-	# Top HUD score banner.
+	# Top HUD score banner (with Dust2 Bomb clock / C4 alert!).
+	_round_label.add_theme_color_override("font_color", MUTED)
 	if phase == "waiting":
 		_round_label.text = "%s   ·   热身选边   ·   先赢 %d 回合" % [arena_label, target_win]
 		_score_label.text = "%s (%d人)    热身    (%d人) %s" % [label_a, list_a.size(), list_b.size(), label_b]
 	else:
-		_round_label.text = "%s   ·   第 %d 回合   ·   先赢 %d 回合" % [arena_label, int(state["round"]), target_win]
+		if is_bomb and bstate == "planted":
+			var fuse_s := ceili(float(int(bomb.get("fuse_ticks", 0))) / 128.0)
+			_round_label.text = "⚠ C4 已安放在 %s 点   ·   引爆倒计时 %d 秒" % [str(bomb.get("site", "A")), fuse_s]
+			_round_label.add_theme_color_override("font_color", Color("#ff8a6b"))
+		elif is_bomb and phase == "live":
+			var clk := DuelMatch.format_clock(int(bomb.get("round_ticks", 0)))
+			_round_label.text = "%s   ·   第 %d 回合   ·   剩余 %s" % [arena_label, int(state["round"]), clk]
+		else:
+			_round_label.text = "%s   ·   第 %d 回合   ·   先赢 %d 回合" % [arena_label, int(state["round"]), target_win]
 		_score_label.text = "%s (%d/%d)   %d  —  %d   (%d/%d) %s" % [
 			short_a, alive_a, list_a.size(), int(score[0]), int(score[1]), alive_b, list_b.size(), short_b]
 
@@ -1191,14 +1374,26 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 		if list_a.size() >= 1 and list_b.size() >= 1:
 			result = "热身中 · 按 M 换边 · 按 Esc 点击开始对局" if is_host else "热身中 · 按 M 换边 · 等待房主开始对局"
 		else:
-			result = "等待自由选边 · 需双方阵营至少各有 1 人（按 M 选边）"
+			result = "等待选边或加 Bot 补位 · 需双方至少各有 1 人（按 M 选边）"
 	elif phase == "freeze":
 		result = "准备阶段 · %d 秒后开局" % int(state["remaining"])
-	elif phase == "live" and my_team == DuelMatch.TEAM_SPEC:
-		result = "观战模式 · 按 M 选择阵营加入对战"
+	elif phase == "live":
+		if my_team == DuelMatch.TEAM_SPEC:
+			result = "观战模式 · 按 M 选择阵营加入对战"
+		elif is_bomb and bstate == "planted" and alive_a == 0 and alive_b > 0:
+			result = "T 阵营已全灭 · CT 必须拆除 %s 点 C4！" % str(bomb.get("site", "A"))
+		elif is_bomb and bstate == "carried" and int(bomb.get("carrier_id", 0)) == local_peer_id:
+			result = "你携带 C4 · 前往 A/B 包点按住 E 安放"
 	elif phase == "intermission":
+		var reason: String = bomb.get("win_reason", "elim")
 		if winner < 0:
 			result = "本回合平局"
+		elif reason == "exploded":
+			result = "C4 引爆 · T 阵营获胜"
+		elif reason == "defused":
+			result = "C4 已拆除 · CT 阵营获胜"
+		elif reason == "time":
+			result = "时间耗尽 · CT 阵营获胜"
 		else:
 			var win_name := DuelMatch.team_label(winner, map_id)
 			var prefix := "我方 · " if winner == my_team else ""
@@ -1246,15 +1441,38 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 	_modal_b_btn.disabled = my_team == DuelMatch.TEAM_B
 	_modal_spec_btn.disabled = my_team == DuelMatch.TEAM_SPEC
 
-	# Sync Host room controls & action buttons.
+	# Sync Host room controls & Bot-fill buttons.
 	_syncing_room_opts = true
 	_room_map_opt.select(1 if map_id == "DUST2" else 0)
+	_room_mode_opt.visible = map_id == "DUST2"
+	_room_mode_opt.select(1 if is_bomb else 0)
+	_room_bot_diff.select(clampi(int(state.get("bot_diff", 1)), 0, 2))
 	var win_idx := DuelMatch.VALID_WIN_SCORES.find(target_win)
 	if win_idx >= 0:
 		_room_win_opt.select(win_idx)
 		_win_score_opt.select(win_idx)
 	_syncing_room_opts = false
 	_host_room_controls.visible = is_host and phase in ["waiting", "finished"]
+	_host_bot_row.visible = is_host
+	add_bot_a_btn.text = "+%s" % short_a
+	rem_bot_a_btn.text = "-%s" % short_a
+	add_bot_b_btn.text = "+%s" % short_b
+	rem_bot_b_btn.text = "-%s" % short_b
+	var total_players := players.size()
+	var bots_a := 0
+	var bots_b := 0
+	for entry: Dictionary in players.values():
+		if bool(entry.get("is_bot", false)):
+			if int(entry["team"]) == DuelMatch.TEAM_A:
+				bots_a += 1
+			elif int(entry["team"]) == DuelMatch.TEAM_B:
+				bots_b += 1
+	add_bot_a_btn.disabled = total_players >= TrialLink.MAX_PLAYERS
+	add_bot_b_btn.disabled = total_players >= TrialLink.MAX_PLAYERS
+	rem_bot_a_btn.disabled = bots_a == 0
+	rem_bot_b_btn.disabled = bots_b == 0
+	clear_bots_btn.disabled = (bots_a + bots_b) == 0
+	fill_5v5_btn.disabled = (list_a.size() >= 5 and list_b.size() >= 5) or total_players >= TrialLink.MAX_PLAYERS
 	var can_start := list_a.size() >= 1 and list_b.size() >= 1
 	_start_match_button.visible = is_host and phase == "waiting"
 	_start_match_button.disabled = not can_start
@@ -1424,6 +1642,14 @@ func _process(delta: float) -> void:
 		_damage_time = maxf(0.0, _damage_time - delta)
 		_damage_edge.modulate.a = smoothstep(0.0, DAMAGE_FLASH_SECONDS, _damage_time)
 		_damage_edge.visible = _damage_time > 0.0
+	if _flash_full > 0.0 or _flash_fade > 0.0:
+		if _flash_full > 0.0:
+			_flash_full = maxf(0.0, _flash_full - delta)
+			_flash_overlay.color.a = 1.0
+		else:
+			_flash_fade = maxf(0.0, _flash_fade - delta)
+			_flash_overlay.color.a = smoothstep(0.0, _flash_fade_max, _flash_fade)
+		_flash_overlay.visible = _flash_full > 0.0 or _flash_fade > 0.0
 	if _kill_time > 0.0:
 		_kill_time = maxf(0.0, _kill_time - delta)
 		_killfeed.visible = _kill_time > 0.0
@@ -1436,7 +1662,7 @@ func _process(delta: float) -> void:
 				expired = true
 		if expired:
 			_refresh_team_killfeed()
-	if _damage_time == 0.0 and _kill_time == 0.0 and _team_kill_entries.is_empty():
+	if _damage_time == 0.0 and _flash_full == 0.0 and _flash_fade == 0.0 and _kill_time == 0.0 and _team_kill_entries.is_empty():
 		set_process(false)
 
 
@@ -1557,7 +1783,7 @@ func _update_preview() -> void:
 
 
 func dismiss_crosshair_popup() -> bool:
-	for button in [practice_map, dust2_spot, duel_map, _win_score_opt, _room_map_opt, _room_win_opt, bot_difficulty, _interface_list, _color, _shape]:
+	for button in [practice_map, dust2_spot, duel_map, duel_mode, _win_score_opt, _room_map_opt, _room_mode_opt, _room_win_opt, _room_bot_diff, bot_difficulty, _interface_list, _color, _shape]:
 		if button.get_popup().visible:
 			button.get_popup().hide()
 			return true

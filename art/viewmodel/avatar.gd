@@ -249,13 +249,14 @@ func sync_pose(yaw: float, pitch: float, stance: float, weapon: int) -> void:
 			var knee := _joint(hip, ankle, THIGH, SHIN, Vector3(side * 0.20, 0.0, -1.0))
 			_link(_thighs[i], hip, knee)
 			_link(_shins[i], knee, ankle)
-	if _weapon != weapon:
-		_weapon = weapon
+	var visual_weapon := weapon if weapon >= PISTOL and weapon <= KNIFE else KNIFE
+	if _weapon != visual_weapon:
+		_weapon = visual_weapon
 		if _swing:
 			_swing.kill()
 			_swing = null
 		for i in _weapons.size():
-			_weapons[i].visible = i == weapon
+			_weapons[i].visible = i == visual_weapon
 		_pose_grip(0.0)
 
 

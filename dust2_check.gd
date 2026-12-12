@@ -127,7 +127,18 @@ func _check_spawns() -> void:
 					"Dust2 T team spawn %d has direct sightline to Mid Doors" % i)
 			for j in range(i + 1, list.size()):
 				_expect(at.distance_to(list[j]) >= 1.5, "Dust2 team %d spawns %d and %d too close" % [team, i, j])
-	print("DUST2 spawns & teleports checked count=", Dust2.TELEPORTS.size(), " team_spawns=", Dust2.TEAM_SPAWNS[0].size() * 2)
+	# Verify A & B bombsite anchors and bomb_site_at() inclusion/exclusion.
+	for pair in [["A", Dust2.SITE_A_ANCHOR], ["B", Dust2.SITE_B_ANCHOR]]:
+		var site_name: String = pair[0]
+		var anchor: Vector3 = pair[1]
+		_expect(_hull_clear(anchor, Fighter.STAND_HEIGHT), "Dust2 site %s anchor standing hull collides" % site_name)
+		var under_site := _ray(anchor + Vector3.UP * 0.5, anchor + Vector3.DOWN * 0.3)
+		_expect(not under_site.is_empty(), "Dust2 site %s anchor has no floor beneath it" % site_name)
+		_expect(Dust2.bomb_site_at(anchor) == site_name, "Dust2.bomb_site_at(SITE_%s_ANCHOR) mismatch" % site_name)
+	_expect(Dust2.bomb_site_at(Dust2.SPAWNS[0]) == "", "T Spawn must not be inside a bombsite")
+	_expect(Dust2.bomb_site_at(Dust2.SPAWNS[1]) == "", "CT Spawn must not be inside a bombsite")
+	_expect(Dust2.bomb_site_at(_su(-416.0, 1624.0, -120.0)) == "", "Mid Doors must not be inside a bombsite")
+	print("DUST2 spawns & teleports checked count=", Dust2.TELEPORTS.size(), " team_spawns=", Dust2.TEAM_SPAWNS[0].size() * 2, " bombsites=2")
 
 
 func _check_watertight_grid() -> void:

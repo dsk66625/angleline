@@ -82,6 +82,22 @@ const SPEC_VIEW := {
 	"yaw": 0.0,
 	"pitch": -0.25,
 }
+const SITE_A_ANCHOR := Vector3((1120.0 - OX) * U, (96.0 - OZ) * U + 0.02, -(2490.0 - OY) * U)
+const SITE_B_ANCHOR := Vector3((-1540.0 - OX) * U, (10.0 - OZ) * U + 0.02, -(2620.0 - OY) * U)
+
+
+static func bomb_site_at(pos: Vector3) -> String:
+	var sx := pos.x / U + OX
+	var sy := -pos.z / U + OY
+	var sz := pos.y / U + OZ
+	# A Bombsite (L-shaped red paint border at Z = +96 u).
+	if sz >= 82.0 and sz <= 156.0:
+		if (sx >= 955.0 and sx <= 1260.0 and sy >= 2415.0 and sy <= 2630.0) or (sx >= 1020.0 and sx <= 1260.0 and sy >= 2315.0 and sy <= 2430.0):
+			return "A"
+	# B Bombsite (red paint rectangle at Z = +10 u).
+	if sz >= -6.0 and sz <= 74.0 and sx >= -1732.0 and sx <= -1345.0 and sy >= 2475.0 and sy <= 2876.0:
+		return "B"
+	return ""
 
 ## Free-roam practice teleport points across iconic CS2 Dust2 callouts.
 const TELEPORTS := [

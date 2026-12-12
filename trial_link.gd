@@ -15,9 +15,10 @@ signal team_requested(peer_id: int, team: int)
 signal room_notice(message: String)
 
 const HOST_ID := 1
-# Version 4 introduces multi-player LAN rooms with unfixed counts & free side selection.
-const DUEL_PROTOCOL := "Angleline/MP/4"
+# Version 5 introduces Dust2 Bomb Plant/Defuse mode, Flash/Smoke utility, and Room Bot-fill.
+const DUEL_PROTOCOL := "Angleline/MP/5"
 const VALID_MAPS := ["D01", "DUST2"]
+const VALID_MODES := ["elim", "bomb"]
 const MAX_PLAYERS := 16
 const INPUT_BYTES := 28
 # Up to a quarter second of input fits in one UDP datagram (32 × 28 = 896 bytes).
@@ -26,7 +27,7 @@ const MAX_SEQUENCE := 2147483647
 const MAX_SNAPSHOT_BYTES := 32768
 const MAX_SHOT_BYTES := 4096
 const MAX_NAME_LEN := 16
-const BUTTONS := [&"jump", &"crouch", &"walk", &"fire", &"reload", &"fire_pressed", &"jump_held"]
+const BUTTONS := [&"jump", &"crouch", &"walk", &"fire", &"reload", &"fire_pressed", &"jump_held", &"fire_alt", &"use", &"drop_c4"]
 
 var is_host := false
 var active := false
@@ -36,6 +37,8 @@ var local_id := 0
 var local_name := ""
 var host_map_id := "D01"
 var room_map_id := "D01"
+var host_game_mode := "elim"
+var room_game_mode := "elim"
 var max_players := MAX_PLAYERS
 
 var _peer: ENetMultiplayerPeer
@@ -84,10 +87,16 @@ func peer_count() -> int:
 	return 1 + _peers.size() if is_host else 1
 
 
-func set_host_map(map_id: String) -> void:
+func set_host_map(map_id: String, game_mode: String = "") -> void:
 	if map_id in VALID_MAPS:
 		host_map_id = map_id
 		room_map_id = map_id
+	if not game_mode.is_empty() and game_mode in VALID_MODES:
+		host_game_mode = game_mode if host_map_id == "DUST2" else "elim"
+		room_game_mode = host_game_mode
+	elif host_map_id != "DUST2":
+		host_game_mode = "elim"
+		room_game_mode = "elim"
 
 
 func _send_protocol(id: int) -> void:
@@ -115,18 +124,18 @@ func _check_protocol(id: int, data: PackedByteArray) -> void:
 			return
 		_pending_names[id] = guest_name
 		room_map_id = host_map_id
-		scene_api.send_auth(id, ("%s|%s" % [DUEL_PROTOCOL, host_map_id]).to_utf8_buffer())
+		room_game_mode = host_game_mode
+		scene_api.send_auth(id, ("%s|%s|%s" % [DUEL_PROTOCOL, host_map_id, host_game_mode]).to_utf8_buffer())
 		scene_api.complete_auth(id)
 	else:
 		var reply := data.get_string_from_utf8()
-		var sep := reply.find("|")
-		if sep > 0:
-			var proto := reply.substr(0, sep)
-			var candidate := reply.substr(sep + 1)
-			if proto == DUEL_PROTOCOL and candidate in VALID_MAPS:
-				room_map_id = candidate
-				scene_api.complete_auth(id)
-				return
+		var parts := reply.split("|")
+		if parts.size() >= 2 and parts[0] == DUEL_PROTOCOL and parts[1] in VALID_MAPS:
+			room_map_id = parts[1]
+			var mode_candidate := parts[2] if parts.size() >= 3 else "elim"
+			room_game_mode = mode_candidate if (room_map_id == "DUST2" and mode_candidate in VALID_MODES) else "elim"
+			scene_api.complete_auth(id)
+			return
 		scene_api.disconnect_peer(id)
 
 
@@ -148,7 +157,7 @@ func _finish_failed_handshake(peer: ENetMultiplayerPeer, message: String) -> voi
 		_close_session(message)
 
 
-func start_host(port: int, map_id: String = "D01", player_name: String = "", capacity: int = MAX_PLAYERS) -> int:
+func start_host(port: int, map_id: String = "D01", player_name: String = "", capacity: int = MAX_PLAYERS, game_mode: String = "elim") -> int:
 	if port < 1 or port > 65535:
 		return ERR_INVALID_PARAMETER
 	if active:
@@ -169,11 +178,14 @@ func start_host(port: int, map_id: String = "D01", player_name: String = "", cap
 	max_players = resolved_cap
 	host_map_id = map_id if map_id in VALID_MAPS else "D01"
 	room_map_id = host_map_id
+	host_game_mode = game_mode if (host_map_id == "DUST2" and game_mode in VALID_MODES) else "elim"
+	room_game_mode = host_game_mode
 	_peers.clear()
 	_pending_names.clear()
 	multiplayer.multiplayer_peer = peer
 	room_opened.emit()
-	state_changed.emit("多人房间已开启（%s），等待玩家加入与选边。" % ("Dust2" if host_map_id == "DUST2" else "D/01"))
+	var mode_tag := " · 爆破模式" if host_game_mode == "bomb" else ""
+	state_changed.emit("多人房间已开启（%s%s），等待玩家加入与选边。" % ["Dust2" if host_map_id == "DUST2" else "D/01", mode_tag])
 	return OK
 
 
@@ -312,7 +324,7 @@ func send_input(command: Dictionary) -> void:
 		if command.get(BUTTONS[i], false):
 			buttons |= 1 << i
 	encoded.encode_u16(20, buttons)
-	encoded.encode_s16(22, clampi(int(command.get("weapon", -1)), -1, TrialFighter.KNIFE))
+	encoded.encode_s16(22, clampi(int(command.get("weapon", -1)), -1, TrialFighter.C4))
 	encoded.encode_u32(24, command.get("epoch", 0))
 	_last_sent = seq
 	_sent_inputs.append(encoded)
@@ -350,7 +362,7 @@ func _receive_inputs(batch: PackedByteArray) -> void:
 			continue
 		if not is_finite(yaw) or absf(yaw) > 100000.0 or not is_finite(pitch) or absf(pitch) > PI * 0.5 + 0.001:
 			continue
-		if weapon < -1 or weapon > TrialFighter.KNIFE:
+		if weapon < -1 or weapon > TrialFighter.C4:
 			continue
 		var command := {"seq": seq, "move": move.limit_length(1.0), "yaw": wrapf(yaw, -PI, PI), "pitch": pitch}
 		command["epoch"] = batch.decode_u32(offset + 24)

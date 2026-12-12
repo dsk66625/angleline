@@ -12,9 +12,23 @@ extends Node3D
 const DEPLOY := 0.22
 const SWING := 0.26
 const INSPECT_RELEASE := 0.14
-const INSPECT_TIME := [3.4, 3.0, 3.2]
-const BASE_POS := [Vector3(0.16, -0.075, -0.42), Vector3(0.15, -0.10, -0.52), Vector3(0.11, -0.08, -0.20)]
-const BASE_ROT := [Vector3(-0.02, 0.10, 0.02), Vector3(-0.02, 0.10, 0.02), Vector3.ZERO]
+const INSPECT_TIME := [3.4, 3.0, 3.2, 1.8, 1.8, 2.0]
+const BASE_POS := [
+	Vector3(0.16, -0.075, -0.42),
+	Vector3(0.15, -0.10, -0.52),
+	Vector3(0.11, -0.08, -0.20),
+	Vector3(0.13, -0.095, -0.32),
+	Vector3(0.13, -0.095, -0.32),
+	Vector3(0.02, -0.13, -0.33),
+]
+const BASE_ROT := [
+	Vector3(-0.02, 0.10, 0.02),
+	Vector3(-0.02, 0.10, 0.02),
+	Vector3.ZERO,
+	Vector3(0.06, -0.12, 0.04),
+	Vector3(0.06, -0.12, 0.04),
+	Vector3(0.46, 0.04, 0.0),
+]
 const ELBOW_FIRE := Vector3(0.28, -0.31, -0.065)
 const ELBOW_SUPPORT := Vector3(-0.34, -0.36, -0.30)
 
@@ -79,6 +93,10 @@ func notify_attack(weapon: int) -> void:
 	_cancel_inspect()
 	if weapon == TrialFighter.KNIFE:
 		_slash = SWING
+		return
+	if weapon >= TrialFighter.FLASH:
+		_kick += Vector3(0.0, 0.03, -0.08)
+		_kick_rot += Vector3(0.35, 0.0, 0.0)
 		return
 	_flash = 0.042 if weapon == TrialFighter.RIFLE else 0.030
 	_trigger = 0.10
@@ -310,8 +328,10 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 	if pistol_inspect:
 		_pistol_inspect_hand(root, inspect_phase, inspect_weight)
 	if _weapon != TrialFighter.KNIFE:
-		VmHands.aim_forearm(_r["fire"], to_global(ELBOW_FIRE))
-		VmHands.aim_forearm(_r["support"], to_global(ELBOW_SUPPORT))
+		if _r.get("fire") != null:
+			VmHands.aim_forearm(_r["fire"], to_global(ELBOW_FIRE))
+		if _r.get("support") != null:
+			VmHands.aim_forearm(_r["support"], to_global(ELBOW_SUPPORT))
 	var flash: Node3D = _r["flash"]
 	if flash:
 		flash.visible = show_flash

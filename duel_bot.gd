@@ -45,6 +45,25 @@ const DUST2_ROUTES := [
 		Vector2(320, 1900), Vector2(320, 1500), Vector2(-180, 1460), Vector2(-180, 580),
 		Vector2(-360, 420), Vector2(-416, -490), Vector2(220, -520), Vector2(220, -806), Vector2(-696, -806)],
 ]
+# Dedicated Dust2 Bomb-Site approach & retake routes in Source (X, Y) HU.
+const DUST2_T_TO_A := [
+	Vector2(220, -806), Vector2(300, -280), Vector2(640, 180), Vector2(640, 520),
+	Vector2(640, 920), Vector2(1430, 1020), Vector2(1430, 2180), Vector2(1430, 2940),
+	Vector2(1140, 2940), Vector2(1140, 2660), Vector2(1120, 2490),
+]
+const DUST2_T_TO_B := [
+	Vector2(-1200, -806), Vector2(-1920, -580), Vector2(-1920, 120), Vector2(-1660, 420),
+	Vector2(-1660, 1120), Vector2(-1980, 1340), Vector2(-1980, 2100), Vector2(-1620, 2240),
+	Vector2(-1540, 2620),
+]
+const DUST2_CT_TO_A := [
+	Vector2(460, 2200), Vector2(1120, 2200), Vector2(1430, 2200), Vector2(1430, 2940),
+	Vector2(1140, 2940), Vector2(1140, 2660), Vector2(1120, 2490),
+]
+const DUST2_CT_TO_B := [
+	Vector2(140, 2150), Vector2(-240, 2150), Vector2(-416, 2150), Vector2(-950, 2220),
+	Vector2(-1220, 2220), Vector2(-1460, 2200), Vector2(-1540, 2620),
+]
 const REACTION := [0.34, 0.20, 0.11]
 const TURN_DEGREES := [120.0, 210.0, 340.0]
 const AIM_BIAS := [1.35, 0.68, 0.24]
@@ -64,6 +83,12 @@ var _peek := 0.0
 var _side := 1
 var _burst_start := 0
 var _age := 0.0
+var _bot_team := 1
+var _target_site := "A"
+var _obj_route: Array = []
+var _obj_wp := 0
+var _obj_tag := ""
+var _util_cooldown := 4.0
 
 func _init(level: int = 1, arena_id: String = "D01") -> void:
 	difficulty = clampi(level, 0, 2)
@@ -80,6 +105,29 @@ func begin_round(round_index: int) -> void:
 	_side = 1 if round_index % 2 == 1 else -1
 	_burst_start = 0
 	_age = 0.0
+	_obj_route = []
+	_obj_wp = 0
+	_obj_tag = ""
+	_util_cooldown = 4.0
+
+
+func begin_team_round(round_index: int, team: int, seed_offset: int = 0) -> void:
+	var count := DUST2_ROUTES.size() if map_id == "DUST2" else ROUTES.size()
+	route_index = posmod(round_index - 1 + seed_offset, count)
+	_waypoint = 0
+	_bot_team = team
+	_mirror = -1 if team == 0 else 1
+	_dust2_forward = team == 1
+	_target_site = "A" if ((round_index + seed_offset) % 2 == 0) else "B"
+	_contact = 0.0
+	_peek = 0.0
+	_side = 1 if (round_index + seed_offset) % 2 == 1 else -1
+	_burst_start = 0
+	_age = 0.0
+	_obj_route = []
+	_obj_wp = 0
+	_obj_tag = ""
+	_util_cooldown = 5.0 + float(posmod(seed_offset, 4)) * 1.5
 
 # Return an exposed point on the opponent, or Vector3.INF if solid scenery hides both.
 func _exposed_point(actor: Fighter, opponent: Fighter) -> Vector3:
@@ -221,3 +269,181 @@ func _engage(actor: Fighter, cmd: Dictionary, point: Vector3, dt: float) -> Vect
 		cmd.fire = actor.weapon == Fighter.RIFLE
 		cmd.fire_pressed = actor.weapon == Fighter.PISTOL and actor.cooldown <= dt
 	return Vector3.ZERO
+
+
+func _exposed_point_team(actor: Fighter, opponent: Fighter, smoke_check: Callable) -> Vector3:
+	var origin := actor.eye_position()
+	var eye := opponent.eye_position()
+	var chest := opponent.global_position.lerp(eye, 0.72)
+	if _clear_ray(actor, origin, chest) and (not smoke_check.is_valid() or not smoke_check.call(origin, chest)):
+		return chest
+	if _clear_ray(actor, origin, eye) and (not smoke_check.is_valid() or not smoke_check.call(origin, eye)):
+		return eye
+	return Vector3.INF
+
+
+func _set_objective_route(tag: String, route: Array, actor: Fighter) -> void:
+	if _obj_tag == tag and not _obj_route.is_empty():
+		return
+	_obj_tag = tag
+	_obj_route = route
+	# Start from the nearest waypoint along the route so mid-map rotations are seamless.
+	var at2 := Vector2(actor.position.x, actor.position.z)
+	var best_idx := 0
+	var best_d := 1e9
+	for i in route.size():
+		var src: Vector2 = route[i]
+		var w := Dust2.source_to_world(src.x, src.y, 0.0)
+		var d := at2.distance_to(Vector2(w.x, w.z))
+		if d < best_d:
+			best_d = d
+			best_idx = i
+	_obj_wp = best_idx
+
+
+func _follow_objective(actor: Fighter, final_world: Vector3) -> Vector3:
+	var at2 := Vector2(actor.position.x, actor.position.z)
+	if not _obj_route.is_empty() and _obj_wp < _obj_route.size():
+		var src: Vector2 = _obj_route[_obj_wp]
+		var w := Dust2.source_to_world(src.x, src.y, 0.0)
+		var goal2 := Vector2(w.x, w.z)
+		if at2.distance_to(goal2) < 0.85:
+			_obj_wp += 1
+		if _obj_wp < _obj_route.size():
+			src = _obj_route[_obj_wp]
+			w = Dust2.source_to_world(src.x, src.y, 0.0)
+			goal2 = Vector2(w.x, w.z)
+			var dir2 := (goal2 - at2).normalized()
+			return _steer(actor, Vector3(dir2.x, 0.0, dir2.y))
+	var delta := Vector3(final_world.x - actor.position.x, 0.0, final_world.z - actor.position.z)
+	if delta.length() < 0.55:
+		return Vector3.ZERO
+	return _steer(actor, delta.normalized())
+
+
+## Multi-player Team & Dust2 Bomb Mode AI controller (smoke & flash aware).
+func command_team(actor: Fighter, enemies: Array, ctx: Dictionary, delta: float) -> Dictionary:
+	var cmd := {"move": Vector2.ZERO, "yaw": actor.yaw, "pitch": actor.pitch, "weapon": actor.weapon,
+		"walk": false, "crouch": false, "jump": false, "reload": false, "fire": false,
+		"fire_pressed": false, "fire_alt": false, "use": false, "drop_c4": false}
+	_age += delta
+	_util_cooldown = maxf(0.0, _util_cooldown - delta)
+	if map_id == "D01":
+		var at := Vector2(actor.position.x, actor.position.z) * _mirror
+		cmd.crouch = at.x > 9.25 and at.y > -8.55 and at.y < -5.53
+
+	var flashed := bool(ctx.get("flashed", false))
+	var smoke_check: Callable = ctx.get("smoke_check", Callable())
+	var game_mode: String = ctx.get("game_mode", "elim")
+	var bomb: Dictionary = ctx.get("bomb", {})
+	var is_carrier := bool(ctx.get("is_carrier", false))
+	var site_at: String = ctx.get("site_at", "")
+	var bstate: String = bomb.get("state", "none")
+
+	# Scan all living enemies for closest exposed visible threat (respecting walls & smoke!).
+	var best_point := Vector3.INF
+	var best_dist := 1e9
+	var any_exposed := false
+	if not flashed:
+		var facing := Fighter.look_direction(actor.yaw, actor.pitch)
+		for enemy in enemies:
+			if not is_instance_valid(enemy) or not enemy.alive:
+				continue
+			var pt := _exposed_point_team(actor, enemy, smoke_check)
+			if not pt.is_finite():
+				continue
+			any_exposed = true
+			var d := actor.eye_position().distance_to(pt)
+			var in_cone := facing.dot(actor.eye_position().direction_to(pt)) >= VIEW_CONE_COS or d < 9.0
+			if in_cone and d < best_dist:
+				best_dist = d
+				best_point = pt
+
+	var visible := best_point.is_finite()
+	if visible:
+		_contact += delta
+	else:
+		_contact = 0.0
+		_peek = 0.0
+		_burst_start = actor.shots
+
+	# 1. Flashed fallback: cannot aim/fire, gently sidestep backward.
+	if flashed:
+		var evade := -Fighter.look_direction(actor.yaw, 0.0).normalized()
+		var local_e := _steer(actor, evade).rotated(Vector3.UP, -float(cmd.yaw))
+		cmd.move = Vector2(local_e.x, local_e.z)
+		return cmd
+
+	# 2. Dust2 Bomb Mode objective actions (Plant / Defuse) when safe from immediate close threat.
+	if game_mode == "bomb" and map_id == "DUST2":
+		if _bot_team == 0 and is_carrier and bstate == "carried" and not site_at.is_empty():
+			if not visible or best_dist > 14.0:
+				cmd.use = true
+				cmd.move = Vector2.ZERO
+				return cmd
+		if _bot_team == 1 and bstate == "planted":
+			var bpos: Vector3 = bomb.get("pos", Vector3.ZERO)
+			if actor.global_position.distance_to(bpos) <= 1.85 and (not visible or best_dist > 11.0):
+				_point_view(actor, cmd, bpos - actor.eye_position(), delta)
+				cmd.use = true
+				cmd.move = Vector2.ZERO
+				return cmd
+
+	# 3. Combat engagement against closest visible enemy!
+	var wish := Vector3.ZERO
+	if visible and _contact >= float(REACTION[difficulty]):
+		# Occasional tactical smoke/flash throw by Standard/Hard Bots at mid-range!
+		if difficulty >= 1 and _util_cooldown <= 0.0 and best_dist >= 11.0 and best_dist <= 26.0 and not is_carrier:
+			if actor.weapon == Fighter.FLASH or actor.weapon == Fighter.SMOKE:
+				_point_view(actor, cmd, best_point - actor.eye_position(), delta)
+				cmd.fire_pressed = true
+				_util_cooldown = 14.0
+				return cmd
+			elif actor.grenades[0] > 0:
+				cmd.weapon = Fighter.FLASH
+				_util_cooldown = 0.30
+				return cmd
+			elif actor.grenades[1] > 0:
+				cmd.weapon = Fighter.SMOKE
+				_util_cooldown = 0.30
+				return cmd
+		if actor.weapon >= Fighter.KNIFE:
+			cmd.weapon = Fighter.RIFLE
+		wish = _engage(actor, cmd, best_point, delta)
+	else:
+		if actor.weapon >= Fighter.KNIFE:
+			cmd.weapon = Fighter.RIFLE
+		# 4. Objective navigation in Dust2 Bomb Mode vs regular map patrol.
+		if game_mode == "bomb" and map_id == "DUST2":
+			if _bot_team == 0 and bstate == "dropped":
+				var drop_pos: Vector3 = bomb.get("pos", Dust2.SITE_A_ANCHOR)
+				wish = _follow_objective(actor, drop_pos)
+			elif _bot_team == 0 and is_carrier and bstate == "carried":
+				var r := DUST2_T_TO_A if _target_site == "A" else DUST2_T_TO_B
+				var anchor := Dust2.SITE_A_ANCHOR if _target_site == "A" else Dust2.SITE_B_ANCHOR
+				_set_objective_route("T_" + _target_site, r, actor)
+				wish = _follow_objective(actor, anchor)
+			elif bstate == "planted":
+				var psite: String = bomb.get("site", "A")
+				var bpos: Vector3 = bomb.get("pos", Dust2.SITE_A_ANCHOR if psite == "A" else Dust2.SITE_B_ANCHOR)
+				if _bot_team == 1:
+					var r := DUST2_CT_TO_A if psite == "A" else DUST2_CT_TO_B
+					_set_objective_route("CT_RETAKE_" + psite, r, actor)
+					wish = _follow_objective(actor, bpos)
+				else:
+					var r := DUST2_T_TO_A if psite == "A" else DUST2_T_TO_B
+					_set_objective_route("T_DEFEND_" + psite, r, actor)
+					wish = _follow_objective(actor, bpos)
+			else:
+				wish = _route_move(actor, cmd)
+		else:
+			wish = _route_move(actor, cmd)
+		if wish.length_squared() > 0.0:
+			_point_view(actor, cmd, wish, delta)
+		if not any_exposed:
+			cmd.weapon = Fighter.RIFLE
+			cmd.reload = actor.weapon == Fighter.RIFLE and actor.reloading <= 0.0 and actor.rounds[Fighter.RIFLE] <= 12
+
+	var local := wish.rotated(Vector3.UP, -float(cmd.yaw))
+	cmd.move = Vector2(local.x, local.z)
+	return cmd

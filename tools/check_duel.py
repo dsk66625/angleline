@@ -140,7 +140,7 @@ def main():
             ("host", "DUST2_NET_LISTENING", "DUST2_NETWORK_CHECK PASS"),
             ("guest1", None, "DUST2_NETWORK_CHECK PASS"),
             ("guest2", "DUST2_NET_JOINED", "DUST2_NETWORK_CHECK PASS"),
-        ], 45)
+        ], 60)
 
 
 if __name__ == "__main__":

@@ -416,7 +416,97 @@ static func _blade_triangle(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector
 		tool.add_vertex(point)
 
 
+static func build_grenade(mats: Dictionary, is_smoke: bool) -> Node3D:
+	var root := Node3D.new()
+	root.name = "SmokeGrenade" if is_smoke else "Flashbang"
+	var body := {}
+	var body_col := Color("#4e5a47") if is_smoke else Color("#535a61")
+	var band_col := Color("#dce1de") if is_smoke else Color("#58c4e0")
+	var cap_col := STEEL
+	# Cylindrical tactical canister (loft along local Y).
+	var h := 0.072 if is_smoke else 0.064
+	var r := 0.028 if is_smoke else 0.024
+	VmGeo.loft(body, VmGeo.MATTE, body_col, [
+		Vector4(-h, 0.0, r * 0.85, r * 0.85), Vector4(-h + 0.008, 0.0, r, r),
+		Vector4(h - 0.008, 0.0, r, r), Vector4(h, 0.0, r * 0.85, r * 0.85)],
+		Vector3.ZERO, Vector3(-PI * 0.5, 0.0, 0.0), 16)
+	# Identification stripe band above the finger grip so Flash (cyan) vs Smoke (white) reads at a glance.
+	VmGeo.loft(body, VmGeo.MATTE, band_col, [
+		Vector4(0.018, 0.0, r + 0.0014, r + 0.0014),
+		Vector4(0.044, 0.0, r + 0.0014, r + 0.0014)],
+		Vector3.ZERO, Vector3(-PI * 0.5, 0.0, 0.0), 16)
+	# Top fuse collar, safety spoon lever, and gold pull-pin ring.
+	VmGeo.bevel(body, VmGeo.METAL, cap_col, Vector3(0.022, 0.024, 0.022), Vector3(0.0, h + 0.012, 0.0), Vector3.ZERO, 0.003)
+	VmGeo.bevel(body, VmGeo.METAL, Color("#889296"), Vector3(0.010, 0.066, 0.005), Vector3(0.0, h - 0.014, r + 0.005), Vector3(0.08, 0.0, 0.0), 0.0015)
+	VmGeo.torus(body, VmGeo.METAL, Color("#d4b464"), 0.013, 0.0024, Vector3(-0.020, h + 0.014, -0.002), Vector3(0.0, 0.25, 0.0))
+	var mesh := VmGeo.merge(body, mats)
+	mesh.name = "Canister"
+	root.add_child(mesh)
+	# Upright right-hand canister grip (reuses _right_grip convention so forearm exits bottom-right cleanly).
+	var solve := _right_grip(Vector3(0.0, -0.018, 0.0), 0.14, r * 0.96)
+	_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, solve, true, {"thumb": Vector2(0.18, 0.42)}, true)
+	# Left support hand poised cleanly on the lower-left ready to pull the safety ring (never crosses right forearm).
+	var lfinger := Vector3(0.76, 0.34, -0.55).normalized()
+	var lz := -lfinger
+	var lback := Vector3(-0.30, 0.88, 0.36).normalized()
+	var ly := (lback - lz * lback.dot(lz)).normalized()
+	var lx := ly.cross(lz).normalized()
+	var lsolve := {
+		"basis": Basis(lx, ly, lz),
+		"origin": Vector3(-0.185, -0.032, -0.012),
+		"pose": {
+			"index": Vector2(0.32, 0.48),
+			"middle": Vector2(0.42, 0.56),
+			"ring": Vector2(0.52, 0.64),
+			"pinky": Vector2(0.60, 0.72),
+			"thumb": Vector2(0.24, 0.30),
+		},
+		"dip": {"index": 0.30, "middle": 0.38, "ring": 0.46, "pinky": 0.52, "thumb": 0.22},
+	}
+	_hand(mats, root, "HandSupport", VmHands.LEFT, {}, lsolve, true, {}, true)
+	root.set_meta("muzzle", Vector3.ZERO)
+	return root
+
+
+static func build_c4(mats: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	root.name = "C4Pack"
+	var body := {}
+	# Olive-tan demolition charge block + tape bands + keypad screen + blinking red LED.
+	VmGeo.bevel(body, VmGeo.MATTE, Color("#7d745a"), Vector3(0.165, 0.056, 0.108), Vector3.ZERO, Vector3.ZERO, 0.006)
+	for sx: float in [-0.048, 0.048]:
+		VmGeo.bevel(body, VmGeo.MATTE, Color("#303638"), Vector3(0.022, 0.060, 0.112), Vector3(sx, 0.0, 0.0), Vector3.ZERO, 0.002)
+	# Digital keypad housing on top face.
+	VmGeo.bevel(body, VmGeo.MATTE, PARKER, Vector3(0.088, 0.014, 0.074), Vector3(0.0, 0.032, 0.004), Vector3.ZERO, 0.002)
+	VmGeo.bevel(body, VmGeo.MATTE, Color("#9ec493"), Vector3(0.068, 0.004, 0.022), Vector3(0.0, 0.039, -0.016), Vector3.ZERO, 0.001)
+	# Red status LED + keypad grid buttons + booster wire.
+	VmGeo.bevel(body, VmGeo.MATTE, Color("#e83832"), Vector3(0.012, 0.008, 0.012), Vector3(0.032, 0.041, -0.028), Vector3.ZERO, 0.002)
+	for row in 3:
+		for col in 3:
+			VmGeo.bevel(body, VmGeo.MATTE, Color("#566064"), Vector3(0.013, 0.005, 0.010),
+				Vector3(-0.022 + col * 0.022, 0.040, 0.006 + row * 0.014), Vector3.ZERO, 0.001)
+	VmGeo.bevel(body, VmGeo.METAL, Color("#c44634"), Vector3(0.006, 0.006, 0.058), Vector3(-0.060, 0.030, -0.010), Vector3(0.0, 0.25, 0.0), 0.001)
+	var mesh := VmGeo.merge(body, mats)
+	mesh.name = "Pack"
+	root.add_child(mesh)
+	var rsolve := VmHands.wrap_pose(Vector3(0.085, -0.012, 0.015), Vector3(0.0, -0.25, -0.96).normalized(),
+		Vector3(-1, 0, 0), Vector3(0, 1, 0), 0.026, 0.22)
+	_hand(mats, root, "HandFire", VmHands.RIGHT, {}, rsolve, true, {}, true)
+	var lsolve := VmHands.wrap_pose(Vector3(-0.085, -0.012, 0.015), Vector3(0.0, -0.25, -0.96).normalized(),
+		Vector3(1, 0, 0), Vector3(0, 1, 0), 0.026, 0.22)
+	_hand(mats, root, "HandSupport", VmHands.LEFT, {}, lsolve, true, {}, true)
+	root.set_meta("muzzle", Vector3.ZERO)
+	return root
+
+
 static func build_all() -> Array[Node3D]:
 	var mats := materials()
-	var out: Array[Node3D] = [build_pistol(mats, true, true), build_rifle(mats, true, true), build_knife(mats)]
+	var out: Array[Node3D] = [
+		build_pistol(mats, true, true),
+		build_rifle(mats, true, true),
+		build_knife(mats),
+		build_grenade(mats, false),
+		build_grenade(mats, true),
+		build_c4(mats),
+	]
 	return out

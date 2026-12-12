@@ -3,9 +3,13 @@ extends CharacterBody3D
 
 const UNIT := 0.0254
 const RifleRecoil = preload("res://rifle_recoil.gd")
-enum { PISTOL, RIFLE, KNIFE }
+enum { PISTOL, RIFLE, KNIFE, FLASH, SMOKE, C4 }
 enum { HIT_NONE, HIT_BODY, HIT_HEAD, HIT_LEG }
-const RUN_SPEED := [240.0, 215.0, 250.0]
+const RUN_SPEED := [240.0, 215.0, 250.0, 245.0, 245.0, 250.0]
+const GRENADE_CAPACITY := [1, 1] # [flash, smoke]
+const THROW_OVERHAND_SPEED := 19.2
+const THROW_UNDERHAND_SPEED := 8.4
+const THROW_CYCLE := 0.35
 const CAPACITY := [13, 30]
 const FIRE_CYCLE := [0.15, RifleRecoil.CYCLE]
 const RELOAD_DURATION := [1.55, 2.10]
@@ -44,6 +48,8 @@ var pitch := 0.0
 var eye := STAND_EYE
 var weapon: int = RIFLE
 var rounds := PackedInt32Array(CAPACITY)
+var grenades := PackedInt32Array(GRENADE_CAPACITY)
+var has_c4 := false
 var fire_inaccuracy := 0.0
 var accuracy_recovery_shots := 0
 var cooldown := 0.0
@@ -67,6 +73,7 @@ var _avatar_pistol: Node3D
 var _avatar_knife: Node3D
 var _stance := 0.0
 var _fire_held := false
+var _fire_alt_held := false
 var _rifle_recoil := RifleRecoil.new()
 
 func _ready() -> void:
@@ -149,6 +156,7 @@ func hitgroup_at(world_y: float) -> int:
 
 func reset_equipment() -> void:
 	rounds = PackedInt32Array(CAPACITY)
+	grenades = PackedInt32Array(GRENADE_CAPACITY)
 	fire_inaccuracy = 0.0
 	accuracy_recovery_shots = 0
 	cooldown = 0.0
@@ -157,6 +165,7 @@ func reset_equipment() -> void:
 	recoil = Vector2.ZERO
 	_rifle_recoil.reset()
 	_fire_held = false
+	_fire_alt_held = false
 
 func respawn(at: Vector3, facing: float) -> void:
 	global_position = at
@@ -185,7 +194,7 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 	yaw = command.get("yaw", yaw)
 	pitch = command.get("pitch", pitch)
 	var next_weapon: int = command.get("weapon", weapon)
-	if next_weapon != weapon and next_weapon >= PISTOL and next_weapon <= KNIFE:
+	if next_weapon != weapon and _can_equip(next_weapon):
 		if weapon == RIFLE:
 			recoil = Vector2.ZERO
 		weapon = next_weapon
@@ -195,6 +204,9 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		fire_inaccuracy = 0.0
 		accuracy_recovery_shots = 0
 		streak = 0
+	if not _can_equip(weapon):
+		weapon = RIFLE
+		_show_avatar_weapon()
 
 	var direction: Vector2 = command.get("move", Vector2.ZERO)
 	var ducking: bool = command.get("crouch", false)
@@ -211,7 +223,7 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 
 	var previous_cooldown := cooldown
 	cooldown = maxf(cooldown - dt, -dt)
-	if weapon != KNIFE:
+	if weapon == PISTOL or weapon == RIFLE:
 		_recover_accuracy(dt)
 	_rifle_recoil.advance(dt)
 	if weapon == RIFLE:
@@ -220,6 +232,9 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		recoil = recoil.move_toward(Vector2.ZERO, dt * (18.0 if streak > 0 else 25.0))
 	var held: bool = command.get("fire", false)
 	var pressed: bool = command.get("fire_pressed", false)
+	var alt_held: bool = command.get("fire_alt", false)
+	var alt_pressed: bool = alt_held and not _fire_alt_held
+	_fire_alt_held = alt_held
 	var continued_fire := held and _fire_held
 	var wants_attack := pressed or (held and (weapon != PISTOL or not _fire_held))
 	_fire_held = held
@@ -232,6 +247,29 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		_swing_avatar_knife()
 		return {"origin": eye_position(), "direction": look_direction(yaw, pitch),
 			"weapon": KNIFE, "range": KNIFE_REACH, "shots": shots}
+	if weapon == FLASH or weapon == SMOKE:
+		var g_idx := 0 if weapon == FLASH else 1
+		var do_overhand := (pressed or (held and not continued_fire))
+		var do_underhand := alt_pressed
+		if (not do_overhand and not do_underhand) or cooldown > 0.00001 or grenades[g_idx] <= 0:
+			return {}
+		grenades[g_idx] -= 1
+		cooldown = THROW_CYCLE
+		shots += 1
+		last_fire = 0.0
+		var underhand := do_underhand and not do_overhand
+		var speed := THROW_UNDERHAND_SPEED if underhand else THROW_OVERHAND_SPEED
+		var lift := 0.10 if underhand else 0.17
+		var throw_dir := look_direction(yaw, clampf(pitch + lift, deg_to_rad(-85.0), deg_to_rad(85.0)))
+		var throw_origin := eye_position() + throw_dir * 0.36
+		var throw_vel := throw_dir * speed + velocity * 0.35
+		var thrown_weapon := weapon
+		weapon = RIFLE
+		_show_avatar_weapon()
+		return {"throw": g_idx, "weapon": thrown_weapon, "origin": throw_origin,
+			"velocity": throw_vel, "underhand": underhand, "shots": shots}
+	if weapon == C4:
+		return {}
 
 	if reloading > 0.0:
 		reloading = maxf(0.0, reloading - dt)
@@ -375,9 +413,21 @@ static func ground_friction_step(speed: float, dt: float) -> float:
 	var reference_retained := 1.0 - FRICTION / GROUND_REFERENCE_HZ
 	return (1.0 - pow(reference_retained, dt * GROUND_REFERENCE_HZ)) / FRICTION
 
+func _can_equip(slot: int) -> bool:
+	if slot >= PISTOL and slot <= KNIFE:
+		return true
+	if slot == FLASH:
+		return grenades[0] > 0
+	if slot == SMOKE:
+		return grenades[1] > 0
+	if slot == C4:
+		return has_c4
+	return false
+
+
 func spread_degrees() -> float:
 	var run_speed := float(RUN_SPEED[weapon]) * UNIT
-	if weapon == KNIFE or (grounded and accuracy_speed <= run_speed * ACCURATE_SPEED_RATIO + SPEED_ROUNDOFF):
+	if weapon >= KNIFE or (grounded and accuracy_speed <= run_speed * ACCURATE_SPEED_RATIO + SPEED_ROUNDOFF):
 		return 0.0
 	var ratio := accuracy_speed / run_speed
 	var excess_speed := maxf(ratio - ACCURATE_SPEED_RATIO, 0.0)
@@ -393,13 +443,16 @@ func spread_degrees() -> float:
 func state() -> Dictionary:
 	return {"position": global_position, "velocity": velocity, "yaw": yaw, "pitch": pitch,
 		"stance": _stance, "grounded": grounded, "weapon": weapon, "rounds": rounds.duplicate(),
+		"grenades": grenades.duplicate(), "has_c4": has_c4,
 		"fire_inaccuracy": fire_inaccuracy, "accuracy_recovery_shots": accuracy_recovery_shots,
 		"cooldown": cooldown, "reloading": reloading, "streak": streak,
-		"shots": shots, "recoil": recoil, "rifle_recoil": _rifle_recoil.state(), "fire_held": _fire_held}
+		"shots": shots, "recoil": recoil, "rifle_recoil": _rifle_recoil.state(),
+		"fire_held": _fire_held, "fire_alt_held": _fire_alt_held}
 
 func proxy_state() -> Array:
 	return [global_position, yaw, pitch, _stance, weapon, shots, alive, team,
-		rounds[weapon] if weapon != KNIFE else 0, reloading > 0.0]
+		rounds[weapon] if (weapon == PISTOL or weapon == RIFLE) else 0, reloading > 0.0,
+		grenades[0], grenades[1], has_c4]
 
 func restore_proxy(data: Array) -> void:
 	if data.size() < 8:
@@ -413,9 +466,13 @@ func restore_proxy(data: Array) -> void:
 	shots = data[5]
 	set_alive(bool(data[6]))
 	team = int(data[7])
-	if data.size() >= 10 and weapon != KNIFE:
+	if data.size() >= 10 and (weapon == PISTOL or weapon == RIFLE):
 		rounds[weapon] = int(data[8])
 		reloading = 1.0 if bool(data[9]) else 0.0
+	if data.size() >= 13:
+		grenades[0] = int(data[10])
+		grenades[1] = int(data[11])
+		has_c4 = bool(data[12])
 	_apply_stance()
 	_show_avatar_weapon()
 	if alive and weapon == KNIFE and shots > old_shots:
@@ -431,6 +488,9 @@ func restore(data: Dictionary) -> void:
 	grounded = data["grounded"]
 	weapon = data["weapon"]
 	rounds = data["rounds"].duplicate()
+	if data.has("grenades"):
+		grenades = PackedInt32Array(data["grenades"])
+	has_c4 = bool(data.get("has_c4", has_c4))
 	fire_inaccuracy = data.get("fire_inaccuracy", 0.0)
 	accuracy_recovery_shots = data.get("accuracy_recovery_shots", data["streak"])
 	cooldown = data["cooldown"]
@@ -440,6 +500,7 @@ func restore(data: Dictionary) -> void:
 	recoil = data["recoil"]
 	_rifle_recoil.restore(data.get("rifle_recoil", {}), recoil if weapon == RIFLE else Vector2.ZERO)
 	_fire_held = data["fire_held"]
+	_fire_alt_held = bool(data.get("fire_alt_held", false))
 	accuracy_speed = Vector2(velocity.x, velocity.z).length()
 	_apply_stance()
 	_show_avatar_weapon()

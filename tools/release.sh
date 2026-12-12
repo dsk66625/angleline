@@ -104,6 +104,7 @@ shared_gates() {
   queue_gate "${prefix}duel-geometry" '^DUEL_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}duel_check.gd"
   queue_gate "${prefix}dust2-geometry" '^DUST2_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}dust2_check.gd"
   queue_gate "${prefix}dust2-gameplay" '^DUST2_GAMEPLAY_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}dust2_gameplay_check.gd"
+  queue_gate "${prefix}utility-bomb" '^UTILITY_BOMB_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}utility_bomb_check.gd"
   queue_gate "${prefix}fov" '^FOV_CHECK errors=0[[:space:]]*$' "$@" --resolution 2560x1440 --script "${driver}fov_check.gd"
   queue_gate "${prefix}weapon" '^WEAPON_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}weapon_check.gd"
   queue_gate "${prefix}kz" '^KZ_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}kz_check.gd"
