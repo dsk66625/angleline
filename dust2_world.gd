@@ -643,9 +643,9 @@ func _mid_and_catwalk() -> void:
 	_slab(-205, 520, 1335, 1565, -32, 0, "cobble", true)
 
 	# MID DOORS (Y = 1710, X: -600..-320, floor Z = -120).
-	# Angled double wooden doors leaving the classic narrow sniper peek gap around X = -458!
-	_rot_slab(-536, 1710, -120, 130, 12, 148, -14.0, "wood_door", true)
-	_rot_slab(-380, 1710, -120, 126, 12, 148, 16.0, "wood_door", true)
+	# Angled double wooden doors: classic narrow sniper view from Suicide AND ~55 u walkable gap (hull=32 u)!
+	_rot_slab(-542, 1705, -120, 122, 12, 148, -12.0, "wood_door", true)
+	_rot_slab(-376, 1732, -120, 122, 12, 148, 32.0, "wood_door", true)
 	# Sandstone archway lintel over Mid Doors (clear height 148 u above -120 -> Z=+28).
 	_slab(-610, -310, 1685, 1735, 28, 220, "sandstone", true)
 	_slab(-615, -305, 1680, 1740, 214, 226, "stone_trim", false)
