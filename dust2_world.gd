@@ -16,12 +16,13 @@ extends TrialWorld
 ##     Long A / Top Mid / Catwalk / B Floor (0..+10), B Back Plat (+36),
 ##     Upper B Tunnels (+40), Pit Plat (+56), A Short / A Site (+96),
 ##     T Spawn / T Plat (+120..+124), Goose (+128), B Window sill (+122).
-##   - Modern CS2 Dust2 features: T-Spawn Mid-blocking wall, counter-angled Mid
-##     Doors with central sniper gap, Xbox crouch-jump to Catwalk, July 2024
-##     CT-to-Short solo self-boost crates, high B Window with interior crates
-##     and exterior CT-Mid scaffolding ramp, Upper B Tunnels skylight hole,
-##     curved Upper->Lower Tunnel stairs, Short Stairs + Ninja Cubby, and
-##     Moroccan desert sandstone arches, awnings, vehicles & skyline silhouettes.
+##   - Modern CS2 Dust2 features: T-Spawn Suicide drop + hanging Mid-blocker
+##     archway wall, full-height A Short west facade blocking B Doors sightlines,
+##     counter-angled Mid Doors with central sniper gap, Xbox crouch-jump to
+##     Catwalk, July 2024 CT-to-Short solo self-boost crates, open-top B Window
+##     with interior crates and exterior CT-Mid scaffolding ramp, Upper B Tunnels
+##     skylight hole, curved Upper->Lower Tunnel stairs, Short Stairs + Ninja
+##     Cubby, and Moroccan desert sandstone arches, awnings, vehicles & skyline.
 
 const MAP_ID := "DUST2"
 const MAP_NAME := "Dust2"
@@ -507,10 +508,10 @@ func _wall_ring(poly: Array[Vector2], outward_left: bool, z0: float, z1: float, 
 		if seg_split > z0 + 60.0:
 			_wall_seg(p0, p1, n_cur, ext0, ext1, thick, z0, seg_split, lower_finish, true)
 			_wall_seg(p0, p1, n_cur, ext0, ext1, thick, seg_split, top_z, upper_finish, true)
-			# Carved limestone belt course & parapet coping (shifted cleanly outward 3 u -> zero coplanar Z-fighting!).
+			# Carved limestone belt course & parapet coping (shifted outward 3 u & inset 2.5 u -> zero corner Z-fighting!).
 			if seg_len >= 90.0:
-				var q0_t := p0 - n_cur * 3.0
-				var q1_t := p1 - n_cur * 3.0
+				var q0_t := p0 - n_cur * 3.0 + e_cur * 2.5
+				var q1_t := p1 - n_cur * 3.0 - e_cur * 2.5
 				_wall_seg(q0_t, q1_t, n_cur, 0.0, 0.0, thick + 6.0, seg_split - 5.0, seg_split + 4.0, "stone_trim", false)
 				_wall_seg(q0_t, q1_t, n_cur, 0.0, 0.0, thick + 7.0, top_z - 9.0, top_z + 5.0, "stone_trim", false)
 		else:
@@ -767,23 +768,29 @@ func _walls_and_roofs() -> void:
 	_wall_ring(POLY_ISLAND_MID_CT, false, -220.0, 375.0, 12.0, "sandstone", "plaster_warm", true)
 	_cap_island_roof(POLY_ISLAND_MID_CT, 375.0)
 
-	# Solid pillar between B Doors and B Window (exact 51.7 u width!).
-	_slab(-1345.2, -1293.5, 2296.3, 2649.4, -40.0, 200.0, "sandstone", true)
-	_slab(-1345.2, -1293.5, 2296.3, 2649.4, 200.0, 345.0, "plaster", true)
-	_slab(-1349.0, -1289.5, 2292.0, 2653.0, 196.0, 204.0, "stone_trim", false)
-	_slab(-1349.0, -1289.5, 2292.0, 2653.0, 338.0, 350.0, "stone_trim", false)
+	# Solid pillar between B Doors and open-top B Window (exact 51.7 u width, authentic CS2 height +272 u).
+	# Upper plaster + trim extends seamlessly across B Doors (Y=2110.4..2649.4) for one continuous Moroccan facade!
+	_slab(-1345.2, -1293.5, 2296.3, 2649.4, -40.0, 190.0, "sandstone", true)
+	_slab(-1345.2, -1293.5, 2110.4, 2649.4, 190.0, 272.0, "plaster", true)
+	_slab(-1349.0, -1289.5, 2110.4, 2649.4, 186.0, 194.0, "stone_trim", false)
+	_slab(-1349.0, -1289.5, 2110.4, 2649.4, 264.0, 276.0, "stone_trim", false)
 
 
 # =============================================================================
-# 2. T SPAWN, T PLAT, CS2 MID-BLOCKING WALL & SUICIDE
+# 2. T SPAWN, T PLAT, SUICIDE DROP & CS2 HANGING MID-BLOCKER WALL
 # =============================================================================
 func _t_spawn_and_suicide() -> void:
-	# T Spawn west flat terrace (Z = +120 u, solid down to -40 u -> zero hollow underside!).
-	_slab(-2230, -530, -1190, -624, -40, 120, "sand_floor", true)
-	# T Spawn east slope down from Z = +120 u (X=-530) smoothly to Z = +4 u (X=+140).
-	_ramp_x(-530, 140, -1190, -624, 120, 4, "sand_floor", true, true, 160.0)
-	# T Spawn far-east apron (Z = +4 u, meets Outside Long seamlessly).
-	_slab(140, 470, -1190, -624, -40, 4, "sand_floor", true)
+	# T Spawn west & center high terrace (Z = +120 u across full Suicide drop lip, solid down to -40 u).
+	_slab(-2230, -340, -1190, -624, -40, 120, "sand_floor", true)
+	# Crisp sandstone retaining face & flush stone curb along the open Suicide drop lip (Y = -624..-618).
+	_slab(-511, -340, -624, -620, -40, 114, "sandstone", true)
+	_slab(-511, -340, -624, -618, 114, 120, "stone_trim", true)
+	# T Spawn east slope down from Z = +120 u (X=-340) smoothly to Z = +2 u (X=+140), flush with Outside Long.
+	_ramp_x(-340, 140, -1190, -624, 120, 2, "sand_floor", true, true, 160.0)
+	_ramp_x(-340, 140, -624, -620, 117, 0, "sandstone", false, true, 125.0)
+	# T Spawn far-east apron & SE Outside Long floor (flat Z = +2 u, 100% flush with Outside Long!).
+	_slab(140, 470, -1190, -624, -40, 2, "sand_floor", true)
+	_slab(92, 470, -624, -445, -40, 2, "sand_floor", true)
 
 	# T Plat (north-west of T Spawn, Z = +124 u with smooth 4 u transition from T Spawn +120 u).
 	_ramp_y(-2230, -955, -664, -624, 120, 124, "cobble", true, true, 48.0)
@@ -795,17 +802,23 @@ func _t_spawn_and_suicide() -> void:
 	_slab(-1776, -1748, -624, -131, 124, 170, "stone_trim", true)
 	_slab(-1776, -1409, -158, -131, -40, 170, "stone_trim", true)
 
-	# MODERN CS2 T-SPAWN MID-BLOCKING WALL (exact L218: X=-518..-3, Y=-624..-592).
-	# Solid from subfloor (-40 u) to +268 u: completely blocks T-Spawn -> Mid Doors sightline!
-	_slab(-518, -3, -624, -592, -40, 268, "sandstone", true)
-	_slab(-522, 1, -628, -588, 262, 274, "stone_trim", false)
+	# Suicide alley & south connector extended flush south to Y = -624 so Ts drop cleanly from T Spawn (+120 -> +8 u)!
+	_slab(-520, -290, -624, 230, -40, 8, "sand_floor", true)
+	_slab(-360, 0, -624, -445, -40, 8, "sand_floor", true)
+	_ramp_x(0, 92, -624, -445, 8, 2, "sand_floor", true, true, 48.0)
 
-	# South connector & Suicide alley (flat +8 u in Suicide; smooth ramp from east apron +4 -> +8 ends flush at Y=-592!).
-	_slab(-520, -290, -592, 230, -40, 8, "sand_floor", true)
-	_slab(-360, 140, -592, -445, -40, 8, "sand_floor", true)
-	_ramp_y(-3, 465, -632, -592, 4, 8, "sand_floor", true, true, 48.0)
-	_ramp_y(140, 465, -592, -445, 8, 2, "sand_floor", true, true, 48.0)
-	_ramp_x(100, 140, -592, -445, 8, 5, "sand_floor", true, true, 48.0)
+	# MODERN CS2 HANGING SUICIDE MID-BLOCKER WALL (bridges Suicide side walls at Y=-384..-240, bottom Z=+90 u).
+	# Blocks ALL standing/crouched sightlines from T Spawn (+120 u) to Mid Doors, while leaving 234 u open drop pit
+	# south of it and 82 u standing headroom (Z=+8..+90 u) so Ts drop into Suicide and immediately see Mid Doors!
+	_slab(-511, -368, -384, -240, 90, 210, "sandstone", true)
+	_slab(-511, -368, -384, -240, 210, 380, "plaster_warm", true)
+	_slab(-510, -369, -388, -236, 90, 102, "stone_trim", false)
+	_slab(-510, -369, -388, -236, 206, 215, "stone_trim", false)
+	_slab(-510, -369, -388, -236, 372, 386, "stone_trim", false)
+	_rot_slab(-439, -386, 252, 44, 4, 62, 0.0, "window_dark", false)
+	_rot_slab(-439, -386, 247, 52, 7, 6, 0.0, "stone_trim", false)
+	_rot_slab(-439, -386, 314, 52, 7, 6, 0.0, "wood_beam", false)
+	_slab(-454, -424, -330, -294, 88, 91, "lamp", false)
 
 	# Iconic T Spawn & T Plat props (exact SVG positions L100..L105, L125, L180, L205).
 	_crate(-2040, -1851, -948, -860, 120, 172, "crate_wood")
@@ -815,12 +828,12 @@ func _t_spawn_and_suicide() -> void:
 	_crate(-1625, -1555, -260, -195, 124, 162, "crate_olive")
 	_barrel_prop(-1510, -220, 124, "barrel_red")
 	_crate(-549, -417, -1080, -1027, 120, 164, "crate_wood")
-	_barrel_prop(364, -622, 6, "barrel_blue")
+	_barrel_prop(364, -622, 2, "barrel_blue")
 	# Suicide west-wall cover crates (strictly west of X=-448 so Suicide->Mid Doors X=-417 is open!).
 	_crate(-510, -455, -185, -75, 8, 56, "crate_wood")
 	_crate(-510, -468, -140, -85, 56, 94, "crate_olive")
-	_decal_sign("A  LONG  ->", 240, -602, 215, 0.008, Color("#613a20"), 0.0)
-	_decal_sign("<-  B  TUNNELS", -1250, -636, 225, 0.008, Color("#613a20"), 0.0)
+	_decal_sign("A  LONG  ->", -181, -454.5, 140, 0.008, Color("#613a20"), 0.0)
+	_decal_sign("<-  B  TUNNELS", -735, -645.0, 142, 0.008, Color("#613a20"), 0.0)
 
 
 # =============================================================================
@@ -950,15 +963,16 @@ func _b_site() -> void:
 
 	# B DOORS (exact SVG L230, L231: Y=2110..2296, counter-angled leaves + smooth threshold!).
 	_ramp_x(-1365, -1285, 2110, 2296, 4, 10, "cobble", true, true, 24.0)
-	_arch_y(-1345.2, -1293.5, 2110.4, 2296.3, 150, 345)
+	_slab(-1345.2, -1293.5, 2110.4, 2296.3, 150.0, 190.0, "sandstone", true)
+	_slab(-1348.5, -1290.2, 2110.4, 2296.3, 150.0, 160.0, "stone_trim", false)
 	_door_leaf(-1323.0, 2296.0, -1361.0, 2216.0, 4.0, 144.0)
 	_door_leaf(-1322.0, 2109.0, -1280.0, 2195.0, 4.0, 144.0)
 
-	# HIGH B WINDOW (exact CS2: Y=2649..2714, sill=+122 u, lintel=+186 u -> 64 u crouch-jump opening!).
-	_slab(-1348, -1291, 2648, 2716, -20, 122, "stone_trim", true)
-	_slab(-1348, -1291, 2648, 2716, 186, 345, "sandstone", true)
-	# Inside B Site stepped window crates (L201, L202: +10 -> +66 -> +84 -> crouch-jump into +122 sill!).
-	_crate(-1486, -1405, 2586, 2656, 10, 66, "crate_wood")
+	# OPEN-TOP B WINDOW (exact CS2 U-shaped wall breach: Y=2649..2714, sill=+122 u, completely open sky above!).
+	_slab(-1345.2, -1293.5, 2649.4, 2714.3, -20.0, 114.0, "sandstone", true)
+	_slab(-1347.5, -1291.2, 2649.4, 2714.3, 114.0, 122.0, "stone_trim", true)
+	# Inside B Site stepped window crates (L201, L202: +10 -> +58 -> +82 -> standing jump onto +122 sill!).
+	_crate(-1486, -1395, 2586, 2666, 10, 58, "crate_wood")
 	_crate(-1425, -1345, 2645, 2714, 10, 82, "crate_olive")
 	# Outside B Window CT-Mid wooden scaffolding deck (+82 u) + smooth wooden ramp (+10 -> +82 u)!
 	_slab(-1294, -1105, 2580, 2715, 70, 82, "crate_wood", true)
@@ -1069,8 +1083,17 @@ func _ct_spawn_and_short() -> void:
 	_slab(385, 527, 1770, 2416, 68, 96, "cobble", true)
 	_slab(254, 385, 1815, 2416, 68, 96, "cobble", true)
 	_slab(254, 527, 2416, 2786, 68, 96, "cobble", true)
-	# West stone parapet along A Short overpass overlooking CT Spawn (Z = +96..+146 u).
-	_slab(258, 280, 2038, 2565, 96, 146, "stone_trim", true)
+	# Full-height solid Moroccan west wall along A Short Overpass (Z = +96..+385 u, CT Spawn open beneath -120..+68 u!).
+	# Completely blocks ALL A Short / A Site / Goose sightlines toward CT Mid and B Doors (authentic CS2 Dust2!).
+	_slab(251, 260, 2038, 2565, 66, 99, "stone_trim", false)
+	_slab(256, 282, 2036, 2566, 96, 224, "sandstone", true)
+	_slab(256, 282, 2036, 2566, 224, 385, "plaster", true)
+	_slab(253, 285, 2040, 2562, 219, 228, "stone_trim", false)
+	_slab(253, 285, 2040, 2562, 376, 390, "stone_trim", false)
+	for wy: float in [2195.0, 2405.0]:
+		_rot_slab(254.0, wy, 252.0, 42.0, 4.0, 62.0, 90.0, "window_dark", false)
+		_rot_slab(254.0, wy, 247.0, 50.0, 7.0, 6.0, 90.0, "stone_trim", false)
+		_rot_slab(254.0, wy, 314.0, 50.0, 7.0, 6.0, 90.0, "wood_beam", false)
 	# Short corner crate near top of Short Stairs (exact SVG L138).
 	_crate(428, 508, 1961, 2036, 96, 152, "crate_wood")
 
