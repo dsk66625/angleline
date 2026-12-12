@@ -255,3 +255,14 @@ func _check_movement() -> void:
 	var ptlong := _source_pos()
 	_expect(actor.grounded and absf(ptlong.z - 0.0) < 5.0 and ptlong.x > 260.0, "T Spawn east ramp to Outside Long failed: %s" % ptlong)
 	print("DUST2 t-plat->out-tun y=", snappedf(ptun.y, 0.1), " t-spawn->out-long x=", snappedf(ptlong.x, 0.1))
+
+	# 11. MID DOORS & B DOORS smooth player walk-through!
+	await _spawn_actor(-456, 1580, -120, 0.0)
+	await _run_ticks(190, fwd)
+	var pmd := _source_pos()
+	_expect(actor.grounded and pmd.y > 1800.0, "Mid Doors walk-through failed: %s" % pmd)
+	await _spawn_actor(-1220, 2215, -14, PI * 0.5) # West through B Doors into B Site
+	await _run_ticks(190, fwd)
+	var pbd := _source_pos()
+	_expect(actor.grounded and pbd.x < -1420.0, "B Doors walk-through failed: %s" % pbd)
+	print("DUST2 mid-doors y=", snappedf(pmd.y, 0.1), " b-doors x=", snappedf(pbd.x, 0.1))
