@@ -22,22 +22,28 @@ const ROUTES := [
 ]
 # Dust2 waypoints in Source (X, Y) HU starting at CT Spawn -> T Spawn; reversed for return patrol.
 const DUST2_ROUTES := [
-	# Mid direct: CT Spawn -> CT Mid -> Mid Doors -> Lower Mid -> Top Mid -> Suicide -> East T Ramp -> T Spawn.
-	[Vector2(-40, 2380), Vector2(-456, 2320), Vector2(-456, 1860), Vector2(-456, 1560),
-		Vector2(-430, 1180), Vector2(-430, 520), Vector2(-435, -480), Vector2(340, -500),
-		Vector2(340, -780), Vector2(-650, -780)],
-	# Lower & Upper B Tunnels: CT Spawn -> Mid Doors -> Lower Tunnels -> L-Stairs -> Upper Tunnels -> T Plat -> T Spawn.
-	[Vector2(-40, 2380), Vector2(-456, 2320), Vector2(-456, 1860), Vector2(-456, 1485),
-		Vector2(-1065, 1485), Vector2(-1060, 1105), Vector2(-1660, 1105), Vector2(-1660, 520),
-		Vector2(-1900, 120), Vector2(-1900, -520), Vector2(-1200, -780), Vector2(-650, -780)],
+	# Mid direct: CT Spawn -> CT Mid -> Mid Doors -> Lower Mid -> Top Mid -> Suicide -> East T Slope -> T Spawn.
+	[Vector2(140, 2150), Vector2(-240, 2150), Vector2(-416, 2150), Vector2(-416, 1740),
+		Vector2(-416, 1500), Vector2(-416, 1180), Vector2(-416, 560), Vector2(-416, -490),
+		Vector2(220, -520), Vector2(220, -806), Vector2(-696, -806)],
+	# Lower & Upper B Tunnels: CT Spawn -> Mid Doors -> Lower Tunnels -> Curved Stairs -> Upper Tunnels -> T Plat -> T Spawn.
+	[Vector2(140, 2150), Vector2(-240, 2150), Vector2(-416, 2150), Vector2(-416, 1740),
+		Vector2(-416, 1440), Vector2(-1082, 1440), Vector2(-1082, 1105), Vector2(-1660, 1105),
+		Vector2(-1660, 420), Vector2(-1920, 120), Vector2(-1920, -580), Vector2(-1200, -806), Vector2(-696, -806)],
 	# B Site rotation: CT Spawn -> CT Mid -> B Doors -> B Site -> Upper Tunnels -> Outside Tunnels -> T Plat -> T Spawn.
-	[Vector2(-40, 2380), Vector2(-456, 2320), Vector2(-950, 2215), Vector2(-1240, 2215),
-		Vector2(-1520, 2215), Vector2(-1980, 2100), Vector2(-1980, 1400), Vector2(-1660, 1140),
-		Vector2(-1660, 520), Vector2(-1900, 120), Vector2(-1900, -520), Vector2(-1200, -780), Vector2(-650, -780)],
+	[Vector2(140, 2150), Vector2(-240, 2150), Vector2(-416, 2150), Vector2(-950, 2220),
+		Vector2(-1220, 2220), Vector2(-1460, 2200), Vector2(-1980, 2100), Vector2(-1980, 1340),
+		Vector2(-1660, 1120), Vector2(-1660, 420), Vector2(-1920, 120), Vector2(-1920, -580),
+		Vector2(-1200, -806), Vector2(-696, -806)],
 	# Long A push: CT Spawn -> Elevator Ramp -> Long Cross -> Long A -> Long Corner -> Long Doors -> Outside Long -> T Spawn.
-	[Vector2(460, 2220), Vector2(1150, 2220), Vector2(1420, 2200), Vector2(1420, 1020),
-		Vector2(640, 940), Vector2(640, 560), Vector2(640, 200), Vector2(340, -320),
-		Vector2(340, -780), Vector2(-650, -780)],
+	[Vector2(460, 2200), Vector2(1120, 2200), Vector2(1430, 2180), Vector2(1430, 1020),
+		Vector2(640, 920), Vector2(640, 520), Vector2(640, 180), Vector2(300, -280),
+		Vector2(220, -806), Vector2(-696, -806)],
+	# A Site & Short rotation: CT Spawn -> A Ramp -> Goose -> A Site -> A Short -> Short Stairs -> Catwalk -> Top Mid -> T Spawn.
+	[Vector2(460, 2200), Vector2(1120, 2200), Vector2(1430, 2200), Vector2(1430, 2940),
+		Vector2(1140, 2940), Vector2(1140, 2660), Vector2(420, 2660), Vector2(320, 2380),
+		Vector2(320, 1900), Vector2(320, 1500), Vector2(-180, 1460), Vector2(-180, 580),
+		Vector2(-360, 420), Vector2(-416, -490), Vector2(220, -520), Vector2(220, -806), Vector2(-696, -806)],
 ]
 const REACTION := [0.34, 0.20, 0.11]
 const TURN_DEGREES := [120.0, 210.0, 340.0]

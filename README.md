@@ -1,10 +1,10 @@
 # 角线 · Angleline
 
-《角线》是一款 Godot 制作的 Windows 第一人称游戏。v0.14.0 提供离线靶场、CS2 最新版 1:1 比例复刻的 Dust2 自由跑图，以及 D/01「折廊」与 Dust2 的单人 AI 陪练和双人局域网抢五回合赛。
+《角线》是一款 Godot 制作的 Windows 第一人称游戏。v0.14.1 提供离线靶场、CS2 最新版 1:1 比例复刻的 Dust2 自由跑图，以及 D/01「折廊」与 Dust2 的单人 AI 陪练和双人局域网抢五回合赛。
 
 ## 运行
 
-解压 Windows x64 试玩包，运行 `Angleline.exe`。按 Esc 打开设置，可在「常规设置」切换靶场或 Dust2 自由跑图（8 个报点支持 `F3` 顺序传送与 `F2` 复位），也可在「对战与陪练」选择 D/01 折廊或 Dust2 进行单人 AI 陪练或局域网 1v1。设置中的「游戏更新」可检查已公开发布的版本。[GitHub Releases](https://github.com/dsk66625/angleline/releases/latest)
+解压 Windows x64 试玩包，运行 `Angleline.exe`。按 Esc 打开设置，可在「常规设置」切换靶场或 Dust2 自由跑图（10 个报点支持 `F3` 顺序传送与 `F2` 复位），也可在「对战与陪练」选择 D/01 折廊或 Dust2 进行单人 AI 陪练或局域网 1v1。设置中的「游戏更新」可检查已公开发布的版本。[GitHub Releases](https://github.com/dsk66625/angleline/releases/latest)
 
 使用 Godot 4.6.1 打开仓库根目录的 `project.godot`，按 F6 可运行打开的场景，按 F5 可启动完整游戏。Windows 导出使用仓库内的「Windows Desktop」预设和对应版本的 Godot 导出模板。
 

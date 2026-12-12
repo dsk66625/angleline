@@ -110,9 +110,9 @@ func _check_bot_match() -> void:
 		game._physics_process(DT)
 	_expect(game.duel.phase == "live", "Dust2 bot round did not enter live phase")
 
-	# Stage clean headshot KO against Dust2 Bot at Mid and verify scoring & killfeed.
-	game.local_player.respawn(Dust2.source_to_world(-430, 1220, -120) + Vector3.UP * 0.04, 0.0)
-	game.remote_player.respawn(Dust2.source_to_world(-430, 1460, -120) + Vector3.UP * 0.04, PI)
+	# Stage clean headshot KO against Dust2 Bot in flat Lower Mid and verify scoring & killfeed.
+	game.local_player.respawn(Dust2.source_to_world(-416, 1340, -120) + Vector3.UP * 0.04, 0.0)
+	game.remote_player.respawn(Dust2.source_to_world(-416, 1520, -120) + Vector3.UP * 0.04, PI)
 	for _i in 32:
 		await physics_frame
 		game.local_player.step({}, DT)
@@ -151,8 +151,8 @@ func _check_bot_patrols() -> void:
 		game.bot.begin_round(route + 1)
 		var reached_t := false
 		var ticks := 0
-		# Dust2 CT->T patrol is ~110-140 m (~26-34 s at 215 u/s = 5.46 m/s); allow 45 s budget.
-		while ticks < 128 * 45:
+		# Dust2 CT->T patrol (including A Site/Short full loop) takes ~25-43 s at 215 u/s; allow 55 s budget.
+		while ticks < 128 * 55:
 			await physics_frame
 			actor.step(game.bot.command(actor, game.local_player, DT), DT)
 			ticks += 1
