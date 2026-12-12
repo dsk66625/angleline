@@ -14,6 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / ".toolchain/Godot_v4.6.1-stable_win64_console.exe"
 DRIVER = ROOT / "duel_network_check.gd"
+DUST2_DRIVER = ROOT / "dust2_network_check.gd"
 
 
 def read_log(path):
@@ -124,6 +125,19 @@ def main():
             ("guest", "DUEL_JOINED", "DUEL_NETWORK_CHECK PASS"),
             ("extra", None, "DUEL_CAPACITY_CHECK PASS"),
         ], 75)
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock2:
+            sock2.bind(("127.0.0.1", 0))
+            port2 = sock2.getsockname()[1]
+
+        def dust2_command(role):
+            return [str(ENGINE), "--headless", *project, "--script", str(DUST2_DRIVER),
+                    "--", f"--role={role}", f"--port={port2}"]
+
+        run_clients(output / "dust2-match", dust2_command, [
+            ("host", "DUST2_NET_LISTENING", "DUST2_NETWORK_CHECK PASS"),
+            ("guest", "DUST2_NET_JOINED", "DUST2_NETWORK_CHECK PASS"),
+        ], 30)
 
 
 if __name__ == "__main__":

@@ -108,6 +108,14 @@ func _make_sky() -> Sky:
 func _lighting() -> void:
 	if shared_sky == null:
 		shared_sky = _make_sky()
+	else:
+		var sky_material := shared_sky.sky_material as ProceduralSkyMaterial
+		if sky_material != null:
+			sky_material.sky_top_color = Color("#6f96a6")
+			sky_material.sky_horizon_color = Color("#dfe3d4")
+			sky_material.ground_horizon_color = sky_material.sky_horizon_color
+			sky_material.ground_bottom_color = Color("#7b8581")
+			sky_material.sun_angle_max = 6.0
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = shared_sky

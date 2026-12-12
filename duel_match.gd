@@ -13,6 +13,7 @@ const FREEZE_TICKS := 192
 const INTERMISSION_TICKS := 256
 
 var phase := "offline"
+var map_id := "D01"
 var epoch := 0
 var round_number := 0
 var score := [0, 0]
@@ -27,13 +28,15 @@ static func damage_for(weapon: int, hitgroup: int) -> int:
 		return 0
 	return DAMAGE_BY_GROUP[hitgroup][weapon]
 
-func begin() -> void:
+func begin(next_map_id: String = "D01") -> void:
+	map_id = next_map_id if next_map_id in ["D01", "DUST2"] else "D01"
 	score.fill(0)
 	round_number = 0
 	_begin_round()
 
 func close() -> void:
 	phase = "offline"
+	map_id = "D01"
 	round_number = 0
 	epoch = 0
 	score.fill(0)
@@ -104,13 +107,15 @@ func advance() -> bool:
 	return false
 
 func state() -> Dictionary:
-	return {"phase": phase, "round": round_number, "epoch": epoch, "hp": hp.duplicate(),
+	return {"phase": phase, "map": map_id, "round": round_number, "epoch": epoch, "hp": hp.duplicate(),
 		"score": score.duplicate(), "winner": winner, "remaining": remaining, "kills": kills.duplicate(true)}
 
 func restore(data: Dictionary) -> void:
-	if epoch == data["epoch"] and phase == data["phase"] and hp == data["hp"] and remaining == data["remaining"]:
+	var next_map: String = data.get("map", "D01")
+	if epoch == data["epoch"] and phase == data["phase"] and map_id == next_map and hp == data["hp"] and remaining == data["remaining"]:
 		return
 	phase = data["phase"]
+	map_id = next_map if next_map in ["D01", "DUST2"] else "D01"
 	round_number = data["round"]
 	epoch = data["epoch"]
 	hp = data["hp"].duplicate()

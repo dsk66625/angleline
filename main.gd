@@ -2,6 +2,7 @@ extends Node3D
 
 const Arena = preload("res://world.gd")
 const DuelArena = preload("res://duel_world.gd")
+const Dust2Arena = preload("res://dust2_world.gd")
 const DuelMatch = preload("res://duel_match.gd")
 const BotController = preload("res://duel_bot.gd")
 const Fighter = preload("res://fighter.gd")
@@ -31,6 +32,9 @@ var options := {"sensitivity": 1.0, "axis_x": 1.0, "axis_y": 1.0, "view": 0,
 	"crosshair": Reticle.DEFAULTS.duplicate()}
 var _last_window_target := Vector2i(-1, -1)
 var world: TrialWorld
+var practice_map_id := "RANGE"
+var dust2_spot_index := 0
+var duel_map_id := "D01"
 var duel := DuelMatch.new()
 var bot: BotController
 var _room_address := ""
@@ -127,7 +131,7 @@ func _ready() -> void:
 	camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	camera.fov = VERTICAL_FOV
 	camera.near = 0.035
-	camera.far = 112
+	camera.far = 260.0
 	add_child(camera)
 	camera.current = true
 	_build_presentation()
@@ -141,6 +145,8 @@ func _ready() -> void:
 	hud.rematch_requested.connect(_rematch)
 	hud.bot_requested.connect(_start_bot_duel)
 	hud.bot_exit_requested.connect(_stop_bot_duel)
+	hud.practice_map_changed.connect(_set_practice_map)
+	hud.duel_map_changed.connect(_set_duel_map)
 	hud.reset_requested.connect(_reset_player)
 	hud.quit_requested.connect(get_tree().quit)
 	duel.changed.connect(_update_duel_hud)
@@ -225,6 +231,7 @@ func _input(event: InputEvent) -> void:
 				KEY_R: _reload_pressed = true
 				KEY_F: _viewmodel.inspect()
 				KEY_F2: _reset_player()
+				KEY_F3: _cycle_dust2_spot()
 	if not active_play:
 		return
 	if event is InputEventMouseMotion:
@@ -357,7 +364,7 @@ func _host(port: int) -> void:
 	if not link.active:
 		_room_address = ""
 		_room_port = port
-	var result := link.start_host(port)
+	var result := link.start_host(port, duel_map_id)
 	if result != OK:
 		hud.connection_status("开房失败（%s）。请先断开现有连接并检查端口。" % error_string(result))
 
@@ -377,11 +384,48 @@ func _place(fighter: TrialFighter, slot: int) -> void:
 	fighter.grounded = false
 	fighter.reset_physics_interpolation()
 
+func _set_duel_map(map_id: String) -> void:
+	if bot != null or link.active:
+		return
+	duel_map_id = "DUST2" if map_id == "DUST2" else "D01"
+
+func _set_practice_map(map_id: String, spot_index: int) -> void:
+	if bot != null or link.remote_ready:
+		return
+	var next_map := "DUST2" if map_id == "DUST2" else "RANGE"
+	var next_spot := clampi(spot_index, 0, Dust2Arena.TELEPORTS.size() - 1)
+	var changed_world: bool = next_map != practice_map_id or (next_map == "DUST2" and not (world is Dust2Arena)) or (next_map == "RANGE" and world.get_script() != Arena)
+	practice_map_id = next_map
+	dust2_spot_index = next_spot
+	if changed_world:
+		_load_world(Dust2Arena.new() if practice_map_id == "DUST2" else Arena.new())
+	_spawn_practice_player()
+	hud.set_practice_mode(practice_map_id, dust2_spot_index)
+
+func _spawn_practice_player() -> void:
+	_reset_motion_audio()
+	if practice_map_id == "DUST2":
+		var tp: Dictionary = Dust2Arena.TELEPORTS[dust2_spot_index]
+		local_player.respawn(tp["pos"], tp["yaw"])
+	else:
+		local_player.respawn(SPAWN[0], 0.0)
+	_reset_view()
+
+func _cycle_dust2_spot() -> void:
+	if practice_map_id != "DUST2" or bot != null or link.remote_ready:
+		return
+	dust2_spot_index = (dust2_spot_index + 1) % Dust2Arena.TELEPORTS.size()
+	_spawn_practice_player()
+	hud.set_practice_mode(practice_map_id, dust2_spot_index)
+
 func _reset_player() -> void:
 	if bot != null:
 		return
 	if link.remote_ready:
 		hud.connection_status("联机中请在断开后使用复位")
+		return
+	if practice_map_id == "DUST2":
+		_spawn_practice_player()
 		return
 	_reset_motion_audio()
 	_place(local_player, 0)
@@ -393,14 +437,15 @@ func _reset_player() -> void:
 		mark.hide()
 
 func _arrive() -> void:
-	_open_duel(link.is_host)
+	_open_duel(link.is_host, link.room_map_id)
 
 func _start_bot_duel(difficulty: int) -> void:
 	if link.active or bot != null:
 		return
-	bot = BotController.new(difficulty)
-	hud.set_bot_mode(bot.difficulty)
-	_open_duel(true)
+	var map_id := duel_map_id
+	bot = BotController.new(difficulty, map_id)
+	hud.set_bot_mode(bot.difficulty, map_id)
+	_open_duel(true, map_id)
 
 func _stop_bot_duel() -> void:
 	if bot == null:
@@ -409,19 +454,20 @@ func _stop_bot_duel() -> void:
 	hud.set_bot_mode(-1)
 	_depart()
 
-func _open_duel(local_is_host: bool) -> void:
+func _open_duel(local_is_host: bool, map_id: String = "D01") -> void:
 	_clear_network()
-	_load_world(DuelArena.new())
+	var resolved_map := "DUST2" if map_id == "DUST2" else "D01"
+	_load_world(Dust2Arena.new() if resolved_map == "DUST2" else DuelArena.new())
 	remote_player = Fighter.new()
 	add_child(remote_player)
 	remote_player.show_avatar(Color("#67b4c2") if local_is_host else Color("#c7a765"))
-	duel.begin()
+	duel.begin(resolved_map)
 	_spawn_round()
 	for index in 10:
 		var voice := AudioStreamPlayer3D.new()
 		voice.volume_db = _audio[0].volume_db
 		voice.unit_size = 6.0
-		voice.max_distance = 55.0
+		voice.max_distance = 75.0
 		add_child(voice)
 		_opponent_audio.append(voice)
 	_resume()
@@ -440,8 +486,10 @@ func _spawn_round() -> void:
 	var local_slot := 0 if bot != null or link.is_host else 1
 	if bot != null:
 		bot.begin_round(duel.round_number)
-	local_player.respawn(DuelArena.SPAWNS[local_slot], DuelArena.SPAWN_YAW[local_slot])
-	remote_player.respawn(DuelArena.SPAWNS[1 - local_slot], DuelArena.SPAWN_YAW[1 - local_slot])
+	var spawns: Array = Dust2Arena.SPAWNS if duel.map_id == "DUST2" else DuelArena.SPAWNS
+	var yaws: Array = Dust2Arena.SPAWN_YAW if duel.map_id == "DUST2" else DuelArena.SPAWN_YAW
+	local_player.respawn(spawns[local_slot], yaws[local_slot])
+	remote_player.respawn(spawns[1 - local_slot], yaws[1 - local_slot])
 	_last_remote.clear()
 	_remote_queue.clear()
 	_commands.clear()
@@ -475,7 +523,7 @@ func _update_duel_hud() -> void:
 func _rematch() -> void:
 	if duel.phase != "finished" or (bot == null and not (link.is_host and link.remote_ready)):
 		return
-	duel.begin()
+	duel.begin(duel.map_id)
 	_spawn_round()
 	_resume()
 
@@ -483,9 +531,9 @@ func _depart() -> void:
 	_reset_motion_audio()
 	_clear_network()
 	duel.close()
-	_load_world(Arena.new())
-	local_player.respawn(SPAWN[0], 0.0)
-	_reset_view()
+	_load_world(Dust2Arena.new() if practice_map_id == "DUST2" else Arena.new())
+	_spawn_practice_player()
+	hud.set_practice_mode(practice_map_id, dust2_spot_index)
 	_pause()
 
 func _clear_network() -> void:
@@ -671,7 +719,7 @@ func _next_remote_command() -> Dictionary:
 
 func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 	var origin: Vector3 = shot["origin"]
-	var reach: float = shot.get("range", 90.0)
+	var reach: float = shot.get("range", 150.0)
 	var end: Vector3 = origin + shot["direction"] * reach
 	var ray := PhysicsRayQueryParameters3D.create(origin, end, 3, [shooter.get_rid()])
 	ray.hit_from_inside = shot["weapon"] == Fighter.KNIFE

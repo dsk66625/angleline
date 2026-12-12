@@ -9,10 +9,13 @@ signal leave_requested
 signal rematch_requested
 signal bot_requested(difficulty: int)
 signal bot_exit_requested
+signal practice_map_changed(map_id: String, spot_index: int)
+signal duel_map_changed(map_id: String)
 signal reset_requested
 signal quit_requested
 
 const Reticle = preload("res://crosshair.gd")
+const Dust2Arena = preload("res://dust2_world.gd")
 const GREEN := Color("#cdff7a")
 const PAPER := Color("#e6ece8")
 const MUTED := Color("#adbfbe")
@@ -20,6 +23,7 @@ const DARK := Color("#131e22")
 const DAMAGE_FLASH_SECONDS := 0.28
 const KILLFEED_SECONDS := 3.5
 const PRACTICE_KEYS := "WASD 移动 · 长按空格连跳 · 滚轮跳 · Ctrl 蹲 · Shift 静步 · 1 主武器 · 2 手枪 · 3 近战 · R 换弹 · F 检视 · F2 复位 · Esc 设置"
+const DUST2_PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · Ctrl 蹲 · Shift 静步 · 1/2/3 武器 · R 换弹 · F 检视 · F2 复位当前点 · F3 切换点位 · Esc 设置"
 enum Page { GENERAL, CROSSHAIR, DUEL }
 const CAPS := [0, 60, 120, 144, 165, 240, 360, 480, -1]
 const RESOLUTIONS := [
@@ -53,8 +57,17 @@ var _sound: HSlider
 var _connection: Label
 var _play_button: Button
 var _reset_button: Button
+var _practice_map_label: Label
+var practice_map: OptionButton
+var _dust2_spot_label: Label
+var dust2_spot: OptionButton
+var _practice_map_id := "RANGE"
+var _dust2_spot_index := 0
 var _duel_page: VBoxContainer
 var _duel_tab: Button
+var _duel_map_row: HBoxContainer
+var duel_map: OptionButton
+var _lan_title: Label
 var _lan_section: VBoxContainer
 var _bot_section: VBoxContainer
 var _bot_title: Label
@@ -344,6 +357,22 @@ func _build_pause() -> void:
 	columns.add_theme_constant_override("h_separation", 10)
 	columns.add_theme_constant_override("v_separation", 6)
 	_general_page.add_child(columns)
+	_practice_map_label = _label("练习场景", 15, PAPER)
+	columns.add_child(_practice_map_label)
+	practice_map = OptionButton.new()
+	practice_map.add_item("靶场（默认）")
+	practice_map.add_item("Dust2 自由跑图")
+	practice_map.item_selected.connect(_practice_map_selected)
+	columns.add_child(practice_map)
+	_dust2_spot_label = _label("Dust2 点位", 15, PAPER)
+	columns.add_child(_dust2_spot_label)
+	dust2_spot = OptionButton.new()
+	for tp: Dictionary in Dust2Arena.TELEPORTS:
+		dust2_spot.add_item(tp["name"])
+	dust2_spot.item_selected.connect(_dust2_spot_selected)
+	columns.add_child(dust2_spot)
+	_dust2_spot_label.hide()
+	dust2_spot.hide()
 	_sense = _edit(columns, "CS2 鼠标灵敏度", "1.00")
 	_axis_x = _edit(columns, "水平倍率", "1.00")
 	_axis_y = _edit(columns, "垂直倍率", "1.00")
@@ -432,10 +461,21 @@ func _build_duel_page(body: Container) -> void:
 	_duel_page = VBoxContainer.new()
 	_duel_page.add_theme_constant_override("separation", 10)
 	body.add_child(_duel_page)
+	_duel_map_row = HBoxContainer.new()
+	_duel_map_row.add_theme_constant_override("separation", 12)
+	_duel_page.add_child(_duel_map_row)
+	_duel_map_row.add_child(_label("对战地图", 15, PAPER))
+	duel_map = OptionButton.new()
+	duel_map.add_item("D/01 折廊")
+	duel_map.add_item("Dust2")
+	duel_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	duel_map.item_selected.connect(_duel_map_selected)
+	_duel_map_row.add_child(duel_map)
 	_lan_section = VBoxContainer.new()
 	_lan_section.add_theme_constant_override("separation", 10)
 	_duel_page.add_child(_lan_section)
-	_lan_section.add_child(_label("D/01   ·   局域网 1 对 1", 23, PAPER))
+	_lan_title = _label("D/01   ·   局域网 1 对 1", 23, PAPER)
+	_lan_section.add_child(_lan_title)
 	_lan_section.add_child(_label("两人就位后自动开赛，先赢 5 回合获胜。", 15, MUTED))
 
 	_connect_form = VBoxContainer.new()
@@ -515,18 +555,75 @@ func _build_duel_page(body: Container) -> void:
 	bot_rematch.hide()
 	bot_stop.hide()
 
-func set_bot_mode(difficulty: int) -> void:
+func selected_duel_map() -> String:
+	return "DUST2" if duel_map.selected == 1 else "D01"
+
+func _practice_map_selected(index: int) -> void:
+	var next_id := "DUST2" if index == 1 else "RANGE"
+	_practice_map_id = next_id
+	_refresh_practice_controls()
+	practice_map_changed.emit(next_id, dust2_spot.selected)
+
+func _dust2_spot_selected(index: int) -> void:
+	_dust2_spot_index = index
+	if _practice_map_id == "DUST2":
+		practice_map_changed.emit("DUST2", index)
+
+func _duel_map_selected(_index: int) -> void:
+	var id := selected_duel_map()
+	_refresh_duel_map_labels()
+	duel_map_changed.emit(id)
+
+func _refresh_duel_map_labels() -> void:
+	var is_dust2 := selected_duel_map() == "DUST2"
+	_lan_title.text = "Dust2   ·   局域网 1 对 1" if is_dust2 else "D/01   ·   局域网 1 对 1"
+	if not _bot_active:
+		_bot_title.text = "单人 Dust2 陪练" if is_dust2 else "单人折廊陪练"
+
+func _refresh_practice_controls() -> void:
+	var offline := not _room_active and not _bot_active
+	var show_dust2 := offline and _practice_map_id == "DUST2"
+	_practice_map_label.visible = offline
+	practice_map.visible = offline
+	_dust2_spot_label.visible = show_dust2
+	dust2_spot.visible = show_dust2
+
+func set_practice_mode(map_id: String, spot_index: int) -> void:
+	_practice_map_id = "DUST2" if map_id == "DUST2" else "RANGE"
+	_dust2_spot_index = clampi(spot_index, 0, Dust2Arena.TELEPORTS.size() - 1)
+	practice_map.select(1 if _practice_map_id == "DUST2" else 0)
+	dust2_spot.select(_dust2_spot_index)
+	_refresh_practice_controls()
+	if not _room_active and not _bot_active:
+		if _practice_map_id == "DUST2":
+			var spot_name: String = Dust2Arena.TELEPORTS[_dust2_spot_index]["name"]
+			status_label.text = "Dust2 自由跑图  ·  " + spot_name
+			_keys.text = DUST2_PRACTICE_KEYS
+			_play_button.text = "进入 Dust2"
+		else:
+			status_label.text = "离线练习"
+			_keys.text = PRACTICE_KEYS
+			_play_button.text = "进入练习"
+
+func set_bot_mode(difficulty: int, map_id: String = "D01") -> void:
 	_bot_active = difficulty >= 0
+	_duel_map_row.visible = not _bot_active and not _room_active
 	_lan_section.visible = not _bot_active
 	bot_difficulty.visible = not _bot_active
 	bot_start.visible = not _bot_active
 	bot_stop.visible = _bot_active
 	bot_rematch.hide()
 	_reset_button.visible = not _bot_active
-	_play_button.text = "返回陪练" if _bot_active else "进入练习"
-	_keys.text = "WASD 移动 · 1 / 2 / 3 切换武器 · R 换弹 · Esc 暂停陪练" if _bot_active else PRACTICE_KEYS
-	status_label.text = "单人 AI 陪练  ·  " + bot_difficulty.get_item_text(difficulty) if _bot_active else "离线练习"
-	_bot_title.text = status_label.text if _bot_active else "单人折廊陪练"
+	_refresh_practice_controls()
+	if _bot_active:
+		var map_label := "Dust2  ·  " if map_id == "DUST2" else ""
+		_play_button.text = "返回陪练"
+		_keys.text = "WASD 移动 · 1 / 2 / 3 切换武器 · R 换弹 · Esc 暂停陪练"
+		status_label.text = "单人 AI 陪练  ·  " + map_label + bot_difficulty.get_item_text(difficulty)
+		_bot_title.text = status_label.text
+	else:
+		_refresh_duel_map_labels()
+		set_practice_mode(_practice_map_id, _dust2_spot_index)
 
 func _request_host() -> void:
 	if _apply_edits():
@@ -564,15 +661,22 @@ func set_room(active: bool, hosting: bool, ready: bool, address: String, port: i
 		_list_host_addresses()
 	_room_active = active
 	_hosting = active and hosting
+	_duel_map_row.visible = not active and not _bot_active
 	_bot_section.visible = not active
 	_connect_form.visible = not active
 	_room_details.visible = active
 	_host_addresses.visible = _hosting
 	_reset_button.visible = not ready
+	_refresh_practice_controls()
 	if active:
-		_room_endpoint.text = "房主  ·  UDP %d" % port if hosting else "房主  %s  ·  UDP %d" % [address, port]
-	_play_button.text = "返回对战" if ready else "进入练习"
-	_keys.text = "WASD 移动 · 空格跳 · Ctrl 蹲 · Shift 静步 · 1 / 2 / 3 切换武器 · R 换弹 · Esc 房间与设置" if ready else PRACTICE_KEYS
+		var map_label := "Dust2" if selected_duel_map() == "DUST2" and hosting else "D/01"
+		_room_endpoint.text = ("房主（%s）  ·  UDP %d" % [map_label, port]) if hosting else "房主  %s  ·  UDP %d" % [address, port]
+	if ready:
+		_play_button.text = "返回对战"
+		_keys.text = "WASD 移动 · 空格跳 · Ctrl 蹲 · Shift 静步 · 1 / 2 / 3 切换武器 · R 换弹 · Esc 房间与设置"
+	elif not _bot_active:
+		_play_button.text = "进入 Dust2" if _practice_map_id == "DUST2" else "进入练习"
+		_keys.text = DUST2_PRACTICE_KEYS if _practice_map_id == "DUST2" else PRACTICE_KEYS
 
 func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 	var playing := not state.is_empty()
@@ -586,7 +690,8 @@ func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 	var score = state["score"]
 	var health: int = state["hp"][local_slot]
 	_update_combat_feedback(state, local_slot, health)
-	_round_label.text = "D/01   ·   第 %d 回合   ·   先赢 5 回合" % state["round"]
+	var arena_label := "Dust2" if state.get("map", "D01") == "DUST2" else "D/01"
+	_round_label.text = "%s   ·   第 %d 回合   ·   先赢 5 回合" % [arena_label, state["round"]]
 	_score_label.text = "我方  %d    —    %d  对手" % [score[local_slot], score[1 - local_slot]]
 	_health_label.text = "生命  %d" % health
 	_health_label.modulate = Color("#ffac92") if health <= 30 else GREEN
@@ -779,18 +884,10 @@ func _update_preview() -> void:
 	_preview.apply_style(_edited_style())
 
 func dismiss_crosshair_popup() -> bool:
-	if bot_difficulty.get_popup().visible:
-		bot_difficulty.get_popup().hide()
-		return true
-	if _interface_list.get_popup().visible:
-		_interface_list.get_popup().hide()
-		return true
-	if _color.get_popup().visible:
-		_color.get_popup().hide()
-		return true
-	if _shape.get_popup().visible:
-		_shape.get_popup().hide()
-		return true
+	for button in [practice_map, dust2_spot, duel_map, bot_difficulty, _interface_list, _color, _shape]:
+		if button.get_popup().visible:
+			button.get_popup().hide()
+			return true
 	return false
 
 func _edit(parent: Container, title: String, initial: String) -> LineEdit:

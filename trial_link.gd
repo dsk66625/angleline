@@ -9,8 +9,9 @@ signal snapshot_received(state: Dictionary)
 signal shot_received(event: Dictionary)
 
 const HOST_ID := 1
-# Version 2 introduces the freeze phase and authoritative hitgroup/damage events.
-const DUEL_PROTOCOL := "Angleline/D01/2"
+# Version 3 introduces selectable duel maps (D01 / DUST2) synchronized in auth.
+const DUEL_PROTOCOL := "Angleline/Duel/3"
+const VALID_MAPS := ["D01", "DUST2"]
 const INPUT_BYTES := 28
 # Up to a quarter second of input fits in one UDP datagram (32 × 28 = 896 bytes).
 const INPUT_HISTORY := 32
@@ -22,6 +23,8 @@ const BUTTONS := [&"jump", &"crouch", &"walk", &"fire", &"reload", &"fire_presse
 var is_host := false
 var active := false
 var remote_ready := false
+var host_map_id := "D01"
+var room_map_id := "D01"
 var _peer: ENetMultiplayerPeer
 var _remote_id := 0
 var _sent_inputs: Array[PackedByteArray] = []
@@ -57,13 +60,23 @@ func _send_protocol(id: int) -> void:
 
 func _check_protocol(id: int, data: PackedByteArray) -> void:
 	var scene_api := multiplayer as SceneMultiplayer
-	if data == DUEL_PROTOCOL.to_ascii_buffer():
-		if is_host:
-			scene_api.send_auth(id, data)
-		scene_api.complete_auth(id)
+	if is_host:
+		if data == DUEL_PROTOCOL.to_ascii_buffer():
+			room_map_id = host_map_id
+			scene_api.send_auth(id, ("%s:%s" % [DUEL_PROTOCOL, host_map_id]).to_ascii_buffer())
+			scene_api.complete_auth(id)
+			return
+		state_changed.emit("双方的联机版本不同。房间继续等待。")
+		scene_api.disconnect_peer(id)
 	else:
-		if is_host:
-			state_changed.emit("双方的联机版本不同。房间继续等待。")
+		var reply := data.get_string_from_ascii()
+		var prefix := DUEL_PROTOCOL + ":"
+		if reply.begins_with(prefix):
+			var candidate := reply.trim_prefix(prefix)
+			if candidate in VALID_MAPS:
+				room_map_id = candidate
+				scene_api.complete_auth(id)
+				return
 		scene_api.disconnect_peer(id)
 
 
@@ -84,7 +97,7 @@ func _finish_failed_handshake(peer: ENetMultiplayerPeer, message: String) -> voi
 		_close_session(message)
 
 
-func start_host(port: int) -> int:
+func start_host(port: int, map_id: String = "D01") -> int:
 	if port < 1 or port > 65535:
 		return ERR_INVALID_PARAMETER
 	if active:
@@ -97,6 +110,8 @@ func start_host(port: int) -> int:
 	_peer = peer
 	active = true
 	is_host = true
+	host_map_id = map_id if map_id in VALID_MAPS else "D01"
+	room_map_id = host_map_id
 	multiplayer.multiplayer_peer = peer
 	state_changed.emit("主机正在等待另一名玩家。")
 	return OK

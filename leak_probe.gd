@@ -66,6 +66,22 @@ func _run() -> void:
 						_fail("D/01 or its peer survived return to practice, or wrong map loaded")
 						return
 					game._resume(false)
+				# Also verify Range -> Dust2 -> Range swap leaves zero leaked instances or sky RIDs.
+				var pre_dust2 := game.world.get_instance_id()
+				game._set_practice_map("DUST2", 0)
+				await process_frame
+				await process_frame
+				if is_instance_id_valid(pre_dust2) or game.world.get_script() != Game.Dust2Arena:
+					_fail("range survived transition to Dust2 or wrong map loaded")
+					return
+				var old_dust2 := game.world.get_instance_id()
+				game._set_practice_map("RANGE", 0)
+				await process_frame
+				await process_frame
+				if is_instance_id_valid(old_dust2) or game.world.get_script() != Game.Arena:
+					_fail("Dust2 survived return to range")
+					return
+				game._resume(false)
 			# Quit with all three distinct WAVs in flight, even on a fast renderer.
 			for variant in 3:
 				game._play_weapon_sound(Game.Fighter.RIFLE)

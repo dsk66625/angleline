@@ -2,6 +2,7 @@ class_name DuelBot
 extends RefCounted
 
 const Fighter = preload("res://fighter.gd")
+const Dust2 = preload("res://dust2_world.gd")
 # X/Z waypoints start at B. Rotate the next route by 180° for the return patrol.
 const ROUTES := [
 	# Around the spawn screen, along the edge of mid.
@@ -19,6 +20,25 @@ const ROUTES := [
 	[Vector2(-7.75, -13.5), Vector2(-7.75, -7.0), Vector2(-4.85, -7.0),
 		Vector2(-4.85, 10.9), Vector2(-2.0, 13.5), Vector2(0, 14.5)],
 ]
+# Dust2 waypoints in Source (X, Y) HU starting at CT Spawn -> T Spawn; reversed for return patrol.
+const DUST2_ROUTES := [
+	# Mid direct: CT Spawn -> CT Mid -> Mid Doors -> Lower Mid -> Top Mid -> Suicide -> East T Ramp -> T Spawn.
+	[Vector2(-40, 2380), Vector2(-456, 2320), Vector2(-456, 1860), Vector2(-456, 1560),
+		Vector2(-430, 1180), Vector2(-430, 520), Vector2(-435, -480), Vector2(340, -500),
+		Vector2(340, -780), Vector2(-650, -780)],
+	# Lower & Upper B Tunnels: CT Spawn -> Mid Doors -> Lower Tunnels -> L-Stairs -> Upper Tunnels -> T Plat -> T Spawn.
+	[Vector2(-40, 2380), Vector2(-456, 2320), Vector2(-456, 1860), Vector2(-456, 1485),
+		Vector2(-1065, 1485), Vector2(-1060, 1105), Vector2(-1660, 1105), Vector2(-1660, 520),
+		Vector2(-1900, 120), Vector2(-1900, -520), Vector2(-1200, -780), Vector2(-650, -780)],
+	# B Site rotation: CT Spawn -> CT Mid -> B Doors -> B Site -> Upper Tunnels -> Outside Tunnels -> T Plat -> T Spawn.
+	[Vector2(-40, 2380), Vector2(-456, 2320), Vector2(-950, 2215), Vector2(-1240, 2215),
+		Vector2(-1520, 2215), Vector2(-1980, 2100), Vector2(-1980, 1400), Vector2(-1660, 1140),
+		Vector2(-1660, 520), Vector2(-1900, 120), Vector2(-1900, -520), Vector2(-1200, -780), Vector2(-650, -780)],
+	# Long A push: CT Spawn -> Elevator Ramp -> Long Cross -> Long A -> Long Corner -> Long Doors -> Outside Long -> T Spawn.
+	[Vector2(460, 2220), Vector2(1150, 2220), Vector2(1420, 2200), Vector2(1420, 1020),
+		Vector2(640, 940), Vector2(640, 560), Vector2(640, 200), Vector2(340, -320),
+		Vector2(340, -780), Vector2(-650, -780)],
+]
 const REACTION := [0.34, 0.20, 0.11]
 const TURN_DEGREES := [120.0, 210.0, 340.0]
 const AIM_BIAS := [1.35, 0.68, 0.24]
@@ -28,22 +48,27 @@ const STOP_RATIO := [0.99, 0.88, 0.75]
 const VIEW_CONE_COS := 0.35 # About 70 degrees either side of the crosshair.
 
 var difficulty: int
+var map_id := "D01"
 var route_index := 0
 var _waypoint := 0
 var _mirror := 1
+var _dust2_forward := true
 var _contact := 0.0
 var _peek := 0.0
 var _side := 1
 var _burst_start := 0
 var _age := 0.0
 
-func _init(level: int = 1) -> void:
+func _init(level: int = 1, arena_id: String = "D01") -> void:
 	difficulty = clampi(level, 0, 2)
+	map_id = arena_id if arena_id in ["D01", "DUST2"] else "D01"
 
 func begin_round(round_index: int) -> void:
-	route_index = posmod(round_index - 1, ROUTES.size())
+	var count := DUST2_ROUTES.size() if map_id == "DUST2" else ROUTES.size()
+	route_index = posmod(round_index - 1, count)
 	_waypoint = 0
 	_mirror = 1
+	_dust2_forward = true
 	_contact = 0.0
 	_peek = 0.0
 	_side = 1 if round_index % 2 == 1 else -1
@@ -77,7 +102,27 @@ func _steer(actor: Fighter, desired: Vector3) -> Vector3:
 			return dir
 	return Vector3.ZERO
 
+func _dust2_goal(route: Array, index: int) -> Vector2:
+	var idx := index if _dust2_forward else route.size() - 1 - index
+	var src: Vector2 = route[idx]
+	var world := Dust2.source_to_world(src.x, src.y, 0.0)
+	return Vector2(world.x, world.z)
+
 func _route_move(actor: Fighter, cmd: Dictionary) -> Vector3:
+	if map_id == "DUST2":
+		var at2 := Vector2(actor.position.x, actor.position.z)
+		var route: Array = DUST2_ROUTES[route_index]
+		var goal2 := _dust2_goal(route, _waypoint)
+		if at2.distance_to(goal2) < 0.72:
+			_waypoint += 1
+			if _waypoint == route.size():
+				_dust2_forward = not _dust2_forward
+				route_index = (route_index + 1) % DUST2_ROUTES.size()
+				_waypoint = 0
+				route = DUST2_ROUTES[route_index]
+			goal2 = _dust2_goal(route, _waypoint)
+		var dir2 := (goal2 - at2).normalized()
+		return _steer(actor, Vector3(dir2.x, 0.0, dir2.y))
 	var at := Vector2(actor.position.x, actor.position.z) * _mirror
 	var goal: Vector2 = ROUTES[route_index][_waypoint]
 	if at.distance_to(goal) < 0.32:
@@ -111,9 +156,10 @@ func command(actor: Fighter, opponent: Fighter, delta: float) -> Dictionary:
 	var cmd := {"move": Vector2.ZERO, "yaw": actor.yaw, "pitch": actor.pitch, "weapon": actor.weapon,
 		"walk": false, "crouch": false, "jump": false, "reload": false, "fire": false, "fire_pressed": false}
 	_age += delta
-	# The low-line duct has a 1.50 m lintel. Keep the crouch through contact and turns.
-	var at := Vector2(actor.position.x, actor.position.z) * _mirror
-	cmd.crouch = at.x > 9.25 and at.y > -8.55 and at.y < -5.53
+	# D/01's low-line duct has a 1.50 m lintel. Keep the crouch through contact and turns.
+	if map_id == "D01":
+		var at := Vector2(actor.position.x, actor.position.z) * _mirror
+		cmd.crouch = at.x > 9.25 and at.y > -8.55 and at.y < -5.53
 	var point := _exposed_point(actor, opponent)
 	var behind_cover := not point.is_finite()
 	var facing := Fighter.look_direction(actor.yaw, actor.pitch)
