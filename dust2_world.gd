@@ -514,12 +514,12 @@ func _tunnels() -> void:
 	_building(-1660, -1240, 1300, 1520, 32, 280, "tunnel_wall", "tunnel_wall", true)
 
 	# L-shaped stairs connecting Upper Tunnels (+64) down to Lower Tunnels (-120).
-	# Flight 1: East-ward down along X: [-1380 -> -1080] at Y: [1040..1220], Z: +64 -> -28 (meets Flight 2 cleanly at Y=1220!).
-	_stairs_x(-1380, -1080, 1040, 1220, 64, -28, 8, "stone_trim")
-	# Corner landing at X: [-1120..-1010], Y: [1030..1220], Z = -28 (flush with Flight 2 Y=1220!).
-	_slab(-1120, -1010, 1030, 1220, -56, -28, "tunnel_floor", true)
-	# Flight 2: North-ward down along Y: [1220 -> 1440] at X: [-1230..-1020], Z: -28 -> -120.
-	_stairs_y(-1230, -1020, 1220, 1420, -28, -120, 8, "stone_trim")
+	# Flight 1: East-ward down along X: [-1380 -> -1110] at Y: [1030..1180], Z: +64 -> -28.
+	_stairs_x(-1380, -1110, 1030, 1180, 64, -28, 8, "stone_trim")
+	# Corner landing at X: [-1110..-1010], Y: [1030..1180], Z = -28 (thin flush deck -> zero vertical stair-top snag!).
+	_slab(-1110, -1010, 1030, 1180, -32, -28, "tunnel_floor", true)
+	# Flight 2: North-ward down along Y: [1180 -> 1440] at X: [-1230..-1020], Z: -28 -> -120 (smooth 19.5°).
+	_stairs_y(-1230, -1020, 1180, 1440, -28, -120, 8, "stone_trim")
 	# Enclosing back walls around the tunnel stair landing.
 	_building(-1020, -960, 1000, 1340, -150, 320, "tunnel_wall", "sandstone", true)
 	_slab(-1250, -1000, 1220, 1560, 100, 320, "sandstone", true)
