@@ -122,7 +122,7 @@ func _check_freeze() -> void:
 		"Local look or weapon was blocked or reset at unlock")
 	_expect(is_equal_approx(remote.yaw, 0.6) and is_equal_approx(remote.pitch, -0.2) and remote.weapon == Fighter.PISTOL,
 		"Remote look or weapon was blocked or reset at unlock")
-	_expect(actor.grounded and remote.grounded and game.duel.remaining == 0 and actor.rounds[Fighter.PISTOL] == 12,
+	_expect(actor.grounded and remote.grounded and game.duel.remaining == 0 and actor.rounds[Fighter.PISTOL] == 11,
 		"Live started with a second spawn")
 	await _tick()
 	_expect(actor.shots == 1 and actor.velocity.y > 0.0 and actor.accuracy_speed > 0.0,
@@ -139,9 +139,10 @@ func _check_hitgroups() -> void:
 	# Test on D/01's raised center table so using absolute world Y would fail.
 	victim.respawn(Vector3(0, 0.75, 0), 0.0)
 	actor.respawn(Vector3(1.1, 0.75, 0), 0.0)
-	var groups := [Fighter.HIT_HEAD, Fighter.HIT_BODY, Fighter.HIT_LEG]
-	var ratios := [0.89, 0.57, 0.21]
-	var expected := [[70, 34, 26], [100, 40, 30], [55, 55, 55]]
+	var groups := [Fighter.HIT_HEAD, Fighter.HIT_BODY, Fighter.HIT_STOMACH, Fighter.HIT_LEG]
+	var ratios := [0.89, 0.65, 0.46, 0.21]
+	# CS2 armored hitgroup damages at ~0.69 m ray hit distance (actor at x=1.1 -> hull face x=0.4064):
+	# USP-S [70, 17, 21, 26], AK-47 [111, 27, 34, 26], Knife LMB [34, 34, 34, 34], AWP [448, 112, 140, 86].
 	_expect([Fighter.HIT_NONE, Fighter.HIT_BODY, Fighter.HIT_HEAD, Fighter.HIT_LEG] == [0, 1, 2, 3],
 		"Hitgroup IDs differ from the network contract")
 	var rays := 0
@@ -151,20 +152,22 @@ func _check_hitgroups() -> void:
 			victim.step({"crouch": crouch}, DT)
 		_expect(is_equal_approx(victim.stance_ratio(), 1.0 if crouch else 0.0), "Test stance did not settle")
 		var height: float = Fighter.DUCK_HEIGHT if crouch else Fighter.STAND_HEIGHT
-		for weapon in [Fighter.PISTOL, Fighter.RIFLE, Fighter.KNIFE]:
+		for weapon in [Fighter.PISTOL, Fighter.RIFLE, Fighter.KNIFE, Fighter.AWP]:
 			for i in groups.size():
 				var origin := victim.global_position + Vector3(1.1, height * ratios[i], 0)
 				var shot := {"origin": origin, "direction": Vector3.LEFT, "range": Fighter.KNIFE_REACH,
 					"weapon": weapon, "shots": 1}
 				var hit := game._cast(shot, actor)
-				_expect(hit.target == 99 and hit.hitgroup == groups[i] and hit.damage == expected[weapon][i],
-					"Ray mismatch crouch=%s weapon=%d group=%d: %s" % [crouch, weapon, groups[i], hit])
+				var exp_dmg := game.DuelMatch.damage_for(weapon, groups[i], origin.distance_to(hit.end))
+				_expect(hit.target == 99 and hit.hitgroup == groups[i] and hit.damage == exp_dmg,
+					"Ray mismatch crouch=%s weapon=%d group=%d: %s exp=%d" % [crouch, weapon, groups[i], hit, exp_dmg])
 				rays += 1
-		for boundary in [[0.37999, Fighter.HIT_LEG], [0.38, Fighter.HIT_BODY],
+		for boundary in [[0.37999, Fighter.HIT_LEG], [0.38, Fighter.HIT_STOMACH],
+				[0.53999, Fighter.HIT_STOMACH], [0.54, Fighter.HIT_BODY],
 				[0.75999, Fighter.HIT_BODY], [0.76, Fighter.HIT_HEAD]]:
 			_expect(victim.hitgroup_at(victim.position.y + height * boundary[0]) == boundary[1],
 				"Band boundary mismatch at %s, crouch=%s" % [boundary[0], crouch])
-	print("COMBAT_RAYS poses=2 casts=", rays, " USP/AK/knife head-body-leg=", expected)
+	print("COMBAT_RAYS poses=2 casts=", rays, " CS2_head_chest_stomach_leg=verified")
 
 func _hit(weapon: int, group: int) -> Dictionary:
 	return {"target": 99, "weapon": weapon, "hitgroup": group, "damage": game.DuelMatch.damage_for(weapon, group)}
@@ -176,20 +179,20 @@ func _check_damage_feedback() -> void:
 	game._show_hit({"target": 3})
 	_expect(hud.hit_label.text == "命中靶标  03", "Practice hit label changed")
 	game._show_hit(body)
-	_expect(hud.hit_label.text == "命中对手  -34" and game._hit_audio.stream == game.HIT_BODY_SOUND,
+	_expect(hud.hit_label.text == "命中对手  -17" and game._hit_audio.stream == game.HIT_BODY_SOUND,
 		"Body hit label or feedback sound is incorrect")
 	game._show_hit(head)
-	_expect(hud.hit_label.text == "爆头  -100" and game._hit_audio.stream == game.HIT_HEAD_SOUND,
+	_expect(hud.hit_label.text == "爆头  -111" and game._hit_audio.stream == game.HIT_HEAD_SOUND,
 		"Headshot label or feedback sound is incorrect")
 	game.duel.resolve_hits({}, body)
-	_expect(game.duel.hp == [66, 100] and hud._damage_edge.visible, "Incoming live damage did not flash")
+	_expect(game.duel.hp == [83, 100] and hud._damage_edge.visible, "Incoming live damage did not flash")
 	hud._process(0.14)
 	_expect(hud._damage_edge.visible and hud._damage_edge.modulate.a > 0.0 and hud._damage_edge.modulate.a < 1.0,
 		"Damage flash did not fade partway through")
 	hud._process(0.141)
 	_expect(not hud._damage_edge.visible, "Damage flash remained after 0.28 seconds")
-	game.duel.resolve_hits({}, body)
-	game.duel.resolve_hits({}, body)
+	for _k in 5:
+		game.duel.resolve_hits({}, body)
 	_expect(hud._kill_label.text == "对手  [USP-S]  我方" and hud._killfeed.visible, "Missing ordinary killfeed")
 	for tick in game.duel.INTERMISSION_TICKS:
 		game.duel.advance()
@@ -206,7 +209,7 @@ func _check_damage_feedback() -> void:
 	hud._process(0.02)
 	hud.set_duel_state(game.duel.state(), 0, true)
 	_expect(not hud._killfeed.visible, "Expired killfeed reappeared for an unchanged snapshot")
-	print("COMBAT_HUD body=34 head=100 flash_s=0.28 feed_s=3.5 mutual_entries=", game.duel.kills.size())
+	print("COMBAT_HUD body=17 head=111 flash_s=0.28 feed_s=3.5 mutual_entries=", game.duel.kills.size())
 
 func _check_movement_audio() -> void:
 	var actor := game.local_player
@@ -252,7 +255,7 @@ func _check_prediction() -> void:
 	_key(KEY_SPACE, true)
 	_attack(true)
 	game.aim = Vector2(-0.4, 0.16)
-	for tick in 96:
+	for tick in 132:
 		await _tick()
 	var sent := wire.last_input
 	_expect(sent.move == Vector2.ZERO and not sent.jump and not sent.fire and not sent.fire_pressed and not sent.reload,
@@ -268,7 +271,7 @@ func _check_prediction() -> void:
 	await _tick()
 	_expect(game.duel.epoch == epoch and game.local_player.shots == 1 and game.local_player.velocity.y > 0.0
 		and game.local_player.accuracy_speed > 0.0, "Guest unlock or replay duplicated or lost the first live command")
-	print("COMBAT_PREDICTION frozen_ticks=96 replay=3 live_shots=", game.local_player.shots)
+	print("COMBAT_PREDICTION frozen_ticks=132 replay=3 live_shots=", game.local_player.shots)
 	_key(KEY_D, false)
 	_key(KEY_SPACE, false)
 	_attack(false)

@@ -9,10 +9,22 @@ const MAX_HP := 100
 const WIN_SCORE := 5
 const VALID_WIN_SCORES := [5, 8, 13]
 const VALID_GAME_MODES := ["elim", "bomb"]
+# Official CS2 weapon ballistics (Kevlar + Helmet, legs unarmored):
+# Slots: [0=USP-S, 1=AK-47, 2=Knife, 3=Flash, 4=Smoke, 5=C4, 6=AWP]
+const WEAPON_BASE_DAMAGE := [35.0, 36.0, 40.0, 0.0, 0.0, 0.0, 115.0]
+const WEAPON_ARMOR_PEN := [0.505, 0.775, 0.85, 0.0, 0.0, 0.0, 0.975]
+const WEAPON_RANGE_MOD := [0.91, 0.98, 1.0, 1.0, 1.0, 1.0, 0.99]
+const HITGROUP_MULT := {
+	TrialFighter.HIT_HEAD: 4.0,
+	TrialFighter.HIT_BODY: 1.0,
+	TrialFighter.HIT_STOMACH: 1.25,
+	TrialFighter.HIT_LEG: 0.75,
+}
 const DAMAGE_BY_GROUP := {
-	TrialFighter.HIT_BODY: [34, 40, 55], # Pistol, rifle, knife.
-	TrialFighter.HIT_HEAD: [70, 100, 55],
-	TrialFighter.HIT_LEG: [26, 30, 55],
+	TrialFighter.HIT_BODY: [17, 27, 34, 0, 0, 0, 112],
+	TrialFighter.HIT_STOMACH: [22, 34, 34, 0, 0, 0, 140],
+	TrialFighter.HIT_HEAD: [70, 111, 34, 0, 0, 0, 448],
+	TrialFighter.HIT_LEG: [26, 27, 34, 0, 0, 0, 86],
 }
 const FREEZE_TICKS := 192
 const INTERMISSION_TICKS := 256
@@ -62,10 +74,23 @@ static func is_bot_id(peer_id: int) -> bool:
 	return peer_id < 0
 
 
-static func damage_for(weapon: int, hitgroup: int) -> int:
-	if not DAMAGE_BY_GROUP.has(hitgroup) or weapon < TrialFighter.PISTOL or weapon > TrialFighter.KNIFE:
+static func damage_for(weapon: int, hitgroup: int, distance_m: float = 0.0,
+		alt_attack: bool = false, backstab: bool = false, rapid_slash: bool = false) -> int:
+	if hitgroup == TrialFighter.HIT_NONE or weapon < 0 or weapon >= WEAPON_BASE_DAMAGE.size():
 		return 0
-	return DAMAGE_BY_GROUP[hitgroup][weapon]
+	if weapon == TrialFighter.KNIFE:
+		if alt_attack:
+			return 153 if backstab else 55
+		return 21 if rapid_slash else 34
+	var mult := float(HITGROUP_MULT.get(hitgroup, 0.0))
+	var base := float(WEAPON_BASE_DAMAGE[weapon])
+	if mult <= 0.0 or base <= 0.0:
+		return 0
+	var armored := hitgroup != TrialFighter.HIT_LEG
+	var pen := float(WEAPON_ARMOR_PEN[weapon]) if armored else 1.0
+	var dist_u := maxf(0.0, distance_m) / TrialFighter.UNIT
+	var falloff := pow(float(WEAPON_RANGE_MOD[weapon]), dist_u / 500.0)
+	return maxi(1, int(floor(base * mult * pen * falloff + 0.000001)))
 
 
 static func team_label(team: int, arena_id: String = "D01") -> String:

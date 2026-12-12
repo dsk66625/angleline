@@ -111,6 +111,14 @@ func _run() -> void:
 				# Bake all 3 tactical radar textures and verify clean RID disposal on exit.
 				for mid: String in ["RANGE", "D01", "DUST2"]:
 					game.hud.radar.ensure_map_texture(mid)
+				# Exercise AWP primary equip, dual-stage scope overlay, bolt & fire SFX.
+				game._select_primary_weapon(Game.Fighter.AWP, true)
+				game._play_awp_sound("zoom")
+				game._play_awp_sound("fire")
+				game._play_awp_sound("bolt")
+				game.hud.set_scope_state(2, 1.5)
+				await process_frame
+				game.hud.set_scope_state(0, 0.0)
 				game._handle_bot_fill(-1, 0)   # Clear all Room Bots
 				game._change_room_map("D01")
 				await process_frame

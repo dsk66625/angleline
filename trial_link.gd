@@ -15,8 +15,8 @@ signal team_requested(peer_id: int, team: int)
 signal room_notice(message: String)
 
 const HOST_ID := 1
-# Version 5 introduces Dust2 Bomb Plant/Defuse mode, Flash/Smoke utility, and Room Bot-fill.
-const DUEL_PROTOCOL := "Angleline/MP/5"
+# Version 6 introduces CS2-accurate AWP sniper rifle, dual-stage scope zoom, and primary weapon loadout.
+const DUEL_PROTOCOL := "Angleline/MP/6"
 const VALID_MAPS := ["D01", "DUST2"]
 const VALID_MODES := ["elim", "bomb"]
 const MAX_PLAYERS := 16
@@ -324,7 +324,7 @@ func send_input(command: Dictionary) -> void:
 		if command.get(BUTTONS[i], false):
 			buttons |= 1 << i
 	encoded.encode_u16(20, buttons)
-	encoded.encode_s16(22, clampi(int(command.get("weapon", -1)), -1, TrialFighter.C4))
+	encoded.encode_s16(22, clampi(int(command.get("weapon", -1)), -1, TrialFighter.AWP))
 	encoded.encode_u32(24, command.get("epoch", 0))
 	_last_sent = seq
 	_sent_inputs.append(encoded)
@@ -362,7 +362,7 @@ func _receive_inputs(batch: PackedByteArray) -> void:
 			continue
 		if not is_finite(yaw) or absf(yaw) > 100000.0 or not is_finite(pitch) or absf(pitch) > PI * 0.5 + 0.001:
 			continue
-		if weapon < -1 or weapon > TrialFighter.C4:
+		if weapon < -1 or weapon > TrialFighter.AWP:
 			continue
 		var command := {"seq": seq, "move": move.limit_length(1.0), "yaw": wrapf(yaw, -PI, PI), "pitch": pitch}
 		command["epoch"] = batch.decode_u32(offset + 24)
@@ -381,7 +381,7 @@ func send_snapshot_to(peer_id: int, state: Dictionary) -> void:
 		return
 	var raw := var_to_bytes(state)
 	if raw.size() <= MAX_SNAPSHOT_BYTES:
-		_receive_snapshot.rpc_id(peer_id, raw.compress(FileAccess.COMPRESSION_FASTLZ), raw.size())
+		_receive_snapshot.rpc_id(peer_id, raw.compress(FileAccess.COMPRESSION_ZSTD), raw.size())
 
 
 func send_snapshot(state: Dictionary) -> void:
@@ -393,7 +393,7 @@ func send_snapshot(state: Dictionary) -> void:
 func _receive_snapshot(payload: PackedByteArray, raw_size: int) -> void:
 	if raw_size <= 0 or raw_size > MAX_SNAPSHOT_BYTES or not _accept_host_packet(payload, MAX_SNAPSHOT_BYTES):
 		return
-	var raw := payload.decompress(raw_size, FileAccess.COMPRESSION_FASTLZ)
+	var raw := payload.decompress(raw_size, FileAccess.COMPRESSION_ZSTD)
 	if raw.size() != raw_size:
 		return
 	var decoded: Variant = bytes_to_var(raw)

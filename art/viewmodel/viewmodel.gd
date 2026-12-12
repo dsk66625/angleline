@@ -12,7 +12,7 @@ extends Node3D
 const DEPLOY := 0.22
 const SWING := 0.26
 const INSPECT_RELEASE := 0.14
-const INSPECT_TIME := [3.4, 3.0, 3.2, 1.8, 1.8, 2.0]
+const INSPECT_TIME := [3.4, 3.0, 3.2, 1.8, 1.8, 2.0, 3.2]
 const BASE_POS := [
 	Vector3(0.16, -0.075, -0.42),
 	Vector3(0.15, -0.10, -0.52),
@@ -20,6 +20,7 @@ const BASE_POS := [
 	Vector3(0.13, -0.095, -0.32),
 	Vector3(0.13, -0.095, -0.32),
 	Vector3(0.02, -0.13, -0.33),
+	Vector3(0.168, -0.128, -0.525),
 ]
 const BASE_ROT := [
 	Vector3(-0.02, 0.10, 0.02),
@@ -28,6 +29,7 @@ const BASE_ROT := [
 	Vector3(0.06, -0.12, 0.04),
 	Vector3(0.06, -0.12, 0.04),
 	Vector3(0.46, 0.04, 0.0),
+	Vector3(-0.015, 0.08, 0.015),
 ]
 const ELBOW_FIRE := Vector3(0.28, -0.31, -0.065)
 const ELBOW_SUPPORT := Vector3(-0.34, -0.36, -0.30)
@@ -48,6 +50,7 @@ var _flash := 0.0
 var _slash := 0.0
 var _trigger := 0.0
 var _cycle := 0.0
+var _awp_bolt := 0.0
 var _kick := Vector3.ZERO
 var _kick_rot := Vector3.ZERO
 var _sway := Vector2.ZERO
@@ -94,6 +97,13 @@ func notify_attack(weapon: int) -> void:
 	if weapon == TrialFighter.KNIFE:
 		_slash = SWING
 		return
+	if weapon == TrialFighter.AWP:
+		_flash = 0.055
+		_trigger = 0.12
+		_awp_bolt = 1.15
+		_kick += Vector3(0.0, 0.024, 0.095)
+		_kick_rot += Vector3(-0.20, 0.02, 0.03)
+		return
 	if weapon >= TrialFighter.FLASH:
 		_kick += Vector3(0.0, 0.03, -0.08)
 		_kick_rot += Vector3(0.35, 0.0, 0.0)
@@ -136,12 +146,13 @@ func _deploy(index: int) -> void:
 	_weapon = index
 	_state = "deploy"
 	_t = 0.0
-	_dur = DEPLOY
+	_dur = 0.55 if index == TrialFighter.AWP else DEPLOY
 	_slash = 0.0
 	_inspect_release = 0.0
 	_flash = 0.0
 	_trigger = 0.0
 	_cycle = 0.0
+	_awp_bolt = 0.0
 	_kick = Vector3.ZERO
 	_kick_rot = Vector3.ZERO
 	var root := weapons[index]
@@ -200,7 +211,7 @@ func _solve_reload_contacts() -> void:
 	_seat_rotation = (wrist.basis * home.basis.orthonormalized().inverse()).get_euler()
 
 	# Place the index pad on the moving mesh using its actual posed finger chain.
-	var rifle := _weapon == TrialFighter.RIFLE
+	var rifle := _weapon == TrialFighter.RIFLE or _weapon == TrialFighter.AWP
 	var part: Node3D = _r["handle"] if rifle else _r["slide"]
 	var mesh: MeshInstance3D = part.get_child(0)
 	var bounds := mesh.get_aabb()
@@ -246,11 +257,12 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 			if _weapon == TrialFighter.KNIFE:
 				_spin_knife(0.0)
 			_rest_hands()
-	var animate_fire_parts := _trigger > 0.0 or _cycle > 0.0
+	var animate_fire_parts := _trigger > 0.0 or _cycle > 0.0 or _awp_bolt > 0.0
 	var show_flash := _flash > 0.0
 	_flash = maxf(_flash - dt, 0.0)
 	_trigger = maxf(_trigger - dt, 0.0)
 	_cycle = maxf(_cycle - dt, 0.0)
+	_awp_bolt = maxf(_awp_bolt - dt, 0.0) if player.weapon == TrialFighter.AWP else 0.0
 	_slash = maxf(_slash - dt, 0.0) if player.weapon == TrialFighter.KNIFE else 0.0
 	var damp := 1.0 - exp(-14.0 * dt)
 	_kick = _kick.lerp(Vector3.ZERO, damp)
@@ -300,6 +312,11 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 		var arc := sin(PI * s) ** 2
 		pos += Vector3(-0.28, 0.05, -0.06) * arc
 		rot += Vector3(0.10, 0.70 * sin(TAU * s), 0.55) * arc
+	if _awp_bolt > 0.0 and _weapon == TrialFighter.AWP and _state == "idle":
+		var u_bolt := clampf(1.0 - _awp_bolt / 1.15, 0.0, 1.0)
+		var tilt_bolt := sin(PI * clampf((u_bolt - 0.16) / 0.72, 0.0, 1.0)) if u_bolt > 0.16 and u_bolt < 0.88 else 0.0
+		pos += Vector3(0.012, -0.010, 0.018) * tilt_bolt
+		rot += Vector3(0.04, 0.10, 0.22) * tilt_bolt
 	pos += _kick
 	rot += _kick_rot
 	pos += Vector3(_sway.x, _sway.y, 0.0)
@@ -346,6 +363,15 @@ func _fire_parts() -> void:
 	if fire != null and _weapon != TrialFighter.KNIFE:
 		var rest: Vector2 = fire["rest_pose"]["index"]
 		VmHands.curl(fire, "index", rest.x + 0.10 * pull, rest.y + 0.35 * pull)
+	if _weapon == TrialFighter.AWP:
+		var handle_awp: Node3D = _r.get("handle")
+		if handle_awp != null and _state != "reload":
+			var u_b := clampf(1.0 - _awp_bolt / 1.15, 0.0, 1.0) if _awp_bolt > 0.0 else 0.0
+			var lift := smoothstep(0.18, 0.30, u_b) * (1.0 - smoothstep(0.74, 0.86, u_b))
+			var back := sin(PI * clampf((u_b - 0.28) / 0.48, 0.0, 1.0)) if (u_b > 0.28 and u_b < 0.76) else 0.0
+			handle_awp.position = (handle_awp.get_meta("home") as Vector3) + Vector3(0.0, 0.0, 0.062 * back)
+			handle_awp.rotation = Vector3(0.0, 0.0, 0.78 * lift)
+		return
 	var recip := sin(PI * clampf(1.0 - _cycle / 0.07, 0.0, 1.0)) if _cycle > 0.0 else 0.0
 	var rifle := _weapon == TrialFighter.RIFLE
 	var part: Node3D = _r["handle"] if rifle else _r["slide"]
@@ -366,7 +392,7 @@ func _deploy_hands(p: float) -> void:
 
 
 func _reload_hands(u: float) -> void:
-	var rifle := _weapon == TrialFighter.RIFLE
+	var rifle := _weapon == TrialFighter.RIFLE or _weapon == TrialFighter.AWP
 	var drop_start := 0.18 if rifle else 0.12
 	var dropped := 0.34 if rifle else 0.30
 	var fetch := 0.46 if rifle else 0.44

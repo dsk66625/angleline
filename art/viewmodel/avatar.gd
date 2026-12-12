@@ -12,7 +12,7 @@ const RUBBER := Color("#293337")
 const GLOVE := Color("#5f594c")
 const OPTIC := Color("#d89c4f")
 const REFLECTIVE := "reflective"
-enum { PISTOL, RIFLE, KNIFE }
+enum { PISTOL, RIFLE, KNIFE, AWP }
 const THIGH := 0.434
 const SHIN := 0.421
 const UPPER_ARM := 0.293
@@ -213,6 +213,15 @@ func _build_weapons() -> void:
 		Vector2(0.146, -0.106), Vector2(0.143, -0.055), Vector2(0.117, -0.015),
 		Vector2(0.068, 0.018), Vector2(0, 0.025)]), 0.013, Vector3(0, 0.016, -0.066), Vector3(0, PI * 0.5, 0))
 	_weapons.append(_mesh(_aim, "Knife", knife))
+	var awp := {}
+	_pad(awp, Color("#465a3c"), Vector3(0.056, 0.072, 0.460), Vector3(0, 0.064, -0.080))
+	_pad(awp, Color("#3a4b32"), Vector3(0.050, 0.078, 0.230), Vector3(0, 0.044, 0.195), Vector3(-0.07, 0, 0))
+	_pad(awp, RUBBER, Vector3(0.050, 0.118, 0.058), Vector3(0, 0.0, 0.0), Vector3(-0.20, 0, 0))
+	_pad(awp, VmWeapons.STEEL_DARK, Vector3(0.028, 0.030, 0.420), Vector3(0, 0.078, -0.490))
+	_pad(awp, VmWeapons.STEEL, Vector3(0.038, 0.034, 0.068), Vector3(0, 0.078, -0.710))
+	_pad(awp, RUBBER, Vector3(0.042, 0.042, 0.290), Vector3(0, 0.128, -0.055))
+	_pad(awp, ARMOUR, Vector3(0.044, 0.095, 0.082), Vector3(0, -0.012, -0.105))
+	_weapons.append(_mesh(_aim, "Awp", awp))
 
 
 ## Find the bend in a two-link chain of fixed lengths. The preferred bend
@@ -249,7 +258,7 @@ func sync_pose(yaw: float, pitch: float, stance: float, weapon: int) -> void:
 			var knee := _joint(hip, ankle, THIGH, SHIN, Vector3(side * 0.20, 0.0, -1.0))
 			_link(_thighs[i], hip, knee)
 			_link(_shins[i], knee, ankle)
-	var visual_weapon := weapon if weapon >= PISTOL and weapon <= KNIFE else KNIFE
+	var visual_weapon := weapon if (weapon >= PISTOL and weapon <= KNIFE) else (AWP if weapon == TrialFighter.AWP else KNIFE)
 	if _weapon != visual_weapon:
 		_weapon = visual_weapon
 		if _swing:

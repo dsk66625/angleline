@@ -3,18 +3,27 @@ extends CharacterBody3D
 
 const UNIT := 0.0254
 const RifleRecoil = preload("res://rifle_recoil.gd")
-enum { PISTOL, RIFLE, KNIFE, FLASH, SMOKE, C4 }
-enum { HIT_NONE, HIT_BODY, HIT_HEAD, HIT_LEG }
-const RUN_SPEED := [240.0, 215.0, 250.0, 245.0, 245.0, 250.0]
+enum { PISTOL, RIFLE, KNIFE, FLASH, SMOKE, C4, AWP }
+enum { HIT_NONE, HIT_BODY, HIT_HEAD, HIT_LEG, HIT_STOMACH }
+const RUN_SPEED := [240.0, 215.0, 250.0, 245.0, 245.0, 250.0, 200.0]
+const AWP_SCOPED_SPEED := 100.0
+const AWP_ZOOM_FOV_43 := [90.0, 40.0, 10.0]
+const AWP_SCOPE_SETTLE := 0.22
+const AWP_RESCOPE_SETTLE := 0.14
 const GRENADE_CAPACITY := [1, 1] # [flash, smoke]
 const THROW_OVERHAND_SPEED := 19.2
 const THROW_UNDERHAND_SPEED := 8.4
 const THROW_CYCLE := 0.35
-const CAPACITY := [13, 30]
-const FIRE_CYCLE := [0.15, RifleRecoil.CYCLE]
-const RELOAD_DURATION := [1.55, 2.10]
+# CS2 official weapon specs: [USP-S, AK-47, Knife, Flash, Smoke, C4, AWP]
+const CAPACITY := [12, 30, 0, 0, 0, 0, 5]
+const FIRE_CYCLE := [0.17, RifleRecoil.CYCLE, 0.40, 0.35, 0.35, 0.0, 1.455]
+const RELOAD_DURATION := [2.20, 2.43, 0.0, 0.0, 0.0, 0.0, 3.67]
+const DEPLOY_TIME := [1.00, 1.00, 1.00, 0.50, 0.50, 0.50, 1.25]
 const KNIFE_REACH := 48.0 * UNIT
-const KNIFE_CYCLE := 0.4
+const KNIFE_STAB_REACH := 32.0 * UNIT
+const KNIFE_CYCLE := 0.40
+const KNIFE_STAB_CYCLE := 1.00
+const KNIFE_RAPID_WINDOW := 1.30
 const HULL_WIDTH := 32.0 * UNIT
 const STAND_HEIGHT := 72.0 * UNIT
 const DUCK_HEIGHT := 54.0 * UNIT
@@ -31,8 +40,8 @@ const FRICTION := 5.2
 const STOP_SPEED := 80.0 * UNIT
 const GROUND_STOP_EPSILON := 3.5 * UNIT
 const GROUND_REFERENCE_HZ := 64.0
-const BASE_SPREAD := [0.38, 0.40165]
-const SHOT_PENALTY := [0.32, 0.4469]
+const BASE_SPREAD := [0.38, 0.40165, 0.0, 0.0, 0.0, 0.0, 0.12]
+const SHOT_PENALTY := [0.32, 0.4469, 0.0, 0.0, 0.0, 0.0, 4.50]
 const RIFLE_SINGLE_RECOVERY := 0.368
 const RIFLE_MOVEMENT_SPREAD := 0.17506
 const RIFLE_MOVEMENT_CURVE := 0.25
@@ -47,6 +56,10 @@ var yaw := 0.0
 var pitch := 0.0
 var eye := STAND_EYE
 var weapon: int = RIFLE
+var primary_weapon: int = RIFLE
+var zoom_level := 0
+var scope_settle := 0.0
+var _bolt_rescope := 0
 var rounds := PackedInt32Array(CAPACITY)
 var grenades := PackedInt32Array(GRENADE_CAPACITY)
 var has_c4 := false
@@ -74,6 +87,7 @@ var _avatar_knife: Node3D
 var _stance := 0.0
 var _fire_held := false
 var _fire_alt_held := false
+var _knife_rapid := 0.0
 var _rifle_recoil := RifleRecoil.new()
 
 func _ready() -> void:
@@ -150,9 +164,35 @@ func hitgroup_at(world_y: float) -> int:
 	var ratio := clampf((world_y - global_position.y) / height, 0.0, 1.0)
 	if ratio >= 0.76:
 		return HIT_HEAD
-	if ratio >= 0.38:
+	if ratio >= 0.54:
 		return HIT_BODY
+	if ratio >= 0.38:
+		return HIT_STOMACH
 	return HIT_LEG
+
+static func is_gun(slot: int) -> bool:
+	return slot == PISTOL or slot == RIFLE or slot == AWP
+
+
+static func vertical_fov_for_zoom(level: int) -> float:
+	var idx := clampi(level, 0, AWP_ZOOM_FOV_43.size() - 1)
+	var h43_rad := deg_to_rad(float(AWP_ZOOM_FOV_43[idx]))
+	return rad_to_deg(2.0 * atan(tan(h43_rad * 0.5) * 0.75))
+
+
+static func zoom_sensitivity_scale(level: int) -> float:
+	if level <= 0:
+		return 1.0
+	var base_tan := tan(deg_to_rad(vertical_fov_for_zoom(0) * 0.5))
+	var cur_tan := tan(deg_to_rad(vertical_fov_for_zoom(level) * 0.5))
+	return cur_tan / base_tan
+
+
+func active_run_speed_u() -> float:
+	if weapon == AWP and zoom_level > 0:
+		return AWP_SCOPED_SPEED
+	return float(RUN_SPEED[weapon])
+
 
 func reset_equipment() -> void:
 	rounds = PackedInt32Array(CAPACITY)
@@ -161,11 +201,15 @@ func reset_equipment() -> void:
 	accuracy_recovery_shots = 0
 	cooldown = 0.0
 	reloading = 0.0
+	zoom_level = 0
+	scope_settle = 0.0
+	_bolt_rescope = 0
 	streak = 0
 	recoil = Vector2.ZERO
 	_rifle_recoil.reset()
 	_fire_held = false
 	_fire_alt_held = false
+	_knife_rapid = 0.0
 
 func respawn(at: Vector3, facing: float) -> void:
 	global_position = at
@@ -174,7 +218,7 @@ func respawn(at: Vector3, facing: float) -> void:
 	yaw = facing
 	pitch = 0.0
 	_stance = 0.0
-	weapon = RIFLE
+	weapon = primary_weapon if primary_weapon in [RIFLE, AWP] else RIFLE
 	shots = 0
 	last_fire = 0.0
 	accuracy_speed = 0.0
@@ -199,13 +243,19 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 			recoil = Vector2.ZERO
 		weapon = next_weapon
 		_show_avatar_weapon()
-		cooldown = maxf(cooldown, 0.22)
+		cooldown = maxf(cooldown, float(DEPLOY_TIME[weapon]))
 		reloading = 0.0
+		zoom_level = 0
+		scope_settle = 0.0
+		_bolt_rescope = 0
 		fire_inaccuracy = 0.0
 		accuracy_recovery_shots = 0
 		streak = 0
 	if not _can_equip(weapon):
-		weapon = RIFLE
+		weapon = primary_weapon if primary_weapon in [RIFLE, AWP] else RIFLE
+		zoom_level = 0
+		scope_settle = 0.0
+		_bolt_rescope = 0
 		_show_avatar_weapon()
 
 	var direction: Vector2 = command.get("move", Vector2.ZERO)
@@ -223,7 +273,11 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 
 	var previous_cooldown := cooldown
 	cooldown = maxf(cooldown - dt, -dt)
-	if weapon == PISTOL or weapon == RIFLE:
+	if _knife_rapid > 0.0:
+		_knife_rapid = maxf(0.0, _knife_rapid - dt)
+	if scope_settle > 0.0:
+		scope_settle = maxf(0.0, scope_settle - dt)
+	if is_gun(weapon):
 		_recover_accuracy(dt)
 	_rifle_recoil.advance(dt)
 	if weapon == RIFLE:
@@ -238,15 +292,40 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 	var continued_fire := held and _fire_held
 	var wants_attack := pressed or (held and (weapon != PISTOL or not _fire_held))
 	_fire_held = held
+	var zoom_event := -1
+	if weapon == AWP:
+		# CS2 post-shot auto-rescope when bolt finishes (unless player cancelled or started reload).
+		if _bolt_rescope > 0 and cooldown <= 0.00001 and reloading == 0.0 and rounds[AWP] > 0:
+			zoom_level = _bolt_rescope
+			_bolt_rescope = 0
+			scope_settle = AWP_RESCOPE_SETTLE
+			zoom_event = zoom_level
+		if alt_pressed and reloading == 0.0:
+			if cooldown > 0.00001:
+				# Pressing RMB during bolt cycle cancels pending auto-rescope.
+				_bolt_rescope = 0
+			else:
+				zoom_level = (zoom_level + 1) % 3
+				scope_settle = AWP_SCOPE_SETTLE if zoom_level > 0 else 0.0
+				zoom_event = zoom_level
+	else:
+		zoom_level = 0
+		scope_settle = 0.0
+		_bolt_rescope = 0
 	if weapon == KNIFE:
-		if not wants_attack or cooldown > 0.00001:
+		var wants_stab := alt_pressed or (alt_held and not wants_attack)
+		if (not wants_attack and not wants_stab) or cooldown > 0.00001:
 			return {}
-		cooldown = KNIFE_CYCLE
+		var is_stab := wants_stab and not wants_attack
+		var is_rapid := (not is_stab) and _knife_rapid > 0.0
+		cooldown = KNIFE_STAB_CYCLE if is_stab else KNIFE_CYCLE
+		_knife_rapid = 0.0 if is_stab else KNIFE_RAPID_WINDOW
 		shots += 1
 		last_fire = 0.0
 		_swing_avatar_knife()
 		return {"origin": eye_position(), "direction": look_direction(yaw, pitch),
-			"weapon": KNIFE, "range": KNIFE_REACH, "shots": shots}
+			"weapon": KNIFE, "range": KNIFE_STAB_REACH if is_stab else KNIFE_REACH,
+			"alt": is_stab, "knife_rapid": is_rapid, "shots": shots}
 	if weapon == FLASH or weapon == SMOKE:
 		var g_idx := 0 if weapon == FLASH else 1
 		var do_overhand := (pressed or (held and not continued_fire))
@@ -264,7 +343,7 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		var throw_origin := eye_position() + throw_dir * 0.36
 		var throw_vel := throw_dir * speed + velocity * 0.35
 		var thrown_weapon := weapon
-		weapon = RIFLE
+		weapon = primary_weapon if primary_weapon in [RIFLE, AWP] else RIFLE
 		_show_avatar_weapon()
 		return {"throw": g_idx, "weapon": thrown_weapon, "origin": throw_origin,
 			"velocity": throw_vel, "underhand": underhand, "shots": shots}
@@ -278,8 +357,13 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 	var manual_reload: bool = bool(command.get("reload", false)) and rounds[weapon] < CAPACITY[weapon]
 	if reloading == 0.0 and (manual_reload or rounds[weapon] <= 0):
 		reloading = RELOAD_DURATION[weapon]
+		zoom_level = 0
+		scope_settle = 0.0
+		_bolt_rescope = 0
 
 	if not wants_attack or cooldown > 0.00001 or reloading > 0.0 or rounds[weapon] <= 0:
+		if zoom_event >= 0:
+			return {"zoom_changed": zoom_event, "origin": eye_position()}
 		return {}
 
 	var fire_interval: float = FIRE_CYCLE[weapon]
@@ -303,6 +387,13 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 	if weapon == RIFLE:
 		shot_recoil = _rifle_recoil.fire(lateness)
 		recoil = _rifle_recoil.aim_offset(_rifle_recoil.elapsed)
+	elif weapon == AWP:
+		shot_recoil = recoil
+		recoil += Vector2(0.0, 3.2)
+		# CS2 AWP immediately unscopes during bolt pull and schedules auto-rescope if mag isn't empty.
+		_bolt_rescope = zoom_level if rounds[AWP] > 0 else 0
+		zoom_level = 0
+		scope_settle = 0.0
 	else:
 		var drift := sin(float(streak) * 0.63) * minf(float(streak) * 0.12, 1.10)
 		recoil += Vector2(drift, 1.45)
@@ -369,7 +460,7 @@ func move_player(input_direction: Vector2, speed_scale: float, jump_speed: float
 		velocity.y = -0.2
 	if not grounded:
 		velocity.y -= GRAVITY * dt * 0.5
-	var run_wish := float(RUN_SPEED[weapon]) * UNIT * magnitude
+	var run_wish := active_run_speed_u() * UNIT * magnitude
 	var desired := run_wish * speed_scale
 	# Air strafes add speed along the input direction. Preserve accumulated momentum.
 	var target_along_wish := desired if grounded else minf(desired, AIR_WISH_SPEED)
@@ -414,7 +505,7 @@ static func ground_friction_step(speed: float, dt: float) -> float:
 	return (1.0 - pow(reference_retained, dt * GROUND_REFERENCE_HZ)) / FRICTION
 
 func _can_equip(slot: int) -> bool:
-	if slot >= PISTOL and slot <= KNIFE:
+	if (slot >= PISTOL and slot <= KNIFE) or slot == AWP:
 		return true
 	if slot == FLASH:
 		return grenades[0] > 0
@@ -426,6 +517,23 @@ func _can_equip(slot: int) -> bool:
 
 
 func spread_degrees() -> float:
+	if weapon == AWP:
+		var run_u := active_run_speed_u()
+		var run_speed_awp := run_u * UNIT
+		var ratio_awp := accuracy_speed / run_speed_awp
+		var excess_awp := maxf(ratio_awp - ACCURATE_SPEED_RATIO, 0.0)
+		if zoom_level > 0:
+			var settle_pen := (scope_settle / AWP_SCOPE_SETTLE) * 1.8 if scope_settle > 0.0 else 0.0
+			if grounded and accuracy_speed <= run_speed_awp * ACCURATE_SPEED_RATIO + SPEED_ROUNDOFF:
+				return settle_pen
+			var move_norm := minf(excess_awp / (1.0 - ACCURATE_SPEED_RATIO), 1.0)
+			var air_pen := 8.5 if not grounded else 0.0
+			return settle_pen + pow(move_norm, 0.75) * 6.2 + air_pen
+		# CS2 authentic AWP unscoped (noscope) spread: wide hipfire cone!
+		var base_noscope := lerpf(4.6, 2.5, _stance)
+		var move_unscoped := minf(excess_awp / (1.0 - ACCURATE_SPEED_RATIO), 1.0) * 4.8
+		var air_unscoped := 7.5 if not grounded else 0.0
+		return base_noscope + move_unscoped + air_unscoped + fire_inaccuracy * 0.4
 	var run_speed := float(RUN_SPEED[weapon]) * UNIT
 	if weapon >= KNIFE or (grounded and accuracy_speed <= run_speed * ACCURATE_SPEED_RATIO + SPEED_ROUNDOFF):
 		return 0.0
@@ -442,17 +550,18 @@ func spread_degrees() -> float:
 
 func state() -> Dictionary:
 	return {"position": global_position, "velocity": velocity, "yaw": yaw, "pitch": pitch,
-		"stance": _stance, "grounded": grounded, "weapon": weapon, "rounds": rounds.duplicate(),
-		"grenades": grenades.duplicate(), "has_c4": has_c4,
+		"stance": _stance, "grounded": grounded, "weapon": weapon, "primary_weapon": primary_weapon,
+		"zoom_level": zoom_level, "scope_settle": scope_settle, "bolt_rescope": _bolt_rescope,
+		"rounds": rounds.duplicate(), "grenades": grenades.duplicate(), "has_c4": has_c4,
 		"fire_inaccuracy": fire_inaccuracy, "accuracy_recovery_shots": accuracy_recovery_shots,
 		"cooldown": cooldown, "reloading": reloading, "streak": streak,
 		"shots": shots, "recoil": recoil, "rifle_recoil": _rifle_recoil.state(),
-		"fire_held": _fire_held, "fire_alt_held": _fire_alt_held}
+		"fire_held": _fire_held, "fire_alt_held": _fire_alt_held, "knife_rapid": _knife_rapid}
 
 func proxy_state() -> Array:
 	return [global_position, yaw, pitch, _stance, weapon, shots, alive, team,
-		rounds[weapon] if (weapon == PISTOL or weapon == RIFLE) else 0, reloading > 0.0,
-		grenades[0], grenades[1], has_c4]
+		rounds[weapon] if is_gun(weapon) else 0, reloading > 0.0,
+		grenades[0], grenades[1], has_c4, zoom_level]
 
 func restore_proxy(data: Array) -> void:
 	if data.size() < 8:
@@ -466,13 +575,14 @@ func restore_proxy(data: Array) -> void:
 	shots = data[5]
 	set_alive(bool(data[6]))
 	team = int(data[7])
-	if data.size() >= 10 and (weapon == PISTOL or weapon == RIFLE):
+	if data.size() >= 10 and is_gun(weapon):
 		rounds[weapon] = int(data[8])
 		reloading = 1.0 if bool(data[9]) else 0.0
 	if data.size() >= 13:
 		grenades[0] = int(data[10])
 		grenades[1] = int(data[11])
 		has_c4 = bool(data[12])
+	zoom_level = int(data[13]) if data.size() >= 14 else 0
 	_apply_stance()
 	_show_avatar_weapon()
 	if alive and weapon == KNIFE and shots > old_shots:
@@ -487,6 +597,10 @@ func restore(data: Dictionary) -> void:
 	_stance = data["stance"]
 	grounded = data["grounded"]
 	weapon = data["weapon"]
+	primary_weapon = int(data.get("primary_weapon", primary_weapon))
+	zoom_level = int(data.get("zoom_level", 0))
+	scope_settle = float(data.get("scope_settle", 0.0))
+	_bolt_rescope = int(data.get("bolt_rescope", 0))
 	rounds = data["rounds"].duplicate()
 	if data.has("grenades"):
 		grenades = PackedInt32Array(data["grenades"])
@@ -501,6 +615,7 @@ func restore(data: Dictionary) -> void:
 	_rifle_recoil.restore(data.get("rifle_recoil", {}), recoil if weapon == RIFLE else Vector2.ZERO)
 	_fire_held = data["fire_held"]
 	_fire_alt_held = bool(data.get("fire_alt_held", false))
+	_knife_rapid = float(data.get("knife_rapid", 0.0))
 	accuracy_speed = Vector2(velocity.x, velocity.z).length()
 	_apply_stance()
 	_show_avatar_weapon()

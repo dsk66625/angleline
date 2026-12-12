@@ -5,7 +5,7 @@ const Game = preload("res://main.gd")
 const PLAY_SCENE = preload("res://main.tscn")
 const KEYS := [KEY_1, KEY_2, KEY_3]
 const SLOTS := [1, 0, 2]
-const NAMES := ["AK-47", "P250", "Knife"]
+const NAMES := ["AK-47", "USP-S", "Knife"]
 const SPEEDS := [215.0, 240.0, 250.0]
 const STANCES := ["run", "walk", "crouch"]
 const SPEED_FACTORS := [1.0, 0.52, 0.34]
@@ -130,13 +130,13 @@ func _melee() -> void:
 	var center := target.global_position
 	_move_to(Vector3(center.x, 0.01, center.z + 3.0))
 	_tap_key(KEY_2)
-	await _ticks(64)
+	await _ticks(132)
 	_left_click()
 	await _ticks(2)
 	var original_ammo := player.rounds.duplicate()
-	_expect(original_ammo[0] == 12, "Ammo preservation test needs a partly empty pistol")
+	_expect(original_ammo[0] == 11, "Ammo preservation test needs a partly empty pistol")
 	_tap_key(KEY_3)
-	await _ticks(64)
+	await _ticks(132)
 	var hits := game._number_hits
 	var attacks := game._test_fires
 	_left_click()
@@ -170,7 +170,7 @@ func _melee() -> void:
 	_expect(game._number_hits == hits + 1, "Knife hit a target behind cover")
 	_expect(player.reloading == 0.0 and player.rounds == original_ammo, "Knife attacks or reload modified gun ammo")
 	_tap_key(KEY_2)
-	await _ticks(64)
+	await _ticks(132)
 	_left_click()
 	await _ticks(2)
 	_expect(player.weapon == 0 and player.rounds[0] == original_ammo[0] - 1, "Pistol did not fire after switching back from knife")
@@ -179,7 +179,7 @@ func _melee() -> void:
 func _auto_reload_presentation() -> void:
 	player.reset_equipment()
 	_tap_key(KEY_1)
-	await _ticks(64)
+	await _ticks(132)
 	player.rounds[TrialFighter.RIFLE] = 1
 	_left_click()
 	await _ticks(8) # HUD refreshes at 20 Hz; the animation starts on the first render frame.

@@ -66,15 +66,15 @@ func _check_assets_and_audio() -> void:
 		_expect(wav != null and wav.mix_rate == 48000 and wav.stereo and wav.data.size() > 64,
 			"invalid procedural utility WAV: " + key)
 
-	# Verify VmWeapons builds all 6 slots (PISTOL..C4).
+	# Verify VmWeapons builds all 7 slots (PISTOL..AWP).
 	var weapons: Array[Node3D] = VmWeapons.build_all()
-	_expect(weapons.size() == 6, "VmWeapons expected 6 weapon models, got %d" % weapons.size())
-	for slot in [Fighter.FLASH, Fighter.SMOKE, Fighter.C4]:
+	_expect(weapons.size() == 7, "VmWeapons expected 7 weapon models, got %d" % weapons.size())
+	for slot in [Fighter.FLASH, Fighter.SMOKE, Fighter.C4, Fighter.AWP]:
 		_expect(weapons[slot] is Node3D and weapons[slot].get_child_count() > 0,
 			"VmWeapons missing geometry for slot %d" % slot)
 	for node in weapons:
 		node.free()
-	print("UTILITY_ASSETS sfx=", expected_sfx.size(), " viewmodel_slots=6")
+	print("UTILITY_ASSETS sfx=", expected_sfx.size(), " viewmodel_slots=7")
 
 
 func _check_grenades_and_occlusion() -> void:
@@ -87,8 +87,8 @@ func _check_grenades_and_occlusion() -> void:
 	var p := game.local_player
 	p.respawn(Dust2.SPAWNS[0], 0.0)
 	p.grenades = PackedInt32Array([1, 1])
-	# Equip Flash and wait out the 0.22s draw delay before throwing.
-	for _eq in 32:
+	# Equip Flash and wait out the 0.50s draw delay before throwing.
+	for _eq in 68:
 		p.step({"weapon": Fighter.FLASH, "yaw": 0.0, "pitch": 0.15}, Game.TICK)
 	var over := p.step({"weapon": Fighter.FLASH, "yaw": 0.0, "pitch": 0.15, "fire": true, "fire_pressed": true}, Game.TICK)
 	_expect(over.has("throw") and int(over["throw"]) == 0, "overhand flash throw did not trigger")
@@ -100,7 +100,7 @@ func _check_grenades_and_occlusion() -> void:
 
 	p.grenades = PackedInt32Array([1, 1])
 	# Wait out throw cooldown + draw delay before underhand lob.
-	for _eq in 50:
+	for _eq in 72:
 		p.step({"weapon": Fighter.FLASH, "yaw": 0.0, "pitch": 0.15}, Game.TICK)
 	var under := p.step({"weapon": Fighter.FLASH, "yaw": 0.0, "pitch": 0.15, "fire_alt": true}, Game.TICK)
 	_expect(under.has("throw") and int(under["throw"]) == 0, "underhand flash lob did not trigger")

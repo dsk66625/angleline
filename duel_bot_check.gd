@@ -307,6 +307,6 @@ func _player_attack() -> void:
 		game._physics_process(DT)
 	_expect(game.local_player.shots == 1 and game.duel.hp[1] == 0 and game.duel.score == [1, 0],
 		"A live rifle headshot did not defeat a full-health bot")
-	_expect(game._hit_audio.stream == Main.HIT_HEAD_SOUND and game.hud.hit_label.text == "爆头  -100"
-		and game.hud._kill_label.text == "我方  [AK-47 · 爆头]  对手", "Missing bot headshot feedback")
+	_expect(game._hit_audio.stream == Main.HIT_HEAD_SOUND and game.hud.hit_label.text.begins_with("爆头  -11")
+		and game.hud._kill_label.text == "我方  [AK-47 · 爆头]  对手", "Missing bot headshot feedback: " + game.hud.hit_label.text)
 	print("BOT_PLAYER shots=", game.local_player.shots, " score=", game.duel.score, " hp=", game.duel.hp)

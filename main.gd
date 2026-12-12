@@ -31,7 +31,7 @@ enum MotionContact { SPAWN, FLOOR, AIR }
 
 var options := {"sensitivity": 1.0, "axis_x": 1.0, "axis_y": 1.0, "nickname": "", "view": 0,
 	"resolution": Vector2i.ZERO, "fullscreen": false, "cap": 0, "vsync": false, "volume": 65,
-	"radar": 0, "crosshair": Reticle.DEFAULTS.duplicate()}
+	"radar": 0, "primary": 0, "crosshair": Reticle.DEFAULTS.duplicate()}
 var _last_window_target := Vector2i(-1, -1)
 var world: TrialWorld
 var practice_map_id := "RANGE"
@@ -64,6 +64,10 @@ var update_menu: UpdateMenu
 var active_play := false
 var aim := Vector2.ZERO
 var requested_weapon := Fighter.RIFLE
+var _last_weapon := Fighter.PISTOL
+var _pending_primary := -1
+var _live_ticks := 0
+var _awp_bolt_timer := 0.0
 var _jump_pressed := false
 var _fire_pressed := false
 var _fire_alt_pressed := false
@@ -107,6 +111,10 @@ var _sound_next: Array[int] = [0, 0, 0]
 var _hit_audio: AudioStreamPlayer
 var _local_motion: AudioStreamPlayer
 var _utility_audio: AudioStreamPlayer
+var _awp_sounds: Dictionary = {}
+var _awp_audio: Array[AudioStreamPlayer] = []
+var _awp_audio_next := 0
+var _awp_fire_next := 0
 var _last_util_info := ""
 # Index 0 follows the local fighter, index 1 the host's simulation of the single bot/legacy guest.
 var _step_distance: Array[float] = [0.0, 0.0]
@@ -186,6 +194,7 @@ func _ready() -> void:
 	hud.bot_exit_requested.connect(_stop_bot_duel)
 	hud.practice_map_changed.connect(_set_practice_map)
 	hud.duel_map_changed.connect(_set_duel_map)
+	hud.primary_weapon_selected.connect(func(slot: int) -> void: _select_primary_weapon(slot, true))
 	hud.reset_requested.connect(_reset_player)
 	hud.quit_requested.connect(get_tree().quit)
 	duel.changed.connect(_update_duel_hud)
@@ -265,6 +274,77 @@ func _set_team_modal(open: bool) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+func _set_weapon_modal(open: bool) -> void:
+	if open:
+		var note := ""
+		if not _can_instant_swap_primary():
+			note = "本回合购买时间已过：选择的新主武器将在下回合自动生效"
+		hud.set_primary_weapon_state(local_player.primary_weapon, _pending_primary, note)
+	hud.set_weapon_modal_open(open)
+	if open:
+		_jump_pressed = false
+		_fire_pressed = false
+		_fire_alt_pressed = false
+		_reload_pressed = false
+		_drop_c4_pressed = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif active_play and _smoke.is_empty() and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _can_instant_swap_primary() -> bool:
+	if bot == null and not link.in_room and not link.remote_ready:
+		return true
+	if duel.phase in ["offline", "waiting", "freeze"]:
+		return true
+	return duel.phase == "live" and _live_ticks <= 15 * 128
+
+
+func _select_weapon_slot(slot: int) -> void:
+	if slot != requested_weapon:
+		if requested_weapon in [Fighter.PISTOL, Fighter.RIFLE, Fighter.KNIFE, Fighter.AWP]:
+			_last_weapon = requested_weapon
+		requested_weapon = slot
+		_awp_bolt_timer = 0.0
+
+
+func _quick_switch_last_weapon() -> void:
+	var current := local_player.weapon
+	var target := _last_weapon
+	if target == current or not local_player._can_equip(target):
+		if current == local_player.primary_weapon:
+			target = Fighter.PISTOL
+		else:
+			target = local_player.primary_weapon
+	if target != current and local_player._can_equip(target):
+		_select_weapon_slot(target)
+
+
+func _select_primary_weapon(slot: int, equip_now: bool) -> void:
+	if slot not in [Fighter.RIFLE, Fighter.AWP]:
+		return
+	var weapon_label := "AWP 狙击步枪" if slot == Fighter.AWP else "AK-47 突击步枪"
+	if _can_instant_swap_primary():
+		_pending_primary = -1
+		local_player.primary_weapon = slot
+		if equip_now or local_player.weapon in [Fighter.RIFLE, Fighter.AWP]:
+			_select_weapon_slot(slot)
+		hud.set_primary_weapon_state(local_player.primary_weapon, -1)
+		hud.connection_status("主武器已切换：" + weapon_label)
+	else:
+		_pending_primary = slot
+		hud.set_primary_weapon_state(local_player.primary_weapon, _pending_primary,
+			"本回合购买时间已过：下回合将自动装备 " + weapon_label)
+		hud.connection_status("已预约下回合主武器：" + weapon_label)
+
+
+func _apply_pending_primary() -> void:
+	if _pending_primary in [Fighter.RIFLE, Fighter.AWP]:
+		local_player.primary_weapon = _pending_primary
+		_pending_primary = -1
+	hud.set_primary_weapon_state(local_player.primary_weapon, -1)
+
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_ESCAPE:
@@ -279,12 +359,32 @@ func _input(event: InputEvent) -> void:
 				_set_team_modal(false)
 				get_viewport().set_input_as_handled()
 				return
+			if active_play and hud.is_weapon_modal_open():
+				_set_weapon_modal(false)
+				get_viewport().set_input_as_handled()
+				return
 			if active_play:
 				_pause()
 			else:
 				_resume()
 			get_viewport().set_input_as_handled()
 			return
+		if active_play and not _is_spectating() and not hud.is_team_modal_open():
+			if event.physical_keycode == KEY_B:
+				_set_weapon_modal(not hud.is_weapon_modal_open())
+				get_viewport().set_input_as_handled()
+				return
+			if hud.is_weapon_modal_open():
+				match event.physical_keycode:
+					KEY_1:
+						_select_primary_weapon(Fighter.RIFLE, true)
+						_set_weapon_modal(false)
+						get_viewport().set_input_as_handled()
+					KEY_2:
+						_select_primary_weapon(Fighter.AWP, true)
+						_set_weapon_modal(false)
+						get_viewport().set_input_as_handled()
+				return
 		if active_play and link.in_room and duel.mode == "team":
 			if event.physical_keycode == KEY_M:
 				_set_team_modal(not hud.is_team_modal_open())
@@ -305,7 +405,7 @@ func _input(event: InputEvent) -> void:
 						_set_team_modal(false)
 						get_viewport().set_input_as_handled()
 				return
-		if active_play and not hud.is_team_modal_open():
+		if active_play and not hud.is_team_modal_open() and not hud.is_weapon_modal_open():
 			if event.physical_keycode == KEY_N:
 				var next_mode := hud.radar.cycle_mode()
 				options["radar"] = next_mode
@@ -319,25 +419,27 @@ func _input(event: InputEvent) -> void:
 					_cycle_spectate(1)
 				return
 			match event.physical_keycode:
-				KEY_1: requested_weapon = Fighter.RIFLE
-				KEY_2: requested_weapon = Fighter.PISTOL
-				KEY_3: requested_weapon = Fighter.KNIFE
+				KEY_1: _select_weapon_slot(local_player.primary_weapon)
+				KEY_2: _select_weapon_slot(Fighter.PISTOL)
+				KEY_3: _select_weapon_slot(Fighter.KNIFE)
 				KEY_4:
 					if local_player.grenades[0] > 0:
-						requested_weapon = Fighter.FLASH
+						_select_weapon_slot(Fighter.FLASH)
 				KEY_5:
 					if local_player.grenades[1] > 0:
-						requested_weapon = Fighter.SMOKE
+						_select_weapon_slot(Fighter.SMOKE)
 				KEY_6:
 					if local_player.has_c4:
-						requested_weapon = Fighter.C4
+						_select_weapon_slot(Fighter.C4)
+				KEY_7: _select_primary_weapon(Fighter.AWP, true)
+				KEY_Q: _quick_switch_last_weapon()
 				KEY_G: _drop_c4_pressed = true
 				KEY_SPACE: _jump_pressed = true
 				KEY_R: _reload_pressed = true
 				KEY_F: _viewmodel.inspect()
 				KEY_F2: _reset_player()
 				KEY_F3: _cycle_dust2_spot()
-	if not active_play or hud.is_team_modal_open():
+	if not active_play or hud.is_team_modal_open() or hud.is_weapon_modal_open():
 		return
 	if _is_spectating():
 		if event is InputEventMouseButton and event.pressed:
@@ -348,7 +450,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseMotion:
 		var axis := Vector2(options["axis_x"], options["axis_y"])
-		aim += Fighter.turn_delta(event.screen_relative, options["sensitivity"], axis)
+		var zoom_scale := Fighter.zoom_sensitivity_scale(local_player.zoom_level if local_player.weapon == Fighter.AWP else 0)
+		aim += Fighter.turn_delta(event.screen_relative, options["sensitivity"] * zoom_scale, axis)
 		aim.x = wrapf(aim.x, -PI, PI)
 		aim.y = clampf(aim.y, deg_to_rad(-89), deg_to_rad(89))
 	elif event is InputEventMouseButton and event.pressed:
@@ -366,6 +469,7 @@ func _pause() -> void:
 	_reload_pressed = false
 	_drop_c4_pressed = false
 	hud.set_team_modal_open(false)
+	hud.set_weapon_modal_open(false)
 	hud.set_scoreboard_visible(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	hud.load_values(options)
@@ -375,6 +479,7 @@ func _pause() -> void:
 func _resume(capture_mouse: bool = true) -> void:
 	active_play = true
 	hud.set_team_modal_open(false)
+	hud.set_weapon_modal_open(false)
 	hud.show_menu(false)
 	if capture_mouse and _smoke.is_empty() and DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -405,6 +510,7 @@ func _load_options() -> void:
 	options["cap"] = clampi(options["cap"], 0, 2000)
 	options["volume"] = clampi(options["volume"], 0, 100)
 	options["radar"] = clampi(int(options.get("radar", 0)), 0, 2)
+	options["primary"] = clampi(int(options.get("primary", 0)), 0, 1)
 	options["crosshair"] = Reticle.normalize(options["crosshair"])
 
 
@@ -421,6 +527,18 @@ func _save_options(values: Dictionary) -> void:
 func _apply_options() -> void:
 	hud.crosshair.apply_style(options["crosshair"])
 	hud.set_radar_mode(int(options.get("radar", 0)))
+	var default_primary := Fighter.AWP if int(options.get("primary", 0)) == 1 else Fighter.RIFLE
+	if local_player != null:
+		if _can_instant_swap_primary():
+			if local_player.primary_weapon != default_primary:
+				var holding_primary := local_player.weapon == local_player.primary_weapon
+				local_player.primary_weapon = default_primary
+				if holding_primary:
+					requested_weapon = default_primary
+		else:
+			if local_player.primary_weapon != default_primary:
+				_pending_primary = default_primary
+		hud.set_primary_weapon_state(local_player.primary_weapon, _pending_primary)
 	_radar_ui_dirty = true
 	var window := get_window()
 	Engine.max_fps = options["cap"]
@@ -444,6 +562,8 @@ func _apply_options() -> void:
 	_hit_audio.volume_db = volume
 	_local_motion.volume_db = volume + LOCAL_MOTION_DB
 	_utility_audio.volume_db = volume
+	for voice in _awp_audio:
+		voice.volume_db = volume
 
 
 func _fit_window(selected: Vector2i) -> void:
@@ -1007,6 +1127,9 @@ func _return_to_warmup() -> void:
 
 func _spawn_team_round() -> void:
 	_reset_motion_audio()
+	_apply_pending_primary()
+	_live_ticks = 0
+	_awp_bolt_timer = 0.0
 	utility.clear_all()
 	_radar_spotted.clear()
 	_radar_c4_spotted = false
@@ -1038,21 +1161,22 @@ func _sync_c4_possession() -> void:
 	var carried := duel.is_bomb_mode() and str(duel.bomb.get("state", "none")) == "carried"
 	var carrier_id := int(duel.bomb.get("carrier_id", 0)) if carried else 0
 	local_player.has_c4 = carried and local_player.peer_id == carrier_id
+	var local_fallback := local_player.primary_weapon if local_player.primary_weapon in [Fighter.RIFLE, Fighter.AWP] else Fighter.RIFLE
 	if not local_player.has_c4:
 		if local_player.weapon == Fighter.C4:
-			local_player.weapon = Fighter.RIFLE
+			local_player.weapon = local_fallback
 		if requested_weapon == Fighter.C4:
-			requested_weapon = Fighter.RIFLE
+			requested_weapon = local_fallback
 	if requested_weapon == Fighter.FLASH and local_player.grenades[0] <= 0:
-		requested_weapon = Fighter.RIFLE
+		requested_weapon = local_fallback
 	elif requested_weapon == Fighter.SMOKE and local_player.grenades[1] <= 0:
-		requested_weapon = Fighter.RIFLE
+		requested_weapon = local_fallback
 	for pid: int in remote_fighters.keys():
 		var f: TrialFighter = remote_fighters[pid]
 		if is_instance_valid(f):
 			f.has_c4 = carried and pid == carrier_id
 			if not f.has_c4 and f.weapon == Fighter.C4:
-				f.weapon = Fighter.RIFLE
+				f.weapon = f.primary_weapon if f.primary_weapon in [Fighter.RIFLE, Fighter.AWP] else Fighter.RIFLE
 
 
 func _load_world(next: TrialWorld) -> void:
@@ -1070,6 +1194,9 @@ func _load_world(next: TrialWorld) -> void:
 
 func _spawn_round() -> void:
 	_reset_motion_audio()
+	_apply_pending_primary()
+	_live_ticks = 0
+	_awp_bolt_timer = 0.0
 	utility.clear_all()
 	_radar_spotted.clear()
 	_radar_c4_spotted = false
@@ -1098,6 +1225,7 @@ func _spawn_round() -> void:
 
 func _reset_view() -> void:
 	requested_weapon = local_player.weapon
+	_awp_bolt_timer = 0.0
 	aim = Vector2(local_player.yaw, local_player.pitch)
 	_aim_prior = aim
 	_eye_prior = local_player.eye_position()
@@ -1320,6 +1448,9 @@ func _reconcile_team(snapshot: Dictionary) -> void:
 	if snapshot.has("util"):
 		utility.restore_network_state(snapshot["util"])
 	if new_round:
+		_apply_pending_primary()
+		_live_ticks = 0
+		_awp_bolt_timer = 0.0
 		hud.clear_flash_and_smoke()
 
 	if my_alive and snapshot.has("self"):
@@ -1354,7 +1485,7 @@ func _reconcile_team(snapshot: Dictionary) -> void:
 
 func _read_player() -> Dictionary:
 	var d := Vector2.ZERO
-	var can_control := active_play and not hud.is_team_modal_open() and not _is_spectating()
+	var can_control := active_play and not hud.is_team_modal_open() and not hud.is_weapon_modal_open() and not _is_spectating()
 	var jump_held := can_control and Input.is_physical_key_pressed(KEY_SPACE)
 	if can_control:
 		d.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
@@ -1421,6 +1552,10 @@ func _physics_process(_dt: float) -> void:
 			_send_world_snapshot()
 		return
 	var frozen := playing_duel and duel.phase == "freeze"
+	if duel.phase == "live":
+		_live_ticks += 1
+	elif duel.phase != "offline":
+		_live_ticks = 0
 	if frozen:
 		_freeze_command(command)
 	if link.remote_ready and not link.is_host:
@@ -1445,7 +1580,11 @@ func _physics_process(_dt: float) -> void:
 	var local_impact := {}
 	var other_impact := {}
 	if not local_shot.is_empty():
-		if local_shot.has("throw"):
+		if local_shot.has("zoom_changed"):
+			_play_awp_sound("zoom")
+			if hosting:
+				link.send_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID, "awp_zoom": true, "origin": local_shot["origin"]})
+		elif local_shot.has("throw"):
 			requested_weapon = local_player.weapon
 			_viewmodel.notify_attack(local_shot["weapon"])
 			utility.spawn_grenade(int(local_shot["throw"]), 0, local_shot["origin"], local_shot["velocity"])
@@ -1453,6 +1592,8 @@ func _physics_process(_dt: float) -> void:
 			_test_fires += 1
 			local_impact = _cast(local_shot, local_player)
 			_viewmodel.notify_attack(local_shot["weapon"])
+			if local_shot["weapon"] == Fighter.AWP and local_player.rounds[Fighter.AWP] > 0:
+				_awp_bolt_timer = 0.28
 			_feedback(local_impact, true)
 			if hosting:
 				_send_duel_shot(local_impact, 0)
@@ -1460,11 +1601,14 @@ func _physics_process(_dt: float) -> void:
 	if bot == null and not hosting:
 		return
 	if not other_shot.is_empty():
-		_test_received += 1
-		other_impact = _cast(other_shot, remote_player)
-		_feedback(other_impact, false)
-		if hosting:
-			_send_duel_shot(other_impact, 1)
+		if other_shot.has("zoom_changed"):
+			_play_spatial_sound(_awp_sounds["zoom"], other_shot["origin"])
+		else:
+			_test_received += 1
+			other_impact = _cast(other_shot, remote_player)
+			_feedback(other_impact, false)
+			if hosting:
+				_send_duel_shot(other_impact, 1)
 	if frozen:
 		duel.advance()
 	elif not local_impact.is_empty() or not other_impact.is_empty():
@@ -1475,6 +1619,10 @@ func _physics_process(_dt: float) -> void:
 
 
 func _physics_team(command: Dictionary) -> void:
+	if duel.phase == "live":
+		_live_ticks += 1
+	else:
+		_live_ticks = 0
 	var hosting := link.is_host
 	if not hosting:
 		# Guest client prediction.
@@ -1496,13 +1644,17 @@ func _physics_team(command: Dictionary) -> void:
 		_seq += 1
 		var guest_shot := _step_with_audio(local_player, command)
 		if not guest_shot.is_empty():
-			if guest_shot.has("throw"):
+			if guest_shot.has("zoom_changed"):
+				_play_awp_sound("zoom")
+			elif guest_shot.has("throw"):
 				requested_weapon = local_player.weapon
 				_viewmodel.notify_attack(guest_shot["weapon"])
 			else:
 				_test_fires += 1
 				var guest_impact := _cast(guest_shot, local_player)
 				_viewmodel.notify_attack(guest_shot["weapon"])
+				if guest_shot["weapon"] == Fighter.AWP and local_player.rounds[Fighter.AWP] > 0:
+					_awp_bolt_timer = 0.28
 				_feedback(guest_impact, true)
 		return
 
@@ -1545,9 +1697,13 @@ func _physics_team(command: Dictionary) -> void:
 			command["fire_pressed"] = false
 		var host_shot := _step_with_audio(local_player, command)
 		if not host_shot.is_empty():
-			if host_shot.has("throw"):
-				requested_weapon = local_player.weapon
-			pending_shots.append({"peer_id": Link.HOST_ID, "fighter": local_player, "shot": host_shot})
+			if host_shot.has("zoom_changed"):
+				_play_awp_sound("zoom")
+				link.broadcast_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID, "awp_zoom": true, "origin": host_shot["origin"]})
+			else:
+				if host_shot.has("throw"):
+					requested_weapon = local_player.weapon
+				pending_shots.append({"peer_id": Link.HOST_ID, "fighter": local_player, "shot": host_shot})
 
 	# Step all living human guest fighters.
 	for pid: int in link.connected_peer_ids():
@@ -1570,7 +1726,11 @@ func _physics_team(command: Dictionary) -> void:
 			peer_cmd["fire_pressed"] = false
 		var peer_shot := _step_peer_with_audio(pid, fighter, peer_cmd)
 		if not peer_shot.is_empty():
-			pending_shots.append({"peer_id": pid, "fighter": fighter, "shot": peer_shot})
+			if peer_shot.has("zoom_changed"):
+				_play_spatial_sound(_awp_sounds["zoom"], peer_shot["origin"])
+				link.broadcast_shot({"epoch": duel.epoch, "peer_id": pid, "awp_zoom": true, "origin": peer_shot["origin"]}, pid)
+			else:
+				pending_shots.append({"peer_id": pid, "fighter": fighter, "shot": peer_shot})
 
 	# Step all living Room Bots (multi-target, smoke/flash aware, Dust2 Bomb plant/defuse AI!).
 	var team_lists := [[], []]
@@ -1632,6 +1792,8 @@ func _physics_team(command: Dictionary) -> void:
 		if pid == Link.HOST_ID:
 			_test_fires += 1
 			_viewmodel.notify_attack(shot["weapon"])
+			if shot["weapon"] == Fighter.AWP and local_player.rounds[Fighter.AWP] > 0:
+				_awp_bolt_timer = 0.28
 			_feedback(impact, true)
 		else:
 			_test_received += 1
@@ -1920,6 +2082,9 @@ func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 	var victim_id := 0
 	var hitgroup := Fighter.HIT_NONE
 	var normal := Vector3.ZERO
+	var is_alt := bool(shot.get("alt", false))
+	var is_rapid := bool(shot.get("knife_rapid", false))
+	var backstab := false
 	if not impact.is_empty():
 		end = impact["position"]
 		normal = impact["normal"]
@@ -1933,9 +2098,15 @@ func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 				victim_id = victim_fighter.peer_id
 				if (not link.in_room and not link.remote_ready) or link.is_host:
 					hitgroup = victim_fighter.hitgroup_at(end.y)
+				if shot["weapon"] == Fighter.KNIFE and is_alt:
+					var atk_h := Vector2(shot["direction"].x, shot["direction"].z)
+					var vic_h := Vector2(-sin(victim_fighter.yaw), -cos(victim_fighter.yaw))
+					if atk_h.length_squared() > 0.0001 and atk_h.normalized().dot(vic_h) > 0.475:
+						backstab = true
+	var dist_m := origin.distance_to(end)
 	return {"origin": origin, "end": end, "normal": normal, "target": target,
 		"victim_id": victim_id, "hitgroup": hitgroup,
-		"damage": DuelMatch.damage_for(shot["weapon"], hitgroup),
+		"damage": DuelMatch.damage_for(shot["weapon"], hitgroup, dist_m, is_alt, backstab, is_rapid),
 		"weapon": shot["weapon"], "shots": shot["shots"]}
 
 
@@ -1945,6 +2116,10 @@ func _receive_shot(event: Dictionary) -> void:
 	if event.has("motion_sound"):
 		if int(event.get("peer_id", -1)) != link.local_id:
 			_play_motion_sound(event["motion_sound"], false, event["origin"])
+		return
+	if event.has("awp_zoom"):
+		if int(event.get("peer_id", -1)) != link.local_id:
+			_play_spatial_sound(_awp_sounds["zoom"], event["origin"])
 		return
 	if event.has("utility_event"):
 		var uev: String = event["utility_event"]
@@ -1984,11 +2159,31 @@ func _receive_shot(event: Dictionary) -> void:
 
 
 func _play_weapon_sound(which: int) -> void:
+	if which == Fighter.AWP:
+		_play_awp_sound("fire")
+		return
 	var variants: Array = _sounds[which]
 	var voice := _audio[_audio_next]
 	_audio_next = (_audio_next + 1) % _audio.size()
 	voice.stream = variants[_sound_next[which] % variants.size()]
 	_sound_next[which] += 1
+	if DisplayServer.get_name() != "headless":
+		voice.play()
+
+
+func _play_awp_sound(kind: String) -> void:
+	if _awp_audio.is_empty() or not _awp_sounds.has(kind):
+		return
+	var stream: AudioStreamWAV
+	if kind == "fire":
+		var bank: Array = _awp_sounds["fire"]
+		stream = bank[_awp_fire_next % bank.size()]
+		_awp_fire_next += 1
+	else:
+		stream = _awp_sounds[kind]
+	var voice := _awp_audio[_awp_audio_next]
+	_awp_audio_next = (_awp_audio_next + 1) % _awp_audio.size()
+	voice.stream = stream
 	if DisplayServer.get_name() != "headless":
 		voice.play()
 
@@ -2112,8 +2307,12 @@ func _feedback(event: Dictionary, own: bool) -> void:
 	elif not _opponent_audio.is_empty():
 		if _smoke in ["--smoke-host", "--smoke-client"]:
 			_test_last_remote_weapon = event["weapon"]
-		var bank: Array = _sounds[event["weapon"]]
-		_play_spatial_sound(bank[(int(event["shots"]) - 1) % bank.size()], event["origin"])
+		if event["weapon"] == Fighter.AWP:
+			var abank: Array = _awp_sounds["fire"]
+			_play_spatial_sound(abank[(int(event["shots"]) - 1) % abank.size()], event["origin"])
+		elif int(event["weapon"]) < _sounds.size():
+			var bank: Array = _sounds[event["weapon"]]
+			_play_spatial_sound(bank[(int(event["shots"]) - 1) % bank.size()], event["origin"])
 	if event["weapon"] == Fighter.KNIFE:
 		return
 	var origin: Vector3 = event["origin"]
@@ -2127,13 +2326,15 @@ func _feedback(event: Dictionary, own: bool) -> void:
 		_mark_next = (_mark_next + 1) % _marks.size()
 	var direction := origin.direction_to(end)
 	var tracer := _tracer_pool[_tracer_next]
-	var length := minf(origin.distance_to(end) * 0.35, 2.8)
+	var is_awp := int(event["weapon"]) == Fighter.AWP
+	var length := minf(origin.distance_to(end) * (0.55 if is_awp else 0.35), 5.6 if is_awp else 2.8)
 	if length > 0.05:
 		var center := end - direction * length * 0.5
 		var up := Vector3.RIGHT if absf(direction.dot(Vector3.UP)) > 0.98 else Vector3.UP
-		tracer.global_transform = Transform3D(Basis.looking_at(direction, up).scaled_local(Vector3(1, 1, length)), center)
+		var girth := 1.8 if is_awp else 1.0
+		tracer.global_transform = Transform3D(Basis.looking_at(direction, up).scaled_local(Vector3(girth, girth, length)), center)
 		tracer.visible = true
-		_tracer_timers[_tracer_next] = 0.105
+		_tracer_timers[_tracer_next] = 0.16 if is_awp else 0.105
 		_tracer_next = (_tracer_next + 1) % _tracer_pool.size()
 
 
@@ -2195,7 +2396,7 @@ func _update_spectator_view() -> void:
 		if is_instance_valid(fighter):
 			fighter.set_avatar_visible(pid != _spectate_id)
 	_viewmodel.visible = false
-	hud.crosshair.visible = false
+	hud.set_weapon_crosshair_hidden(true)
 	hud.hit_label.visible = false
 	if _spectate_id != 0:
 		var target := _fighter_for_peer(_spectate_id)
@@ -2203,6 +2404,9 @@ func _update_spectator_view() -> void:
 		if target != null and not info.is_empty():
 			camera.position = target.eye_position()
 			camera.rotation = Vector3(target.pitch, target.yaw, 0.0)
+			var tzoom := target.zoom_level if target.weapon == Fighter.AWP else 0
+			camera.fov = Fighter.vertical_fov_for_zoom(tzoom)
+			hud.set_scope_state(tzoom, target.spread_degrees())
 			var team_name := DuelMatch.team_label(int(info["team"]), duel.map_id)
 			var hint := "左键/空格切换视角 · " if candidates.size() > 1 else ""
 			hud.set_spectator_banner("正在观战：%s（%s · 生命 %d） · %sM 选边" % [info["name"], team_name, int(info["hp"]), hint])
@@ -2210,6 +2414,8 @@ func _update_spectator_view() -> void:
 	var spec: Dictionary = Dust2Arena.SPEC_VIEW if duel.map_id == "DUST2" else DuelArena.SPEC_VIEW
 	camera.position = spec["pos"]
 	camera.rotation = Vector3(float(spec["pitch"]), float(spec["yaw"]), 0.0)
+	camera.fov = VERTICAL_FOV
+	hud.set_scope_state(0, 0.0)
 	hud.set_spectator_banner("自由观察视角 · 按 M 选择阵营加入对战")
 
 
@@ -2537,7 +2743,11 @@ func _process(dt: float) -> void:
 		for fighter: TrialFighter in remote_fighters.values():
 			if is_instance_valid(fighter):
 				fighter.set_avatar_visible(true)
-		_viewmodel.visible = true
+		var active_zoom := local_player.zoom_level if local_player.weapon == Fighter.AWP else 0
+		camera.fov = Fighter.vertical_fov_for_zoom(active_zoom)
+		_viewmodel.visible = active_zoom == 0
+		hud.set_weapon_crosshair_hidden(local_player.weapon == Fighter.AWP)
+		hud.set_scope_state(active_zoom, local_player.spread_degrees())
 		hud.set_spectator_banner("")
 		camera.position = _eye_prior.lerp(local_player.eye_position(), Engine.get_physics_interpolation_fraction())
 		var recoil := local_player.recoil
@@ -2545,6 +2755,14 @@ func _process(dt: float) -> void:
 		var look_delta := aim - _aim_prior
 		_aim_prior = aim
 		_viewmodel.tick(dt, local_player, look_delta)
+	if _awp_bolt_timer > 0.0:
+		if local_player.weapon != Fighter.AWP or not local_player.alive or local_player.reloading > 0.0:
+			_awp_bolt_timer = 0.0
+		else:
+			_awp_bolt_timer -= dt
+			if _awp_bolt_timer <= 0.0:
+				_awp_bolt_timer = 0.0
+				_play_awp_sound("bolt")
 
 	hud.set_scoreboard_visible(active_play and link.in_room and duel.mode == "team" and Input.is_physical_key_pressed(KEY_TAB))
 	_update_teammate_markers()
@@ -2603,13 +2821,20 @@ func _update_player_stats(spread: float) -> void:
 		_update_ammo(target)
 		return
 	var speed := local_player.accuracy_speed / Fighter.UNIT
-	if local_player.weapon >= Fighter.KNIFE:
+	if not Fighter.is_gun(local_player.weapon):
 		hud.rig_label.text = "%03d u/s" % roundi(speed)
 		_update_ammo(local_player)
 		return
 	var accuracy_state := "急停就绪"
 	if not local_player.grounded:
 		accuracy_state = "腾空散布"
+	elif local_player.weapon == Fighter.AWP:
+		if local_player.zoom_level == 0:
+			accuracy_state = "盲狙散布"
+		elif spread > 0.0:
+			accuracy_state = "开镜散布"
+		else:
+			accuracy_state = "开镜精准"
 	elif spread > 0.0:
 		accuracy_state = "移动散布"
 	hud.rig_label.text = "%05.1f u/s   /   %s   /   %.1f°" % [speed, accuracy_state, spread]
@@ -2621,19 +2846,24 @@ func _update_ammo(actor: TrialFighter = local_player) -> void:
 	var uinfo := ""
 	if actor != null:
 		if actor.weapon == Fighter.KNIFE:
-			info = "3  近战刀    左键挥击"
+			info = "3  近战刀    左划 34 / 右捅 55"
 		elif actor.weapon == Fighter.FLASH:
 			info = "4  闪光弹    %d 颗（左远/右近）" % actor.grenades[0]
 		elif actor.weapon == Fighter.SMOKE:
 			info = "5  烟雾弹    %d 颗（左远/右近）" % actor.grenades[1]
 		elif actor.weapon == Fighter.C4:
 			info = "6  C4 炸药包    包点左键/E 安放"
+		elif actor.weapon == Fighter.AWP:
+			var scope_tag := "" if actor.zoom_level == 0 else ("  2×镜" if actor.zoom_level >= 2 else "  1×镜")
+			info = "1  AWP 狙击枪    %02d / %02d%s" % [actor.rounds[Fighter.AWP], Fighter.CAPACITY[Fighter.AWP], scope_tag]
+			if actor.reloading > 0.0:
+				info += "  换弹"
 		else:
-			var label := "1  主武器" if actor.weapon == Fighter.RIFLE else "2  手枪"
+			var label := "1  AK-47" if actor.weapon == Fighter.RIFLE else "2  USP-S"
 			info = "%s    %02d / %02d" % [label, actor.rounds[actor.weapon], Fighter.CAPACITY[actor.weapon]]
 			if actor.reloading > 0.0:
 				info += "  换弹"
-		uinfo = "4 闪光×%d  ·  5 烟雾×%d" % [actor.grenades[0], actor.grenades[1]]
+		uinfo = "4 闪光×%d  ·  5 烟雾×%d  ·  B 选枪" % [actor.grenades[0], actor.grenades[1]]
 		if actor.has_c4:
 			uinfo += "  ·  6 C4"
 	if info != _last_info:
@@ -2660,6 +2890,11 @@ func _build_presentation() -> void:
 	add_child(_local_motion)
 	_utility_audio = AudioStreamPlayer.new()
 	add_child(_utility_audio)
+	_build_awp_sounds()
+	for index in 4:
+		var awp_voice := AudioStreamPlayer.new()
+		add_child(awp_voice)
+		_awp_audio.append(awp_voice)
 	_viewmodel = VmRig.new()
 	camera.add_child(_viewmodel)
 	var glow := _material(Color("#f9d38d"), true)
@@ -2765,6 +3000,119 @@ func _knife_sound() -> AudioStreamWAV:
 	return sound
 
 
+func _build_awp_sounds() -> void:
+	_awp_sounds = {
+		"fire": [_synth_awp_fire(7101), _synth_awp_fire(7207), _synth_awp_fire(7313)],
+		"zoom": _synth_awp_zoom(),
+		"bolt": _synth_awp_bolt(),
+	}
+
+
+func _synth_awp_fire(seed_val: int) -> AudioStreamWAV:
+	var rate := 48000
+	var count := int(rate * 1.18)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var lp_l := 0.0
+	var lp_r := 0.0
+	var sub_phase := 0.0
+	var boom_freq := 112.0 + float(seed_val % 11) * 1.4
+	for i in count:
+		var t := float(i) / float(rate)
+		var env_crack := exp(-t * 48.0) * minf(t / 0.0014, 1.0)
+		var env_body := exp(-t * 11.5) * minf(t / 0.003, 1.0)
+		var env_tail := exp(-t * 3.8) * smoothstep(0.01, 0.07, t)
+		var fade_out := clampf(float(count - 1 - i) / 960.0, 0.0, 1.0)
+		var f_now := lerpf(boom_freq, 38.0, minf(t * 9.0, 1.0))
+		sub_phase += TAU * f_now / float(rate)
+		var punch := sin(sub_phase) * 0.62 * env_body + sin(sub_phase * 2.15) * 0.24 * env_crack
+		var nl := rng.randf_range(-1.0, 1.0)
+		var nr := rng.randf_range(-1.0, 1.0)
+		lp_l = lerpf(lp_l, nl, 0.14 if t < 0.09 else 0.06)
+		lp_r = lerpf(lp_r, nr, 0.14 if t < 0.09 else 0.06)
+		var crack_l := nl * 0.66 * env_crack
+		var crack_r := nr * 0.66 * env_crack
+		var tail_l := lp_l * 0.42 * env_tail
+		var tail_r := lp_r * 0.42 * env_tail
+		var out_l := clampf((punch + crack_l + tail_l) * 0.88 * fade_out, -0.92, 0.92)
+		var out_r := clampf((punch + crack_r + tail_r) * 0.88 * fade_out, -0.92, 0.92)
+		if i >= count - 2:
+			out_l = 0.0
+			out_r = 0.0
+		samples.encode_s16(i * 4, roundi(out_l * 31000.0))
+		samples.encode_s16(i * 4 + 2, roundi(out_r * 31000.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
+func _synth_awp_zoom() -> AudioStreamWAV:
+	var rate := 48000
+	var count := int(rate * 0.11)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8401
+	for i in count:
+		var t := float(i) / float(rate)
+		var env1 := exp(-t * 145.0) * minf(t / 0.0008, 1.0)
+		var t2 := maxf(0.0, t - 0.022)
+		var env2 := exp(-t2 * 165.0) * (1.0 if t >= 0.022 else 0.0)
+		var fade := clampf(float(count - 1 - i) / 240.0, 0.0, 1.0)
+		var tone := (sin(TAU * 2850.0 * t) * 0.42 + sin(TAU * 4720.0 * t) * 0.25) * env1
+		var tone2 := sin(TAU * 1920.0 * t2) * 0.34 * env2
+		var tick := rng.randf_range(-1.0, 1.0) * 0.28 * (env1 + env2 * 0.7)
+		var v := clampf((tone + tone2 + tick) * 0.72 * fade, -0.85, 0.85)
+		if i >= count - 2:
+			v = 0.0
+		var s := roundi(v * 26000.0)
+		samples.encode_s16(i * 4, s)
+		samples.encode_s16(i * 4 + 2, s)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
+func _synth_awp_bolt() -> AudioStreamWAV:
+	var rate := 48000
+	var count := int(rate * 0.62)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8521
+	var lp := 0.0
+	for i in count:
+		var t := float(i) / float(rate)
+		var fade := clampf(float(count - 1 - i) / 480.0, 0.0, 1.0)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.28)
+		var hp := n - lp
+		# 3-phase crisp rifle bolt action: lift click (0.02s), slide pull (0.14s), push & lock (0.37s).
+		var p1 := exp(-absf(t - 0.025) * 110.0) * (sin(TAU * 2250.0 * t) * 0.45 + hp * 0.38)
+		var p2 := exp(-absf(t - 0.155) * 32.0) * (hp * 0.55 + sin(TAU * 1450.0 * t) * 0.22)
+		var p3 := exp(-absf(t - 0.385) * 65.0) * (sin(TAU * 1780.0 * t) * 0.48 + sin(TAU * 920.0 * t) * 0.30 + hp * 0.32)
+		var v := clampf((p1 + p2 + p3) * 0.68 * fade, -0.88, 0.88)
+		if i >= count - 2:
+			v = 0.0
+		var s := roundi(v * 26000.0)
+		samples.encode_s16(i * 4, s)
+		samples.encode_s16(i * 4 + 2, s)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
 func _print_engine_licenses() -> void:
 	print(Engine.get_license_text())
 	var licenses := Engine.get_license_info()
@@ -2833,9 +3181,9 @@ func _network_test(command: Dictionary) -> void:
 		command["move"] = Vector2(0, -1)
 	if _test_round >= 90:
 		command["weapon"] = Fighter.KNIFE
-	if _test_round in [58, 78, 140]:
+	if _test_round in [58, 78, 224]:
 		command["fire_pressed"] = true
-	if _test_round >= 180 and not _test_verified:
+	if _test_round >= 240 and not _test_verified:
 		var expected := 3 if link.is_host else 6
 		var remote_knife := _test_last_remote_weapon == Fighter.KNIFE
 		var valid := _test_fires == 3 and _test_received == expected and remote_knife and is_instance_valid(remote_player)
@@ -2879,6 +3227,8 @@ func _exit_tree() -> void:
 	_hit_audio.stop()
 	_local_motion.stop()
 	_utility_audio.stop()
+	for voice in _awp_audio:
+		voice.stop()
 	# stop() marks playbacks for deletion by the next mix. During tree teardown
 	# there is no next game frame; observe one completed mix on the Master bus.
 	var mix := AudioEffectCapture.new()

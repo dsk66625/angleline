@@ -106,7 +106,7 @@ func _run() -> void:
 		# 2. Throw Smoke Grenade straight down so it blooms fast and syncs to Guests over UDP!
 		game.aim = Vector2(0.0, -1.1)
 		_tap_key(KEY_5)
-		await _ticks(36)
+		await _ticks(70)
 		_click()
 		if not await _wait_for(func(): return game.utility.smokes.size() >= 1, "host smoke bloom", 10000):
 			return

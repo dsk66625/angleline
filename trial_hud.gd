@@ -19,6 +19,7 @@ signal bot_requested(difficulty: int)
 signal bot_exit_requested
 signal practice_map_changed(map_id: String, spot_index: int)
 signal duel_map_changed(map_id: String)
+signal primary_weapon_selected(weapon_slot: int)
 signal reset_requested
 signal quit_requested
 
@@ -35,9 +36,9 @@ const TEAM_B_COLOR := Color("#8ad2df")
 const DAMAGE_FLASH_SECONDS := 0.28
 const KILLFEED_SECONDS := 3.5
 const TEAM_KILLFEED_SECONDS := 4.5
-const PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · Ctrl 蹲 · Shift 静步 · 1-3 武器 · 4 闪光 · 5 烟雾 · N 小地图 · R 换弹 · F2 复位 · Esc 设置"
-const DUST2_PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · 1-3 武器 · 4 闪光 · 5 烟雾 · N 小地图 · F2 复位 · F3 换点 · Esc 设置"
-const MP_KEYS := "WASD 移动 · 1-3 武器 · 4/5 闪烟 · 6/E 安拆C4 · G 丢包 · N 小地图 · M 选边 · Tab 计分板 · Esc 房间"
+const PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · Ctrl 蹲 · Shift 静步 · 1-3 武器 · B 选枪 · Q 切枪 · 4/5 闪烟 · N 小地图 · Esc 设置"
+const DUST2_PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · 1-3 武器 · B 选枪 · Q 切枪 · 4/5 闪烟 · N 小地图 · F2 复位 · F3 换点 · Esc 设置"
+const MP_KEYS := "WASD 移动 · 1-3 武器 · B 选枪 · Q 切枪 · 4/5 闪烟 · 6/E 安拆C4 · N 小地图 · M 选边 · Tab 计分板 · Esc 房间"
 enum Page { GENERAL, CROSSHAIR, DUEL }
 const CAPS := [0, 60, 120, 144, 165, 240, 360, 480, -1]
 const RESOLUTIONS := [
@@ -45,6 +46,74 @@ const RESOLUTIONS := [
 	Vector2i(1024, 768), Vector2i(1280, 960), Vector2i(1440, 1080), Vector2i(1600, 1200), Vector2i(1920, 1440),
 	Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440),
 ]
+
+class _ScopeReticle extends Control:
+	var zoom_level := 0
+	var blur_norm := 0.0
+	var _badge: Label
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_badge = Label.new()
+		_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_badge.add_theme_font_size_override("font_size", 13)
+		_badge.add_theme_color_override("font_color", Color(0.84, 0.92, 0.88, 0.72))
+		_badge.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
+		_badge.add_theme_constant_override("outline_size", 3)
+		_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_badge)
+
+	func update_scope(level: int, spread_deg: float) -> void:
+		var next_blur := snappedf(clampf(spread_deg / 6.0, 0.0, 1.0), 0.02)
+		if level == zoom_level and is_equal_approx(next_blur, blur_norm):
+			return
+		zoom_level = level
+		blur_norm = next_blur
+		visible = level > 0
+		if visible:
+			_badge.text = "AWP · 2× (10°)" if level >= 2 else "AWP · 1× (40°)"
+			queue_redraw()
+
+	func _draw() -> void:
+		if zoom_level <= 0:
+			return
+		var sz := size
+		if sz.x <= 1.0 or sz.y <= 1.0:
+			return
+		var c := sz * 0.5
+		var r := minf(sz.x, sz.y) * 0.455
+		# Dynamic CS2 moving/unsettled scope crosshair blur!
+		var blur_px := blur_norm * 13.0
+		if blur_px > 0.35:
+			var passes := [0.38, 0.72, 1.0]
+			var alphas := [0.24, 0.14, 0.08]
+			for i in passes.size():
+				var off: float = blur_px * float(passes[i])
+				var col := Color(0.02, 0.03, 0.03, float(alphas[i]) * (0.65 + 0.35 * blur_norm))
+				var w := 1.4 + off * 0.55
+				draw_line(Vector2(c.x - r, c.y - off), Vector2(c.x + r, c.y - off), col, w)
+				draw_line(Vector2(c.x - r, c.y + off), Vector2(c.x + r, c.y + off), col, w)
+				draw_line(Vector2(c.x - off, c.y - r), Vector2(c.x - off, c.y + r), col, w)
+				draw_line(Vector2(c.x + off, c.y - r), Vector2(c.x + off, c.y + r), col, w)
+		var core_alpha := lerpf(0.95, 0.48, blur_norm)
+		var core_col := Color(0.02, 0.03, 0.03, core_alpha)
+		var line_w := lerpf(1.3, 2.2, blur_norm)
+		draw_line(Vector2(c.x - r, c.y), Vector2(c.x + r, c.y), core_col, line_w)
+		draw_line(Vector2(c.x, c.y - r), Vector2(c.x, c.y + r), core_col, line_w)
+		# Authentic CS2 subtle mil-dot rangefinder ticks along lower vertical & horizontal axes.
+		var tick_step := r * 0.14
+		var tick_col := Color(0.02, 0.03, 0.03, core_alpha * 0.88)
+		for k in range(1, 5):
+			var d := tick_step * float(k)
+			var half := (4.5 if k % 2 == 0 else 2.8) * (1.0 + blur_norm * 0.6)
+			draw_line(Vector2(c.x - half, c.y + d), Vector2(c.x + half, c.y + d), tick_col, line_w)
+			draw_line(Vector2(c.x - d, c.y - half), Vector2(c.x - d, c.y + half), tick_col, line_w)
+			draw_line(Vector2(c.x + d, c.y - half), Vector2(c.x + d, c.y + half), tick_col, line_w)
+		# Crisp optical bezel ring.
+		draw_arc(c, r, 0.0, TAU, 96, Color(0.0, 0.0, 0.0, 0.96), 3.0, true)
+		_badge.position = Vector2(c.x + 16.0, c.y + r * 0.77)
+		_badge.size = Vector2(150.0, 22.0)
+
 
 var frame_label: Label
 var rig_label: Label
@@ -58,6 +127,9 @@ var radar: TacticalRadar
 var _root: Control
 var _marker_layer: Control
 var _teammate_markers: Array[Label] = []
+var _scope_mask: ColorRect
+var _scope_reticle: _ScopeReticle
+var _weapon_crosshair_hidden := false
 var _smoke_overlay: ColorRect
 var _flash_overlay: ColorRect
 var _flash_full := 0.0
@@ -83,6 +155,7 @@ var _custom_cap: LineEdit
 var _sync: CheckButton
 var _sound: HSlider
 var _radar_opt: OptionButton
+var _primary_opt: OptionButton
 var _connection: Label
 var _play_button: Button
 var _reset_button: Button
@@ -165,6 +238,13 @@ var _modal_b_roster: Label
 var _modal_a_btn: Button
 var _modal_b_btn: Button
 var _modal_spec_btn: Button
+var _weapon_modal_veil: ColorRect
+var _weapon_modal: CenterContainer
+var _weapon_modal_note: Label
+var _weapon_ak_card: PanelContainer
+var _weapon_awp_card: PanelContainer
+var _weapon_ak_btn: Button
+var _weapon_awp_btn: Button
 var _scoreboard: CenterContainer
 var _sb_header: Label
 var _sb_score: Label
@@ -208,6 +288,7 @@ func _ready() -> void:
 	_root.theme = ui
 	_build_in_game()
 	_build_team_modal()
+	_build_weapon_modal()
 	_build_scoreboard()
 	_build_pause()
 	set_process(false)
@@ -233,6 +314,10 @@ func fit_render_size(render_size: Vector2i) -> void:
 	_root.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	_root.scale = Vector2.ONE * ui_scale
 	_root.size = Vector2(render_size) / ui_scale
+	if _scope_mask != null and _scope_mask.material is ShaderMaterial:
+		(_scope_mask.material as ShaderMaterial).set_shader_parameter("aspect", float(render_size.x) / maxf(float(render_size.y), 1.0))
+	if _scope_reticle != null and _scope_reticle.visible:
+		_scope_reticle.queue_redraw()
 	crosshair.set_render_height(render_size.y)
 	_preview.set_render_height(render_size.y)
 
@@ -280,6 +365,7 @@ func _build_in_game() -> void:
 		_marker_layer.add_child(tag)
 		_teammate_markers.append(tag)
 
+	_build_scope_overlay()
 	_build_damage_edge()
 	_smoke_overlay = ColorRect.new()
 	_smoke_overlay.color = Color(0.62, 0.64, 0.63, 0.0)
@@ -520,6 +606,140 @@ func _build_team_modal() -> void:
 	_team_modal.hide()
 
 
+func _build_scope_overlay() -> void:
+	var shader := Shader.new()
+	shader.code = """
+		shader_type canvas_item;
+		uniform float aspect = 1.7777778;
+		void fragment() {
+			vec2 p = UV - vec2(0.5);
+			p.x *= max(aspect, 1.0);
+			p.y *= max(1.0 / max(aspect, 0.001), 1.0);
+			float d = length(p);
+			float vignette = smoothstep(0.415, 0.456, d);
+			float bezel = smoothstep(0.450, 0.457, d);
+			float a = clamp(vignette * 0.34 + bezel * 0.66, 0.0, 1.0);
+			COLOR = vec4(0.0, 0.0, 0.0, a);
+		}
+	"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	_scope_mask = ColorRect.new()
+	_scope_mask.material = mat
+	_scope_mask.color = Color.BLACK
+	_scope_mask.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_scope_mask)
+	_scope_mask.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_scope_mask.hide()
+	_scope_reticle = _ScopeReticle.new()
+	_root.add_child(_scope_reticle)
+	_scope_reticle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_scope_reticle.hide()
+
+
+func set_scope_state(zoom_level: int, spread_deg: float) -> void:
+	var active := zoom_level > 0 and not _center.visible and not _team_modal.visible and not _weapon_modal.visible
+	_scope_mask.visible = active
+	_scope_reticle.update_scope(zoom_level if active else 0, spread_deg)
+
+
+func set_weapon_crosshair_hidden(hidden: bool) -> void:
+	_weapon_crosshair_hidden = hidden
+	_refresh_crosshair_visibility()
+
+
+func _refresh_crosshair_visibility() -> void:
+	crosshair.visible = not _weapon_crosshair_hidden and not _center.visible and not _team_modal.visible and not _weapon_modal.visible
+
+
+func _build_weapon_modal() -> void:
+	_weapon_modal_veil = ColorRect.new()
+	_weapon_modal_veil.color = Color(0.02, 0.036, 0.044, 0.72)
+	_root.add_child(_weapon_modal_veil)
+	_weapon_modal_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_weapon_modal_veil.hide()
+
+	_weapon_modal = CenterContainer.new()
+	_root.add_child(_weapon_modal)
+	_weapon_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel := _panel(_weapon_modal, DARK, Color("#617775"), 24, 18)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size.x = 580
+	box.add_theme_constant_override("separation", 10)
+	panel.add_child(box)
+
+	var head := HBoxContainer.new()
+	box.add_child(head)
+	head.add_child(_label("主武器配置  ·  CS2 标准属性", 23, PAPER))
+	_spacer(head)
+	_button(head, "关闭 (B)", func() -> void: set_weapon_modal_open(false))
+	_weapon_modal_note = _label("按 1 / 2 快速切换主武器 · 键 7 可直接切 AWP · Esc / B 关闭", 13, MUTED)
+	box.add_child(_weapon_modal_note)
+
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 14)
+	box.add_child(cards)
+
+	_weapon_ak_card = _panel(cards, Color("#1a272b"), GREEN, 14, 12)
+	_weapon_ak_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var col_ak := VBoxContainer.new()
+	col_ak.add_theme_constant_override("separation", 5)
+	_weapon_ak_card.add_child(col_ak)
+	col_ak.add_child(_label("AK-47   突击步枪", 18, PAPER))
+	col_ak.add_child(_label("弹匣 30 发 · 600 RPM · 换弹 2.43 s\n跑速 215 u/s · 切枪 1.00 s · 穿甲 77.5%", 13, MUTED))
+	col_ak.add_child(_label("有甲伤害：头 111 / 腹 34 / 胸 27 / 腿 27", 13, TEAM_A_COLOR))
+	_weapon_ak_btn = _button(col_ak, "1 · 装备 AK-47", func() -> void: _pick_primary_weapon(TrialFighter.RIFLE))
+
+	_weapon_awp_card = _panel(cards, Color("#1a272b"), Color("#4f6668"), 14, 12)
+	_weapon_awp_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var col_awp := VBoxContainer.new()
+	col_awp.add_theme_constant_override("separation", 5)
+	_weapon_awp_card.add_child(col_awp)
+	col_awp.add_child(_label("AWP   栓动狙击步枪", 18, PAPER))
+	col_awp.add_child(_label("弹匣 5 发 · 栓动 1.455 s · 换弹 3.67 s\n跑速 200 / 开镜 100 u/s · 切枪 1.25 s · 穿甲 97.5%", 13, MUTED))
+	col_awp.add_child(_label("有甲伤害：头 448 / 腹 140 / 胸 112 / 腿 86 · 双倍镜 40°/10°", 13, TEAM_B_COLOR))
+	_weapon_awp_btn = _button(col_awp, "2 · 装备 AWP", func() -> void: _pick_primary_weapon(TrialFighter.AWP))
+
+	var footer := _label("提示：USP-S（12 发 / 353 RPM / 换弹 2.20 s / 头 70 胸 17）与匕首（左划 34 / 右捅 55 / 背刺 153）已同步 CS2 数值", 12, MUTED)
+	footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(footer)
+	_weapon_modal.hide()
+
+
+func _pick_primary_weapon(slot: int) -> void:
+	primary_weapon_selected.emit(slot)
+	set_weapon_modal_open(false)
+
+
+func is_weapon_modal_open() -> bool:
+	return _weapon_modal.visible
+
+
+func set_weapon_modal_open(open: bool) -> void:
+	_weapon_modal.visible = open
+	_weapon_modal_veil.visible = open
+	if open:
+		_team_modal.hide()
+		_team_modal_veil.hide()
+		_scoreboard.hide()
+		_scope_mask.hide()
+		_scope_reticle.update_scope(0, 0.0)
+	_refresh_crosshair_visibility()
+
+
+func set_primary_weapon_state(active_primary: int, pending_primary: int = -1, note: String = "") -> void:
+	var shown := pending_primary if pending_primary in [TrialFighter.RIFLE, TrialFighter.AWP] else active_primary
+	var is_awp := shown == TrialFighter.AWP
+	_weapon_ak_card.add_theme_stylebox_override("panel", _box(Color("#1a272b"), GREEN if not is_awp else Color("#4f6668"), 14, 12))
+	_weapon_awp_card.add_theme_stylebox_override("panel", _box(Color("#1a272b"), GREEN if is_awp else Color("#4f6668"), 14, 12))
+	_weapon_ak_btn.text = "1 · 当前主武器 (AK-47)" if (active_primary == TrialFighter.RIFLE and pending_primary < 0) else "1 · 装备 AK-47"
+	_weapon_awp_btn.text = "2 · 当前主武器 (AWP)" if (active_primary == TrialFighter.AWP and pending_primary < 0) else "2 · 装备 AWP"
+	if not note.is_empty():
+		_weapon_modal_note.text = note
+	else:
+		_weapon_modal_note.text = "按 1 / 2 快速切换主武器 · 键 7 可直接切 AWP · Esc / B 关闭"
+
+
 func _pick_modal_team(team: int) -> void:
 	team_selected.emit(team)
 	set_team_modal_open(false)
@@ -533,10 +753,12 @@ func set_team_modal_open(open: bool) -> void:
 	_team_modal.visible = open
 	_team_modal_veil.visible = open
 	if open:
+		_weapon_modal.hide()
+		_weapon_modal_veil.hide()
 		_scoreboard.hide()
-		crosshair.visible = false
-	elif not _center.visible:
-		crosshair.visible = true
+		_scope_mask.hide()
+		_scope_reticle.update_scope(0, 0.0)
+	_refresh_crosshair_visibility()
 
 
 func _build_scoreboard() -> void:
@@ -601,7 +823,7 @@ func _build_scoreboard() -> void:
 
 
 func set_scoreboard_visible(show_sb: bool) -> void:
-	_scoreboard.visible = show_sb and _room_in and not _center.visible and not _team_modal.visible
+	_scoreboard.visible = show_sb and _room_in and not _center.visible and not _team_modal.visible and not _weapon_modal.visible
 
 
 func update_teammate_markers(markers: Array) -> void:
@@ -832,6 +1054,11 @@ func _build_pause() -> void:
 	for rlabel in ["旋转跟随（CS2）", "全局俯瞰", "隐藏小地图"]:
 		_radar_opt.add_item(rlabel)
 	columns.add_child(_radar_opt)
+	columns.add_child(_label("默认主武器", 15, PAPER))
+	_primary_opt = OptionButton.new()
+	for wlabel in ["AK-47 突击步枪", "AWP 狙击步枪"]:
+		_primary_opt.add_item(wlabel)
+	columns.add_child(_primary_opt)
 	_crosshair_page = VBoxContainer.new()
 	_crosshair_page.add_theme_constant_override("separation", 8)
 	body.add_child(_crosshair_page)
@@ -1194,7 +1421,7 @@ func set_bot_mode(difficulty: int, map_id: String = "D01") -> void:
 	if _bot_active:
 		var map_label := "Dust2  ·  " if map_id == "DUST2" else ""
 		_play_button.text = "返回陪练"
-		_keys.text = "WASD 移动 · 1-3 武器 · 4 闪光 · 5 烟雾 · N 小地图 · R 换弹 · Esc 暂停陪练"
+		_keys.text = "WASD 移动 · 1-3 武器 · B 选枪 · Q 切枪 · 4/5 闪烟 · N 小地图 · R 换弹 · Esc 暂停陪练"
 		status_label.text = "单人 AI 陪练  ·  " + map_label + bot_difficulty.get_item_text(difficulty)
 		_bot_title.text = status_label.text
 	else:
@@ -1582,6 +1809,15 @@ func _format_roster(entries: Array[Dictionary], local_peer_id: int, show_kd: boo
 	return "\n".join(lines)
 
 
+static func _weapon_name(slot: int) -> String:
+	match slot:
+		TrialFighter.PISTOL: return "USP-S"
+		TrialFighter.RIFLE: return "AK-47"
+		TrialFighter.KNIFE: return "刀"
+		TrialFighter.AWP: return "AWP"
+		_: return "武器"
+
+
 func _update_team_combat_feedback(state: Dictionary, health: int, alive: bool) -> void:
 	var phase: String = state["phase"]
 	var epoch: int = int(state["epoch"])
@@ -1604,7 +1840,7 @@ func _update_team_combat_feedback(state: Dictionary, health: int, alive: bool) -
 		var seq := int(kill.get("seq", 0))
 		if seq > _team_kill_seq:
 			_team_kill_seq = seq
-			var weapon: String = ["USP-S", "AK-47", "刀"][clampi(int(kill.get("weapon", 0)), 0, 2)]
+			var weapon := _weapon_name(int(kill.get("weapon", 0)))
 			if int(kill.get("hitgroup", 0)) == TrialFighter.HIT_HEAD:
 				weapon += " · 爆头"
 			var line := "%s  [%s]  %s" % [str(kill.get("attacker_name", "玩家")), weapon, str(kill.get("victim_name", "玩家"))]
@@ -1647,7 +1883,7 @@ func _update_combat_feedback(state: Dictionary, local_slot: int, health: int) ->
 		var lines := PackedStringArray()
 		for kill: Dictionary in kills:
 			var own: bool = kill["slot"] == local_slot
-			var weapon: String = ["USP-S", "AK-47", "刀"][kill["weapon"]]
+			var weapon := _weapon_name(int(kill["weapon"]))
 			if kill["hitgroup"] == TrialFighter.HIT_HEAD:
 				weapon += " · 爆头"
 			lines.append("%s  [%s]  %s" % ["我方" if own else "对手", weapon, "对手" if own else "我方"])
@@ -1818,8 +2054,8 @@ func _update_preview() -> void:
 
 
 func dismiss_crosshair_popup() -> bool:
-	for button in [practice_map, dust2_spot, duel_map, duel_mode, _win_score_opt, _room_map_opt, _room_mode_opt, _room_win_opt, _room_bot_diff, bot_difficulty, _interface_list, _color, _shape]:
-		if button.get_popup().visible:
+	for button in [practice_map, dust2_spot, duel_map, duel_mode, _win_score_opt, _room_map_opt, _room_mode_opt, _room_win_opt, _room_bot_diff, bot_difficulty, _interface_list, _radar_opt, _primary_opt, _color, _shape]:
+		if button != null and button.get_popup().visible:
 			button.get_popup().hide()
 			return true
 	return false
@@ -1896,6 +2132,8 @@ func load_values(settings: Dictionary) -> void:
 	_sound.value = settings["volume"]
 	if _radar_opt != null:
 		_radar_opt.select(clampi(int(settings.get("radar", 0)), 0, 2))
+	if _primary_opt != null:
+		_primary_opt.select(clampi(int(settings.get("primary", 0)), 0, 1))
 
 
 func _apply_and_resume() -> void:
@@ -1922,19 +2160,24 @@ func _apply_edits() -> bool:
 		"resolution": RESOLUTIONS[_resolution.selected], "fullscreen": _fullscreen.button_pressed,
 		"cap": int(_custom_cap.text) if CAPS[_cap.selected] == -1 else CAPS[_cap.selected],
 		"vsync": _sync.button_pressed, "volume": int(_sound.value),
-		"radar": _radar_opt.selected if _radar_opt != null else 0, "crosshair": _edited_style()})
+		"radar": _radar_opt.selected if _radar_opt != null else 0,
+		"primary": _primary_opt.selected if _primary_opt != null else 0,
+		"crosshair": _edited_style()})
 	return true
 
 
 func show_menu(visible_menu: bool) -> void:
 	if visible_menu:
 		set_team_modal_open(false)
+		set_weapon_modal_open(false)
 		_scoreboard.hide()
+		_scope_mask.hide()
+		_scope_reticle.update_scope(0, 0.0)
 		if _room_active or _bot_active:
 			_select_page(Page.DUEL)
 	_center.visible = visible_menu
 	_veil.visible = visible_menu
-	crosshair.visible = not visible_menu and not _team_modal.visible
+	_refresh_crosshair_visibility()
 	hit_label.visible = not visible_menu
 
 

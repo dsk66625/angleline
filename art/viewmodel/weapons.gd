@@ -499,6 +499,93 @@ static func build_c4(mats: Dictionary) -> Node3D:
 	return root
 
 
+static func build_awp(mats: Dictionary, hands := true, moving_sleeves := false) -> Node3D:
+	var root := Node3D.new()
+	root.name = "SniperAWP"
+	var parts := {}
+	var awp_green := Color("#465a3c")
+	var awp_green_dark := Color("#33422c")
+	var scope_body := Color("#1c2125")
+	var scope_lens := Color("#0d2538")
+	var scope_glint := Color("#2c688a")
+	# Iconic Arctic Warfare Police olive-drab chassis, forend & thumbhole sniper stock.
+	VmGeo.bevel(parts, VmGeo.MATTE, awp_green, Vector3(0.046, 0.068, 0.360), Vector3(0.0, -0.012, -0.025), Vector3.ZERO, 0.006)
+	VmGeo.bevel(parts, VmGeo.MATTE, awp_green, Vector3(0.042, 0.044, 0.250), Vector3(0.0, -0.014, -0.310), Vector3.ZERO, 0.005)
+	VmGeo.bevel(parts, VmGeo.MATTE, awp_green_dark, Vector3(0.044, 0.012, 0.220), Vector3(0.0, -0.036, -0.305), Vector3.ZERO, 0.002)
+	# Folded bipod legs tucked under the forend.
+	for side: float in [-1.0, 1.0]:
+		VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.0055, 0.210, Vector3(side * 0.022, -0.042, -0.320), Vector3(PI * 0.5, 0.0, 0.0), 8)
+		VmGeo.bevel(parts, VmGeo.MATTE, POLYMER, Vector3(0.012, 0.016, 0.022), Vector3(side * 0.022, -0.044, -0.210), Vector3.ZERO, 0.002)
+	# Rear thumbhole buttstock, cheek riser & rubber recoil pad.
+	VmGeo.bevel(parts, VmGeo.MATTE, awp_green, Vector3(0.040, 0.036, 0.220), Vector3(0.0, -0.004, 0.245), Vector3(-0.04, 0.0, 0.0), 0.005)
+	VmGeo.bevel(parts, VmGeo.MATTE, awp_green, Vector3(0.036, 0.026, 0.200), Vector3(0.0, -0.088, 0.240), Vector3(0.05, 0.0, 0.0), 0.004)
+	VmGeo.bevel(parts, VmGeo.MATTE, awp_green, Vector3(0.040, 0.110, 0.058), Vector3(0.0, -0.046, 0.345), Vector3.ZERO, 0.005)
+	VmGeo.bevel(parts, VmGeo.MATTE, POLYMER, Vector3(0.044, 0.024, 0.115), Vector3(0.0, 0.022, 0.245), Vector3.ZERO, 0.005)
+	VmGeo.bevel(parts, VmGeo.MATTE, POLYMER, Vector3(0.042, 0.112, 0.020), Vector3(0.0, -0.046, 0.382), Vector3.ZERO, 0.004)
+	# Pistol grip & trigger guard.
+	var grip_center := Vector3(0.0, -0.082, 0.095)
+	VmGeo.loft(parts, VmGeo.MATTE, awp_green_dark, [
+		Vector4(-0.046, 0.002, 0.017, 0.019), Vector4(-0.024, 0.0, 0.019, 0.020),
+		Vector4(0.024, 0.0, 0.019, 0.020), Vector4(0.048, 0.003, 0.020, 0.021)],
+		grip_center, Vector3(PI * 0.5 + 0.28, 0.0, 0.0), 12, 0.76)
+	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.010, 0.006, 0.072), Vector3(0.0, -0.074, 0.046))
+	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.010, 0.028, 0.006), Vector3(0.0, -0.060, 0.012))
+	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.006, 0.022, 0.008), Vector3(0.0, -0.056, 0.036), Vector3(0.24, 0.0, 0.0))
+	# Heavy matte-black receiver, fluted free-float sniper barrel & slotted muzzle brake.
+	VmGeo.bevel(parts, VmGeo.MATTE, scope_body, Vector3(0.042, 0.046, 0.300), Vector3(0.0, 0.032, -0.015), Vector3.ZERO, 0.004)
+	VmGeo.bevel(parts, VmGeo.METAL, PARKER, Vector3(0.024, 0.012, 0.250), Vector3(0.0, 0.058, -0.025), Vector3.ZERO, 0.002)
+	VmGeo.cyl(parts, VmGeo.MATTE, Color("#242a2e"), 0.0125, 0.540, Vector3(0.0, 0.026, -0.425), Vector3(PI * 0.5, 0.0, 0.0), 12)
+	VmGeo.bevel(parts, VmGeo.METAL, PARKER, Vector3(0.026, 0.022, 0.062), Vector3(0.0, 0.026, -0.715), Vector3.ZERO, 0.003)
+	for sl: float in [-0.700, -0.716, -0.732]:
+		VmGeo.box(parts, VmGeo.MATTE, Color("#151a1d"), Vector3(0.028, 0.012, 0.007), Vector3(0.0, 0.026, sl))
+	# Telescopic Sniper Scope: matte-black mount rings, tube, turrets, ocular bell & visible optical glass lens!
+	for rz: float in [-0.115, 0.045]:
+		VmGeo.bevel(parts, VmGeo.MATTE, POLYMER, Vector3(0.032, 0.040, 0.024), Vector3(0.0, 0.082, rz), Vector3.ZERO, 0.003)
+	VmGeo.cyl(parts, VmGeo.MATTE, scope_body, 0.017, 0.300, Vector3(0.0, 0.098, -0.045), Vector3(PI * 0.5, 0.0, 0.0), 14)
+	VmGeo.cyl(parts, VmGeo.MATTE, scope_body, 0.0235, 0.072, Vector3(0.0, 0.098, 0.116), Vector3(PI * 0.5, 0.0, 0.0), 14)
+	VmGeo.torus(parts, VmGeo.MATTE, POLYMER, 0.0215, 0.0032, Vector3(0.0, 0.098, 0.151), Vector3(PI * 0.5, 0.0, 0.0))
+	VmGeo.cyl(parts, VmGeo.METAL, scope_lens, 0.0185, 0.004, Vector3(0.0, 0.098, 0.1545), Vector3(PI * 0.5, 0.0, 0.0), 14)
+	VmGeo.torus(parts, VmGeo.METAL, scope_glint, 0.0145, 0.0014, Vector3(0.0, 0.098, 0.1568), Vector3(PI * 0.5, 0.0, 0.0))
+	VmGeo.loft(parts, VmGeo.MATTE, scope_body, [
+		Vector4(-0.270, 0.098, 0.028, 0.028), Vector4(-0.210, 0.098, 0.028, 0.028),
+		Vector4(-0.175, 0.098, 0.018, 0.018)], Vector3.ZERO, Vector3.ZERO, 14)
+	VmGeo.cyl(parts, VmGeo.METAL, scope_lens, 0.024, 0.004, Vector3(0.0, 0.098, -0.272), Vector3(PI * 0.5, 0.0, 0.0), 14)
+	# Scope elevation & windage turrets.
+	VmGeo.cyl(parts, VmGeo.METAL, PARKER, 0.011, 0.022, Vector3(0.0, 0.120, -0.035), Vector3.ZERO, 10)
+	VmGeo.cyl(parts, VmGeo.METAL, PARKER, 0.010, 0.020, Vector3(0.022, 0.098, -0.035), Vector3(0.0, 0.0, PI * 0.5), 10)
+	root.add_child(VmGeo.merge(parts, mats))
+
+	# Detachable 5-round box magazine, pivoted cleanly at the well.
+	var mag := {}
+	var well := Vector3(0.0, -0.050, -0.065)
+	VmGeo.bevel(mag, VmGeo.METAL, STEEL_DARK, Vector3(0.034, 0.095, 0.076), well + Vector3(0.0, -0.044, 0.0), Vector3.ZERO, 0.003)
+	VmGeo.bevel(mag, VmGeo.MATTE, POLYMER, Vector3(0.038, 0.010, 0.082), well + Vector3(0.0, -0.094, 0.0), Vector3.ZERO, 0.002)
+	var mag_node := VmGeo.pivot_node(mag, mats, well + Vector3(0.0, -0.046, 0.0), "Mag")
+	mag_node.set_meta("home", mag_node.position)
+	root.add_child(mag_node)
+
+	# Bolt handle on the right side (lifts & pulls back during the 1.455s bolt cycle and reload rack!).
+	var handle := {}
+	VmGeo.cyl(handle, VmGeo.METAL, STEEL, 0.0045, 0.042, Vector3(0.020, 0.0, 0.0), Vector3(0.0, 0.0, PI * 0.5), 8)
+	VmGeo.sph(handle, VmGeo.METAL, STEEL_DARK, 0.0105, Vector3(0.044, -0.006, 0.0), 10, 6)
+	var handle_node := VmGeo.pivot_node(handle, mats, Vector3(0.022, 0.034, 0.095), "Handle")
+	handle_node.set_meta("home", handle_node.position)
+	root.add_child(handle_node)
+
+	if hands:
+		var fire_solve := _right_grip(grip_center, 0.28, 0.020)
+		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
+		var sup_solve := VmHands.wrap_pose(Vector3(0.0, -0.022, -0.235), Vector3(0, 0, 1), Vector3(0.85, -0.5, 0), Vector3(0.5, 0.85, 0), 0.026)
+		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS,
+			sup_solve, true, {}, moving_sleeves, Vector2(-0.034, -0.042))
+		_attach_spare(support, mag_node)
+
+	var muzzle := Vector3(0.0, 0.026, -0.755)
+	root.add_child(VmGeo.flash(mats, muzzle, 1.45))
+	root.set_meta("muzzle", muzzle)
+	return root
+
+
 static func build_all() -> Array[Node3D]:
 	var mats := materials()
 	var out: Array[Node3D] = [
@@ -508,5 +595,6 @@ static func build_all() -> Array[Node3D]:
 		build_grenade(mats, false),
 		build_grenade(mats, true),
 		build_c4(mats),
+		build_awp(mats, true, true),
 	]
 	return out
