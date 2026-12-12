@@ -430,10 +430,10 @@ func _decal_sign(caption: String, sx: float, sy: float, sz: float, pixel: float,
 # 1. T SPAWN, T PLAT, T-MID BLOCK WALL, SUICIDE & OUTSIDE LONG
 # =============================================================================
 func _t_spawn_and_plat() -> void:
-	# T Spawn main terrace (Z = +128) & T Plat on the left (cut out for west stairs X=-2100..-1720, Y=-420..-100).
-	_slab(-2240, -180, -1040, -580, 96, 128, "sand_floor", true)
+	# T Spawn main terrace (Z = +128) & T Plat on the left (flush with east slope X=-200 and west stairs Y=-420!).
+	_slab(-2240, -200, -1040, -580, 96, 128, "sand_floor", true)
 	_slab(-350, 200, -1180, -960, 96, 128, "sand_floor", true)
-	_slab(-2120, -940, -600, -415, 96, 128, "cobble", true)
+	_slab(-2120, -940, -600, -420, 96, 128, "cobble", true)
 	_slab(-1720, -940, -420, -160, 96, 128, "cobble", true)
 	# Gentle east slope down from T Spawn (+128) to Outside Long (0).
 	_ramp_x(-200, 260, -1020, -560, 128, 0, "sand_floor", true)
@@ -493,17 +493,16 @@ func _tunnels() -> void:
 	_crate(-1420, -1320, -60, 50, 0, 56, "crate_wood")
 	_crate(-1360, -1280, 45, 115, 0, 44, "crate_olive")
 
-	# Tunnel entrance passage (Y: 720..1040, Z = +64, roofed!).
-	_slab(-1760, -1560, 720, 1050, 32, 64, "tunnel_floor", true)
+	# Tunnel entrance passage (Y: 740..1040, Z = +64, flush with Outside Tunnels steps!).
+	_slab(-1760, -1560, 740, 1050, 32, 64, "tunnel_floor", true)
 	_slab(-1820, -1500, 720, 1040, 240, 290, "sandstone", true)
 	# Flanking exterior facades around the tunnel entrance doorway.
 	_building(-2160, -1750, 720, 1040, -32, 340, "sandstone", "plaster", true)
 	_building(-1570, -1240, 720, 1040, -32, 340, "sandstone", "plaster", true)
 	_decal_sign("B", -1660, 712, 210, 0.014, Color("#8a3524"), 0.0)
 
-	# Upper B Tunnels chamber (X: -2200..-1020, Y: 1020..1500, Z = +64, vaulted roof!).
-	# Leave the east stair shaft (X: -1380..-1020, Y: 1020..1310) open so L-stairs descend freely.
-	_slab(-2210, -1375, 1020, 1510, 32, 64, "tunnel_floor", true)
+	# Upper B Tunnels chamber (X: -2200..-1380, Y: 1020..1500, Z = +64, flush with exit ramp Y=1500 & stairs X=-1380!).
+	_slab(-2210, -1380, 1020, 1500, 32, 64, "tunnel_floor", true)
 	_slab(-2260, -990, 990, 1545, 258, 325, "sandstone", true)
 	# Warm neutral interior tunnel liners & stone ceiling ribs for crisp visibility.
 	_slab(-2195, -2185, 1030, 1490, 64, 260, "tunnel_liner", false)
@@ -521,8 +520,8 @@ func _tunnels() -> void:
 	# L-shaped stairs connecting Upper Tunnels (+64) down to Lower Tunnels (-120).
 	# Flight 1: East-ward down along X: [-1380 -> -1080] at Y: [1040..1240], Z: +64 -> -28.
 	_stairs_x(-1380, -1080, 1040, 1240, 64, -28, 8, "stone_trim")
-	# Corner landing at X: [-1240..-1020], Y: [1040..1240], Z = -28.
-	_slab(-1120, -1010, 1030, 1250, -56, -28, "tunnel_floor", true)
+	# Corner landing at X: [-1120..-1010], Y: [1030..1220], Z = -28 (flush with Flight 2 Y=1220!).
+	_slab(-1120, -1010, 1030, 1220, -56, -28, "tunnel_floor", true)
 	# Flight 2: North-ward down along Y: [1220 -> 1440] at X: [-1230..-1020], Z: -28 -> -120.
 	_stairs_y(-1230, -1020, 1220, 1420, -28, -120, 8, "stone_trim")
 	# Enclosing back walls around the tunnel stair landing.
@@ -553,13 +552,13 @@ func _tunnels() -> void:
 # 3. BOMBSITE B, B PLAT, B BACK PLAT, B WINDOW, B DOORS & B CAR
 # =============================================================================
 func _b_site() -> void:
-	# B Site main open courtyard floor (Z = 0).
-	_slab(-2220, -1320, 1830, 2900, -32, 0, "cobble", true)
+	# B Site main open courtyard floor (Z = 0, flush with CT-to-B ramp at X=-1310).
+	_slab(-2220, -1310, 1830, 2900, -32, 0, "cobble", true)
 	# B Closet / SE alcove notch.
 	_slab(-1750, -1420, 1640, 1850, -32, 0, "cobble", true)
 
-	# B Site Platform (orange bomb zone, Z = +32 u = +0.81 m, jumpable + ramped).
-	_slab(-1780, -1330, 2490, 2890, 0, 32, "cobble", true)
+	# B Site Platform (orange bomb zone, Z = +32 u = +0.81 m, flush with ramp at Y=2500!).
+	_slab(-1780, -1330, 2500, 2890, 0, 32, "cobble", true)
 	_ramp_y(-1520, -1340, 2360, 2500, 0, 32, "stone_trim", true)
 	# Painted B bombsite border lines on B Platform.
 	_slab(-1770, -1355, 2505, 2517, 32.0, 33.2, "site_paint", false)
@@ -567,8 +566,8 @@ func _b_site() -> void:
 	_slab(-1770, -1758, 2505, 2877, 32.0, 33.2, "site_paint", false)
 	_slab(-1367, -1355, 2505, 2877, 32.0, 33.2, "site_paint", false)
 
-	# B Back Plat (NW corner behind site, Z = +64 u = +1.63 m).
-	_slab(-2160, -1790, 2480, 3150, 0, 64, "cobble", true)
+	# B Back Plat (NW corner behind site, Z = +64 u = +1.63 m, flush with ramp at Y=2490!).
+	_slab(-2160, -1790, 2490, 3150, 0, 64, "cobble", true)
 	_ramp_y(-2140, -1940, 2330, 2490, 0, 64, "stone_trim", true)
 	# Low curb/step between B Plat (+32) and B Back Plat (+64).
 	_slab(-1820, -1780, 2520, 2880, 32, 64, "stone_trim", true)
@@ -602,8 +601,8 @@ func _b_site() -> void:
 	# B WINDOW opening (Y: 2620..2720): sill at Z=+48, lintel at Z=+116 -> 68 u opening (blocks standing 72 u, passes crouch-jump!).
 	_slab(-1350, -1290, 2615, 2725, -32, 48, "stone_trim", true)
 	_slab(-1345, -1295, 2615, 2725, 116, 260, "sandstone", true)
-	# Exterior wooden scaffolding ramp on CT Mid side of B Window (top at Z=+4 -> 44 u crouch-jump onto +48 sill!).
-	_slab(-1300, -1155, 2590, 2750, -40, 4, "crate_wood", true)
+	# Exterior wooden scaffolding ramp on CT Mid side of B Window (top at Z=+4 flush at Y=2600!).
+	_slab(-1300, -1155, 2600, 2750, -40, 4, "crate_wood", true)
 	_ramp_y(-1300, -1155, 2380, 2600, -44, 4, "crate_wood", true)
 	_decal_sign("B", -1346, 2460, 165, 0.015, Color("#9e3824"), PI * 0.5 / PI * 180.0)
 	_decal_sign("B", -1700, 2882, 165, 0.015, Color("#9e3824"), 0.0)
@@ -613,8 +612,8 @@ func _b_site() -> void:
 # 4. TOP MID, LOWER MID, XBOX, CATWALK, MID DOORS & CT MID
 # =============================================================================
 func _mid_and_catwalk() -> void:
-	# Top Mid & Palm connector to Outside Long (Z = 0).
-	_slab(-740, -120, 220, 620, -32, 0, "sand_floor", true)
+	# Top Mid & Palm connector to Outside Long (Z = 0, ends flush at Y=600 where Mid Slope begins!).
+	_slab(-740, -120, 220, 600, -32, 0, "sand_floor", true)
 	_slab(-140, 520, 290, 520, -32, 0, "sand_floor", true)
 	# Top Mid cover barrels & palm-corner crates (keep Suicide->Mid Doors crack X=-458 unobstructed!).
 	_barrel_prop(-260, 595, 0)
@@ -747,8 +746,8 @@ func _long_and_a_site() -> void:
 	_slab(925, 1250, 200, 830, -32, 0, "sand_floor", true)
 	# Retaining wall on west edge of Pit (separates sidewalk Z=0 from Pit Z=-112).
 	_slab(1235, 1255, 200, 810, -140, 14, "stone_trim", true)
-	# Pit ramp sloping smoothly south from Z=0 (Y=820) down to Deep Pit Z=-112 (Y=340).
-	_ramp_y(1245, 1595, 340, 820, -112, 0, "sand_floor", true)
+	# Pit ramp sloping smoothly south from Z=0 (Y=810, flush with Long Corner!) down to Deep Pit Z=-112 (Y=340).
+	_ramp_y(1245, 1595, 340, 810, -112, 0, "sand_floor", true)
 	# Deep Pit floor (Y: 180..360, Z = -112).
 	_slab(1245, 1595, 180, 360, -144, -112, "sand_floor", true)
 	# Pit east retaining wall beneath Pit Plat.
