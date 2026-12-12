@@ -130,6 +130,8 @@ func _check_watertight_grid() -> void:
 					probe_z = 45.0
 				elif sx >= 268.0 and sx <= 526.0 and sy >= 2040.0 and sy <= 2564.0:
 					probe_z = 45.0
+				elif sx >= -511.0 and sx <= -368.0 and sy >= -386.0 and sy <= -238.0:
+					probe_z = 60.0
 				var fz := _floor_z_at(sx, sy, probe_z)
 				if fz < -200.0:
 					voids.append("(%.0f,%.0f)" % [sx, sy])
@@ -218,17 +220,51 @@ func _check_cs2_elevations() -> void:
 
 
 func _check_sightlines() -> void:
-	# 1. Modern CS2 T Spawn Mid-blocking wall MUST block ALL T Spawn -> Mid Doors sniper lines.
-	var mid_doors_eye := _su(-417, 1624, -120) + Vector3.UP * Fighter.STAND_EYE
-	_expect(not _ray(_su(-696, -806, 120) + Vector3.UP * Fighter.STAND_EYE, mid_doors_eye).is_empty(),
-		"CS2 T-Spawn Mid wall must block center T Spawn -> Mid Doors")
-	_expect(not _ray(_su(-220, -806, 66) + Vector3.UP * Fighter.STAND_EYE, mid_doors_eye).is_empty(),
-		"CS2 T-Spawn Mid wall must block east T Spawn -> Mid Doors")
+	# 1. Modern CS2 Hanging Suicide Mid-blocker wall MUST block ALL T Spawn -> Mid Doors sightlines
+	#    (center, back wall, right behind Suicide, right at the drop lip, standing AND crouched!).
+	var mid_doors_targets := [
+		_su(-417, 1624, -120) + Vector3.UP * Fighter.STAND_EYE,
+		_su(-417, 1624, -120) + Vector3.UP * Fighter.DUCK_EYE,
+		_su(-417, 1624, 18),
+		_su(-417, 2240, -120) + Vector3.UP * Fighter.STAND_EYE,
+	]
+	var t_spawn_eyes := [
+		["center stand", _su(-696, -806, 120) + Vector3.UP * Fighter.STAND_EYE],
+		["back-wall stand", _su(-417, -1060, 120) + Vector3.UP * Fighter.STAND_EYE],
+		["back-wall crouch", _su(-417, -1060, 120) + Vector3.UP * Fighter.DUCK_EYE],
+		["mid-terrace stand", _su(-417, -806, 120) + Vector3.UP * Fighter.STAND_EYE],
+		["mid-terrace crouch", _su(-417, -806, 120) + Vector3.UP * Fighter.DUCK_EYE],
+		["drop-lip center stand", _su(-417, -630, 120) + Vector3.UP * Fighter.STAND_EYE],
+		["drop-lip center crouch", _su(-417, -630, 120) + Vector3.UP * Fighter.DUCK_EYE],
+		["drop-lip east stand", _su(-368, -630, 120) + Vector3.UP * Fighter.STAND_EYE],
+		["drop-lip east crouch", _su(-368, -630, 120) + Vector3.UP * Fighter.DUCK_EYE],
+		["east-slope stand", _su(-220, -806, 90) + Vector3.UP * Fighter.STAND_EYE],
+	]
+	for src in t_spawn_eyes:
+		for tgt: Vector3 in mid_doors_targets:
+			_expect(not _ray(src[1], tgt).is_empty(),
+				"T Spawn (%s) -> Mid Doors/CT Mid sightline MUST be blocked!" % src[0])
 
-	# 2. Suicide -> Mid Doors vertical crack (X=-417) -> CT Mid MUST be open!
-	var suicide_eye := _su(-417, -360, 8) + Vector3.UP * Fighter.STAND_EYE
+	# 2. Suicide (right after drop off T Spawn AND further north) -> Mid Doors crack -> CT Mid MUST be open!
 	var ct_mid_eye := _su(-417, 2240, -120) + Vector3.UP * Fighter.STAND_EYE
-	_expect(_ray(suicide_eye, ct_mid_eye).is_empty(), "Suicide -> Mid Doors crack -> CT Mid sightline should be open")
+	_expect(_ray(_su(-417, -540, 8) + Vector3.UP * Fighter.STAND_EYE, ct_mid_eye).is_empty(),
+		"Suicide drop pit (-540) -> Mid Doors crack -> CT Mid sightline should be open")
+	_expect(_ray(_su(-417, -360, 8) + Vector3.UP * Fighter.STAND_EYE, ct_mid_eye).is_empty(),
+		"Suicide tunnel (-360) -> Mid Doors crack -> CT Mid sightline should be open")
+
+	# 2b. A Short / A Site / Goose MUST NOT see B Doors or CT Mid!
+	var b_doors_eye := _su(-1320, 2200, 10) + Vector3.UP * Fighter.STAND_EYE
+	var ct_mid_west_eye := _su(-600, 2300, -120) + Vector3.UP * Fighter.STAND_EYE
+	for a_pt in [
+		["A Short south", _su(380, 2120, 96)],
+		["A Short mid", _su(380, 2350, 96)],
+		["A Short north", _su(420, 2650, 96)],
+		["A Site", _su(1120, 2560, 96)],
+		["Goose", _su(1420, 2960, 128)],
+	]:
+		var a_eye: Vector3 = a_pt[1] + Vector3.UP * Fighter.STAND_EYE
+		_expect(not _ray(a_eye, b_doors_eye).is_empty(), "%s MUST NOT see B Doors!" % a_pt[0])
+		_expect(not _ray(a_eye, ct_mid_west_eye).is_empty(), "%s MUST NOT see CT Mid!" % a_pt[0])
 
 	# 3. Left & right Mid Door leaves MUST block bullets outside the central slit.
 	_expect(not _ray(_su(-475, 1480, -56), _su(-475, 1780, -56)).is_empty(), "Mid left door leaf should block")
@@ -244,10 +280,12 @@ func _check_sightlines() -> void:
 	_expect(_ray(_su(1430, 680, -48) + Vector3.UP * Fighter.STAND_EYE, _su(1430, 2680, 128)).is_empty(),
 		"Pit head-glitch to A Ramp/Goose sightline should be open")
 
-	# 6. High B Window sill (+122), clear opening (+154), and lintel (+186).
+	# 6. Open-top B Window: sill (+122) blocks low ray, mid & HIGH sky rays pass freely, standing hull clear on sill!
 	_expect(not _ray(_su(-1220, 2682, 95), _su(-1460, 2682, 95)).is_empty(), "B Window sill must block low ray")
 	_expect(_ray(_su(-1220, 2682, 154), _su(-1460, 2682, 154)).is_empty(), "B Window opening must pass mid-height ray")
-	_expect(not _ray(_su(-1220, 2682, 204), _su(-1460, 2682, 204)).is_empty(), "B Window lintel must block high ray")
+	_expect(_ray(_su(-1220, 2682, 220), _su(-1460, 2682, 220)).is_empty(), "B Window open top must pass high ray (+220)")
+	_expect(_ray(_su(-1220, 2682, 320), _su(-1460, 2682, 320)).is_empty(), "B Window open top must pass sky ray (+320)")
+	_expect(_hull_clear(_su(-1318, 2682, 122.5), Fighter.STAND_HEIGHT), "Standing hull must fit cleanly on top of open B Window sill")
 
 	# 7. Standing behind Xbox hides from Lower Mid / Mid Doors at crouch height.
 	_expect(not _ray(_su(-305, 1540, -76), _su(-305, 1320, -76)).is_empty(), "Xbox must block Lower Mid crouch line")
@@ -349,19 +387,26 @@ func _check_movement() -> void:
 	_expect(actor.grounded and absf(pa.z - 96.0) < 4.0 and pa.y < 2750.0, "Goose to A Site (+96) walk failed: %s" % pa)
 	print("DUST2 a-ramp->goose z=", snappedf(pg.z, 0.1), " goose->site z=", snappedf(pa.z, 0.1))
 
-	# 6. B WINDOW exterior scaffolding ramp (+10 -> +82) & crouch-jump through High B Window (+82 -> +122 -> B Site)!
+	# 6. B WINDOW exterior scaffolding ramp (+10 -> +82) & smooth standing jump through open-top B Window (+82 -> +122 -> B Site)!
 	await _spawn_actor(-1225, 2290, 10, 0.0)
 	await _run_ticks(260, fwd)
 	var psc := _source_pos()
 	_expect(actor.grounded and absf(psc.z - 82.0) < 5.0 and psc.y > 2590.0, "B Window exterior scaffolding ramp failed: %s" % psc)
-	await _spawn_actor(-1220, 2682, 82, PI * 0.5) # Facing West (-X) toward B Window sill (+122)
-	await _run_ticks(14, fwd)
-	await _tick({"move": Vector2(0, -1), "jump": true, "crouch": true})
-	await _run_ticks(200, {"move": Vector2(0, -1), "crouch": true})
-	await _run_ticks(30, {})
+	await _spawn_actor(-1220, 2682, 82, PI * 0.5) # Facing West (-X) toward open-top B Window sill (+122)
+	await _run_ticks(32, fwd) # Build run speed approaching the sill
+	await _tick({"move": Vector2(0, -1), "jump": true})
+	await _run_ticks(130, fwd)
+	for _sb in 90:
+		await _tick({})
+		if actor.grounded:
+			break
 	var pbw := _source_pos()
-	_expect(actor.grounded and pbw.x < -1350.0, "B Window crouch-jump into B Site failed: %s" % pbw)
-	print("DUST2 b-window scaff z=", snappedf(psc.z, 0.1), " jump->B x=", snappedf(pbw.x, 0.1), " z=", snappedf(pbw.z, 0.1))
+	_expect(actor.grounded and pbw.x < -1350.0, "B Window standing jump into B Site failed: %s" % pbw)
+	# Also verify standing full-height right on top of the open B Window sill (+122 u)!
+	await _spawn_actor(-1318, 2682, 122, PI * 0.5)
+	var psill := _source_pos()
+	_expect(actor.grounded and absf(psill.z - 122.0) < 3.0, "Standing on open-top B Window sill (+122) failed: %s" % psill)
+	print("DUST2 b-window scaff z=", snappedf(psc.z, 0.1), " jump->B x=", snappedf(pbw.x, 0.1), " sill_z=", snappedf(psill.z, 0.1))
 
 	# 7. B SITE -> B BACK PLAT MIDDLE RAMP (+4 -> +36).
 	await _spawn_actor(-1920, 2300, 4, 0.0)
@@ -438,8 +483,43 @@ func _check_movement() -> void:
 	await _run_ticks(160, fwd)
 	var pt2 := _source_pos()
 	_expect(actor.grounded and absf(pt2.z - 40.0) < 4.0 and pt2.y > 560.0, "Outside Tunnels stairs (+40) failed: %s" % pt2)
-	await _spawn_actor(-580, -820, 120, -PI * 0.5) # East down T Spawn slope (+120 -> +4)
+	await _spawn_actor(-580, -820, 120, -PI * 0.5) # East down T Spawn slope (+120 -> +2)
 	await _run_ticks(520, fwd)
 	var pt3 := _source_pos()
-	_expect(actor.grounded and absf(pt3.z - 4.0) < 6.0 and pt3.x > 160.0, "T Spawn east slope failed: %s" % pt3)
+	_expect(actor.grounded and absf(pt3.z - 2.0) < 5.0 and pt3.x > 160.0, "T Spawn east slope failed: %s" % pt3)
 	print("DUST2 t-side plat_z=", snappedf(pt1.z, 0.1), " tun_z=", snappedf(pt2.z, 0.1), " east_z=", snappedf(pt3.z, 0.1))
+
+	# 13. T SPAWN -> DROP INTO SUICIDE (+120 -> +8) -> SEE MID DOORS -> WALK UNDER HANGING WALL TO TOP MID!
+	var ct_mid_target := _su(-417, 2240, -120) + Vector3.UP * Fighter.STAND_EYE
+	await _spawn_actor(-417, -700, 120, 0.0) # On T Spawn terrace facing North toward Suicide drop
+	_expect(not _ray(actor.eye_position(), ct_mid_target).is_empty(),
+		"Before dropping off T Spawn, actor eye must NOT see Mid Doors/CT Mid")
+	await _run_ticks(100, fwd) # Walk off Y=-618 drop lip into Suicide
+	for _s in 100:
+		await _tick({})
+		if actor.grounded:
+			break
+	var psui := _source_pos()
+	_expect(actor.grounded and absf(psui.z - 8.0) < 4.0 and psui.y > -610.0 and psui.y < -390.0,
+		"T Spawn drop into Suicide failed: %s" % psui)
+	_expect(_ray(actor.eye_position(), ct_mid_target).is_empty(),
+		"After dropping into Suicide at %s, actor eye MUST see Mid Doors/CT Mid!" % psui)
+	await _run_ticks(420, fwd) # Continue straight North under Hanging Wall (Z_bot=+90) into Top Mid!
+	var pmid := _source_pos()
+	_expect(actor.grounded and absf(pmid.z - 8.0) < 4.0 and pmid.y > 200.0,
+		"Walking North under Suicide Hanging Wall into Top Mid failed: %s" % pmid)
+	# Also verify active JUMP off T Spawn ledge into Suicide lands cleanly at Z=+8 and sees Mid Doors!
+	await _spawn_actor(-417, -690, 120, 0.0)
+	await _run_ticks(45, fwd)
+	await _tick({"move": Vector2(0, -1), "jump": true})
+	await _run_ticks(120, fwd)
+	for _s2 in 100:
+		await _tick({})
+		if actor.grounded:
+			break
+	var pjump := _source_pos()
+	_expect(actor.grounded and absf(pjump.z - 8.0) < 4.0 and pjump.y > -580.0 and pjump.y < -320.0,
+		"Jumping off T Spawn into Suicide failed: %s" % pjump)
+	_expect(_ray(actor.eye_position(), ct_mid_target).is_empty(),
+		"After jumping into Suicide at %s, actor eye MUST see Mid Doors/CT Mid!" % pjump)
+	print("DUST2 t-spawn->suicide drop y=", snappedf(psui.y, 0.1), " jump y=", snappedf(pjump.y, 0.1), " -> top-mid y=", snappedf(pmid.y, 0.1))
