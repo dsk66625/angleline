@@ -800,14 +800,12 @@ func _t_spawn_and_suicide() -> void:
 	_slab(-518, -3, -624, -592, -40, 268, "sandstone", true)
 	_slab(-522, 1, -628, -588, 262, 274, "stone_trim", false)
 
-	# South connector & Suicide alley (flat +8 u in Suicide, extended east to -290 to cover T-Center SW chamfer!).
+	# South connector & Suicide alley (flat +8 u in Suicide; smooth ramp from east apron +4 -> +8 ends flush at Y=-592!).
 	_slab(-520, -290, -592, 230, -40, 8, "sand_floor", true)
 	_slab(-360, 140, -592, -445, -40, 8, "sand_floor", true)
-	# Smooth 4 u transition ramp along X=100..150 connecting east apron (+4) to connector (+8) and Outside Long (+2).
-	_ramp_y(-3, 465, -624, -584, 4, 8, "sand_floor", true, true, 48.0)
-	_ramp_y(100, 465, -584, -445, 8, 2, "sand_floor", true, true, 48.0)
-	# Close narrow seam between T Spawn east ramp (Y=-624, Z=+20..+4 at X=-3..+140) and connector (+8):
-	_ramp_y(-3, 140, -640, -584, 14, 8, "sand_floor", true, true, 48.0)
+	_ramp_y(-3, 465, -632, -592, 4, 8, "sand_floor", true, true, 48.0)
+	_ramp_y(140, 465, -592, -445, 8, 2, "sand_floor", true, true, 48.0)
+	_ramp_x(100, 140, -592, -445, 8, 5, "sand_floor", true, true, 48.0)
 
 	# Iconic T Spawn & T Plat props (exact SVG positions L100..L105, L125, L180, L205).
 	_crate(-2040, -1851, -948, -860, 120, 172, "crate_wood")
@@ -983,18 +981,19 @@ func _b_site() -> void:
 func _mid_and_catwalk() -> void:
 	# Top Mid (X=-760..-126, Y=190..735, Z = +8 u, flush with Suicide +8 u & Mid Slope Y=735!).
 	_slab(-760, -126, 190, 735, -40, 8, "sand_floor", true)
-	# Palm Connector (Top Mid +8 u -> Outside Long +2 u; Y=240..545 covers Island Long-Mid NW chamfer!).
-	_ramp_x(-126, 520, 240, 545, 8, 2, "sand_floor", true, true, 48.0)
+	# Palm Connector: slopes +8 -> +2 over X=-126..+118, then flat +2 u into Outside Long (zero step along Y=291!).
+	_ramp_x(-126, 118, 240, 545, 8, 2, "sand_floor", true, true, 48.0)
+	_slab(118, 520, 240, 545, -40, 2, "sand_floor", true)
 
 	# Mid Slope (exact L67: X=-555..-243, Y=735..1303, smooth +8 u -> -120 u!).
 	_ramp_y(-555, -243, 735, 1303, 8, -120, "sand_floor", true, true, 40.0)
 	# Lower Mid flat floor (X=-625..-243, Y=1303..2055, Z = -120 u).
 	_slab(-625, -243, 1303, 2055, -160, -120, "sand_floor", true)
 
-	# CATWALK (high spine parallel to Mid at Z = +2 u, smooth +8 -> +2 transition at Y=695..735!).
-	_ramp_y(-243, -120, 695, 735, 8, 2, "cobble", true, true, 40.0)
+	# CATWALK (high spine parallel to Mid at Z = +2 u; smooth ramp Y=735..785 sits flush outside Top Mid Y=735 -> zero snag!).
+	_ramp_y(-243, -120, 735, 785, 8, 2, "cobble", true, true, 40.0)
 	# Solid masonry deck down to -150 u so ZERO hollow cave underneath Catwalk!
-	_slab(-243, -120, 735, 1545, -150, 2, "cobble", true)
+	_slab(-243, -120, 785, 1545, -150, 2, "cobble", true)
 	# Catwalk low west curb (exact L219: X=-243, Y=779..1380).
 	_slab(-248, -234, 779, 1378, 2, 26, "stone_trim", true)
 	# Catwalk east turn toward Short Stairs (X=-136..+515, Y=1305..1620 covers both north & south recesses!).
@@ -1025,8 +1024,10 @@ func _mid_and_catwalk() -> void:
 	_slab(-740, 530, 1985, 2580, -160, -120, "sand_floor", true)
 	# West CT Mid slope climbing smoothly from -120 u (X=-740) up to +10 u (X=-1160)!
 	_ramp_x(-1160, -740, 2040, 2580, 10, -120, "sand_floor", true, true, 40.0)
-	# West CT Mid flat apron (outside B Doors & under B Window scaffolding ramp, Z = +10 u).
-	_slab(-1345, -1160, 2040, 2720, -40, 10, "sand_floor", true)
+	# West CT Mid flat apron (starts flush at X=-1285 outside B Doors threshold ramp -> zero 6 u step!).
+	_slab(-1285, -1160, 2040, 2720, -40, 10, "sand_floor", true)
+	_slab(-1345, -1285, 2296, 2720, -40, 10, "sand_floor", true)
+	_slab(-1345, -1285, 2040, 2110, -40, 10, "sand_floor", true)
 	# Seal tiny triangular north corner X=-1160..-1052, Y=2580..2715 at +10 u seamlessly.
 	_slab(-1160, -1050, 2570, 2720, -40, 10, "sand_floor", true)
 
@@ -1102,8 +1103,9 @@ func _ct_spawn_and_short() -> void:
 # 7. OUTSIDE LONG, LONG DOORS (BEDROOM), BLUE CONTAINER, PIT, LONG A, A RAMP & A SITE
 # =============================================================================
 func _long_and_a_site() -> void:
-	# OUTSIDE LONG (X=92..785, Y=-445..+310, Z = +2 u; covers T-Center east jog & NE chamfer!).
-	_slab(92, 785, -445, 310, -40, 2, "sand_floor", true)
+	# OUTSIDE LONG (X=92..785, Y=-445..+275, Z = +2 u; ends flush at Bedroom south ramp Y=275 -> zero 2 u step!).
+	_slab(92, 785, -445, 275, -40, 2, "sand_floor", true)
+	_slab(92, 515, 275, 310, -40, 2, "sand_floor", true)
 	# Outside Long Car (exact SVG L137) & crates (L127, L128, L181).
 	_car_prop(665, -59, 2, 76.0, "car_beige")
 	_crate(118, 208, -164, -102, 2, 56, "crate_wood")
