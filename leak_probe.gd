@@ -81,6 +81,30 @@ func _run() -> void:
 				if is_instance_id_valid(old_dust2) or game.world.get_script() != Game.Arena:
 					_fail("Dust2 survived return to range")
 					return
+				# Exercise multi-player team room with multiple avatars, side switches, and map switch.
+				game.link.is_host = true
+				game.link.in_room = true
+				game.link.local_id = 1
+				game.link.room_map_id = "DUST2"
+				game._on_room_opened()
+				game._select_local_team(0)
+				for fake_id in [2, 3, 4]:
+					game._on_peer_joined(fake_id, "玩家 %d" % fake_id)
+					game._apply_team_choice(fake_id, fake_id % 2)
+				game._apply_team_choice(3, 0) # Side switch swaps avatar color cleanly
+				game._start_team_match()
+				await process_frame
+				game._change_room_map("D01")
+				await process_frame
+				game.link.is_host = false
+				game.link.in_room = false
+				game.link.local_id = 0
+				game._on_room_closed()
+				await process_frame
+				await process_frame
+				if not game.remote_fighters.is_empty() or game.world.get_script() != Game.Arena:
+					_fail("multiplayer fighters or world survived room close")
+					return
 				game._resume(false)
 			# Quit with all three distinct WAVs in flight, even on a fast renderer.
 			for variant in 3:

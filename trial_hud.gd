@@ -7,6 +7,11 @@ signal host_requested(port: int)
 signal join_requested(address: String, port: int)
 signal leave_requested
 signal rematch_requested
+signal team_selected(team: int)
+signal match_start_requested
+signal warmup_requested
+signal room_map_changed(map_id: String)
+signal win_score_changed(win_score: int)
 signal bot_requested(difficulty: int)
 signal bot_exit_requested
 signal practice_map_changed(map_id: String, spot_index: int)
@@ -16,14 +21,19 @@ signal quit_requested
 
 const Reticle = preload("res://crosshair.gd")
 const Dust2Arena = preload("res://dust2_world.gd")
+const DuelMatch = preload("res://duel_match.gd")
 const GREEN := Color("#cdff7a")
 const PAPER := Color("#e6ece8")
 const MUTED := Color("#adbfbe")
 const DARK := Color("#131e22")
+const TEAM_A_COLOR := Color("#e6b773")
+const TEAM_B_COLOR := Color("#8ad2df")
 const DAMAGE_FLASH_SECONDS := 0.28
 const KILLFEED_SECONDS := 3.5
+const TEAM_KILLFEED_SECONDS := 4.5
 const PRACTICE_KEYS := "WASD 移动 · 长按空格连跳 · 滚轮跳 · Ctrl 蹲 · Shift 静步 · 1 主武器 · 2 手枪 · 3 近战 · R 换弹 · F 检视 · F2 复位 · Esc 设置"
 const DUST2_PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · Ctrl 蹲 · Shift 静步 · 1/2/3 武器 · R 换弹 · F 检视 · F2 复位当前点 · F3 切换点位 · Esc 设置"
+const MP_KEYS := "WASD 移动 · 空格跳 · Ctrl 蹲 · Shift 静步 · 1/2/3 武器 · R 换弹 · M 自由选边 · Tab 计分板 · Esc 房间"
 enum Page { GENERAL, CROSSHAIR, DUEL }
 const CAPS := [0, 60, 120, 144, 165, 240, 360, 480, -1]
 const RESOLUTIONS := [
@@ -40,13 +50,17 @@ var hit_label: Label
 var position_label: Label
 var crosshair: Reticle
 var _root: Control
+var _marker_layer: Control
+var _teammate_markers: Array[Label] = []
 var _veil: ColorRect
 var _center: CenterContainer
 var _sense: LineEdit
 var _axis_x: LineEdit
 var _axis_y: LineEdit
+var _nickname: LineEdit
 var _address: LineEdit
 var _port: SpinBox
+var _win_score_opt: OptionButton
 var _preset: OptionButton
 var _resolution: OptionButton
 var _fullscreen: CheckButton
@@ -82,15 +96,31 @@ var _room_endpoint: Label
 var _host_addresses: HBoxContainer
 var _interface_list: OptionButton
 var _interface_ips := PackedStringArray()
+var _host_room_controls: HBoxContainer
+var _room_map_opt: OptionButton
+var _room_win_opt: OptionButton
+var _team_a_header: Label
+var _team_b_header: Label
+var _team_a_roster: Label
+var _team_b_roster: Label
+var join_team_a_btn: Button
+var join_team_b_btn: Button
+var _spec_roster: Label
+var join_spec_btn: Button
+var _start_match_button: Button
 var _rematch_button: Button
+var _warmup_button: Button
 var _room_result: Label
 var _room_active := false
 var _hosting := false
+var _room_in := false
 var _score_panel: PanelContainer
 var _round_label: Label
 var _score_label: Label
 var _round_result: Label
 var _health_label: Label
+var _spec_panel: PanelContainer
+var _spec_label: Label
 var _damage_edge: ColorRect
 var _killfeed: PanelContainer
 var _kill_label: Label
@@ -98,6 +128,26 @@ var _combat_epoch := -1
 var _combat_health := 0
 var _damage_time := 0.0
 var _kill_time := 0.0
+var _team_kill_seq := 0
+var _team_kill_entries: Array[Dictionary] = []
+var _team_modal_veil: ColorRect
+var _team_modal: CenterContainer
+var _modal_subtitle: Label
+var _modal_a_header: Label
+var _modal_b_header: Label
+var _modal_a_roster: Label
+var _modal_b_roster: Label
+var _modal_a_btn: Button
+var _modal_b_btn: Button
+var _modal_spec_btn: Button
+var _scoreboard: CenterContainer
+var _sb_header: Label
+var _sb_score: Label
+var _sb_a_title: Label
+var _sb_b_title: Label
+var _sb_a_rows: VBoxContainer
+var _sb_b_rows: VBoxContainer
+var _sb_footer: Label
 var _keys: Label
 var _settings_profile: Label
 var _settings_error: Label
@@ -116,6 +166,8 @@ var _dot: CheckButton
 var _outline: CheckButton
 var _dynamic: CheckButton
 var _loading_style := false
+var _syncing_room_opts := false
+
 
 func _ready() -> void:
 	var font := SystemFont.new()
@@ -130,9 +182,12 @@ func _ready() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.theme = ui
 	_build_in_game()
+	_build_team_modal()
+	_build_scoreboard()
 	_build_pause()
 	set_process(false)
 	show_menu(true)
+
 
 func _style_theme(ui: Theme) -> void:
 	for kind in ["Button", "OptionButton", "LineEdit", "CheckButton"]:
@@ -145,6 +200,7 @@ func _style_theme(ui: Theme) -> void:
 		ui.set_stylebox("pressed", kind, _box(Color("#1d2c30"), GREEN, 12, 6))
 		ui.set_stylebox("focus", kind, _box(Color(0, 0, 0, 0), GREEN, 12, 6))
 
+
 func fit_render_size(render_size: Vector2i) -> void:
 	if render_size.x <= 0 or render_size.y <= 0:
 		return
@@ -154,6 +210,7 @@ func fit_render_size(render_size: Vector2i) -> void:
 	_root.size = Vector2(render_size) / ui_scale
 	crosshair.set_render_height(render_size.y)
 	_preview.set_render_height(render_size.y)
+
 
 func _box(fill: Color, outline: Color, horizontal: float, vertical: float) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
@@ -167,6 +224,7 @@ func _box(fill: Color, outline: Color, horizontal: float, vertical: float) -> St
 	box.content_margin_bottom = vertical
 	return box
 
+
 func _label(value: String, size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.text = value
@@ -175,13 +233,28 @@ func _label(value: String, size: int, color: Color) -> Label:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return label
 
+
 func _panel(parent: Node, fill: Color, outline: Color, x: float, y: float) -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", _box(fill, outline, x, y))
 	parent.add_child(panel)
 	return panel
 
+
 func _build_in_game() -> void:
+	_marker_layer = Control.new()
+	_root.add_child(_marker_layer)
+	_marker_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_marker_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for _i in 15:
+		var tag := _label("", 13, PAPER)
+		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tag.add_theme_color_override("font_outline_color", Color("#0d1518"))
+		tag.add_theme_constant_override("outline_size", 4)
+		tag.hide()
+		_marker_layer.add_child(tag)
+		_teammate_markers.append(tag)
+
 	_build_damage_edge()
 	var overlay := MarginContainer.new()
 	_root.add_child(overlay)
@@ -199,6 +272,13 @@ func _build_in_game() -> void:
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layout.add_child(gap)
+	_spec_panel = _panel(layout, Color("#19272bf0"), Color("#67b4c2"), 16, 6)
+	_spec_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_spec_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_spec_label = _label("", 15, PAPER)
+	_spec_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_spec_panel.add_child(_spec_label)
+	_spec_panel.hide()
 	layout.add_child(bottom)
 
 	var title := _panel(top, Color("#19272bd9"), Color("#53696a"), 13, 8)
@@ -262,7 +342,7 @@ func _build_in_game() -> void:
 	score_stack.add_theme_constant_override("separation", 1)
 	_score_panel.add_child(score_stack)
 	_round_label = _label("", 13, MUTED)
-	_score_label = _label("", 22, PAPER)
+	_score_label = _label("", 21, PAPER)
 	_round_result = _label("", 15, GREEN)
 	for label in [_round_label, _score_label, _round_result]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -284,6 +364,186 @@ func _build_in_game() -> void:
 	hit_label.add_theme_color_override("font_outline_color", Color("#1b2827"))
 	hit_label.add_theme_constant_override("outline_size", 3)
 
+
+func _build_team_modal() -> void:
+	_team_modal_veil = ColorRect.new()
+	_team_modal_veil.color = Color(0.02, 0.036, 0.044, 0.72)
+	_root.add_child(_team_modal_veil)
+	_team_modal_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_team_modal_veil.hide()
+
+	_team_modal = CenterContainer.new()
+	_root.add_child(_team_modal)
+	_team_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel := _panel(_team_modal, DARK, Color("#617775"), 24, 18)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size.x = 540
+	box.add_theme_constant_override("separation", 10)
+	panel.add_child(box)
+
+	var head := HBoxContainer.new()
+	box.add_child(head)
+	head.add_child(_label("自由选边  ·  选择阵营", 24, PAPER))
+	_spacer(head)
+	_button(head, "关闭 (M)", func() -> void: set_team_modal_open(false))
+	_modal_subtitle = _label("不固定人数，随时自由换边 · 快捷键 1 / 2 / 3 快速切换", 13, MUTED)
+	box.add_child(_modal_subtitle)
+
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 12)
+	box.add_child(cards)
+
+	var card_a := _panel(cards, Color("#1a272b"), TEAM_A_COLOR, 14, 10)
+	card_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var col_a := VBoxContainer.new()
+	col_a.add_theme_constant_override("separation", 6)
+	card_a.add_child(col_a)
+	_modal_a_header = _label("A 阵营（0 人）", 17, TEAM_A_COLOR)
+	col_a.add_child(_modal_a_header)
+	var modal_scroll_a := ScrollContainer.new()
+	modal_scroll_a.custom_minimum_size.y = 92
+	modal_scroll_a.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col_a.add_child(modal_scroll_a)
+	_modal_a_roster = _label("暂无玩家", 13, PAPER)
+	_modal_a_roster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_a_roster.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	modal_scroll_a.add_child(_modal_a_roster)
+	_modal_a_btn = _button(col_a, "1 · 加入 A 阵营", func() -> void: _pick_modal_team(DuelMatch.TEAM_A))
+	_modal_a_btn.add_theme_color_override("font_color", TEAM_A_COLOR)
+
+	var card_b := _panel(cards, Color("#1a272b"), TEAM_B_COLOR, 14, 10)
+	card_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var col_b := VBoxContainer.new()
+	col_b.add_theme_constant_override("separation", 6)
+	card_b.add_child(col_b)
+	_modal_b_header = _label("B 阵营（0 人）", 17, TEAM_B_COLOR)
+	col_b.add_child(_modal_b_header)
+	var modal_scroll_b := ScrollContainer.new()
+	modal_scroll_b.custom_minimum_size.y = 92
+	modal_scroll_b.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col_b.add_child(modal_scroll_b)
+	_modal_b_roster = _label("暂无玩家", 13, PAPER)
+	_modal_b_roster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_b_roster.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	modal_scroll_b.add_child(_modal_b_roster)
+	_modal_b_btn = _button(col_b, "2 · 加入 B 阵营", func() -> void: _pick_modal_team(DuelMatch.TEAM_B))
+	_modal_b_btn.add_theme_color_override("font_color", TEAM_B_COLOR)
+
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 10)
+	box.add_child(bottom)
+	_modal_spec_btn = _button(bottom, "3 · 进入观战", func() -> void: _pick_modal_team(DuelMatch.TEAM_SPEC))
+	_spacer(bottom)
+	bottom.add_child(_label("活人换边将在下回合生效", 13, MUTED))
+	_team_modal.hide()
+
+
+func _pick_modal_team(team: int) -> void:
+	team_selected.emit(team)
+	set_team_modal_open(false)
+
+
+func is_team_modal_open() -> bool:
+	return _team_modal.visible
+
+
+func set_team_modal_open(open: bool) -> void:
+	_team_modal.visible = open
+	_team_modal_veil.visible = open
+	if open:
+		_scoreboard.hide()
+		crosshair.visible = false
+	elif not _center.visible:
+		crosshair.visible = true
+
+
+func _build_scoreboard() -> void:
+	_scoreboard = CenterContainer.new()
+	_root.add_child(_scoreboard)
+	_scoreboard.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_scoreboard.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var panel := _panel(_scoreboard, Color("#121d21eb"), Color("#5b7475"), 22, 16)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var box := VBoxContainer.new()
+	box.custom_minimum_size.x = 620
+	box.add_theme_constant_override("separation", 8)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(box)
+
+	_sb_header = _label("计分板", 14, MUTED)
+	_sb_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_sb_header)
+	_sb_score = _label("0 — 0", 24, PAPER)
+	_sb_score.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_sb_score)
+
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 14)
+	cols.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(cols)
+
+	var col_a_panel := _panel(cols, Color("#1a272be6"), TEAM_A_COLOR, 12, 8)
+	col_a_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col_a_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var va := VBoxContainer.new()
+	va.add_theme_constant_override("separation", 4)
+	va.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col_a_panel.add_child(va)
+	_sb_a_title = _label("A 阵营", 16, TEAM_A_COLOR)
+	va.add_child(_sb_a_title)
+	_sb_a_rows = VBoxContainer.new()
+	_sb_a_rows.custom_minimum_size.y = 128
+	_sb_a_rows.add_theme_constant_override("separation", 3)
+	_sb_a_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	va.add_child(_sb_a_rows)
+
+	var col_b_panel := _panel(cols, Color("#1a272be6"), TEAM_B_COLOR, 12, 8)
+	col_b_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col_b_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col_b_panel.add_child(vb)
+	_sb_b_title = _label("B 阵营", 16, TEAM_B_COLOR)
+	vb.add_child(_sb_b_title)
+	_sb_b_rows = VBoxContainer.new()
+	_sb_b_rows.custom_minimum_size.y = 128
+	_sb_b_rows.add_theme_constant_override("separation", 3)
+	_sb_b_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(_sb_b_rows)
+
+	_sb_footer = _label("", 13, MUTED)
+	_sb_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_sb_footer)
+	_scoreboard.hide()
+
+
+func set_scoreboard_visible(show_sb: bool) -> void:
+	_scoreboard.visible = show_sb and _room_in and not _center.visible and not _team_modal.visible
+
+
+func update_teammate_markers(markers: Array) -> void:
+	var scale_inv := 1.0 / maxf(_root.scale.x, 0.001)
+	var limit := mini(markers.size(), _teammate_markers.size())
+	for i in _teammate_markers.size():
+		var tag := _teammate_markers[i]
+		if i < limit and not _center.visible:
+			var info: Dictionary = markers[i]
+			tag.text = info["text"]
+			tag.add_theme_color_override("font_color", info["color"])
+			var screen_pos: Vector2 = info["pos"] * scale_inv
+			var size := tag.get_combined_minimum_size()
+			tag.position = screen_pos - Vector2(size.x * 0.5, size.y)
+			tag.show()
+		else:
+			tag.hide()
+
+
+func set_spectator_banner(text: String) -> void:
+	_spec_label.text = text
+	_spec_panel.visible = not text.is_empty() and not _center.visible
+
+
 func _build_damage_edge() -> void:
 	var shader := Shader.new()
 	shader.code = """
@@ -303,6 +563,7 @@ func _build_damage_edge() -> void:
 	_damage_edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_damage_edge.hide()
 
+
 func _build_killfeed(column: VBoxContainer) -> void:
 	_killfeed = _panel(column, Color("#19272bf0"), Color("#617775"), 12, 5)
 	_killfeed.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -311,11 +572,13 @@ func _build_killfeed(column: VBoxContainer) -> void:
 	_killfeed.add_child(_kill_label)
 	_killfeed.hide()
 
+
 func _spacer(parent: Container) -> void:
 	var spacer := Control.new()
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(spacer)
+
 
 func _build_pause() -> void:
 	_veil = ColorRect.new()
@@ -325,14 +588,14 @@ func _build_pause() -> void:
 	_center = CenterContainer.new()
 	_root.add_child(_center)
 	_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var panel := _panel(_center, DARK, Color("#53696a"), 26, 16)
+	var panel := _panel(_center, DARK, Color("#53696a"), 24, 14)
 	var body := VBoxContainer.new()
-	body.custom_minimum_size.x = 500
-	body.add_theme_constant_override("separation", 8)
+	body.custom_minimum_size.x = 540
+	body.add_theme_constant_override("separation", 7)
 	panel.add_child(body)
 	var header := HBoxContainer.new()
 	body.add_child(header)
-	header.add_child(_label("角线", 34, PAPER))
+	header.add_child(_label("角线", 32, PAPER))
 	_spacer(header)
 	_play_button = _button(header, "进入练习", _apply_and_resume)
 	_play_button.add_theme_color_override("font_color", GREEN)
@@ -437,6 +700,7 @@ func _build_pause() -> void:
 	_reset_button = _button(_footer, "复位练习", func() -> void: reset_requested.emit())
 	_button(_footer, "退出", func() -> void: quit_requested.emit())
 
+
 func mount_update_menu(menu: Control, open_menu: Callable) -> Button:
 	var button := _button(_footer, "游戏更新", open_menu)
 	_footer.move_child(button, 2)
@@ -448,6 +712,7 @@ func mount_update_menu(menu: Control, open_menu: Callable) -> Button:
 			button.grab_focus())
 	return button
 
+
 func _select_page(page: Page) -> void:
 	_general_page.visible = page == Page.GENERAL
 	_crosshair_page.visible = page == Page.CROSSHAIR
@@ -457,9 +722,10 @@ func _select_page(page: Page) -> void:
 	_crosshair_tab.set_pressed_no_signal(_crosshair_page.visible)
 	_duel_tab.set_pressed_no_signal(_duel_page.visible)
 
+
 func _build_duel_page(body: Container) -> void:
 	_duel_page = VBoxContainer.new()
-	_duel_page.add_theme_constant_override("separation", 10)
+	_duel_page.add_theme_constant_override("separation", 8)
 	body.add_child(_duel_page)
 	_duel_map_row = HBoxContainer.new()
 	_duel_map_row.add_theme_constant_override("separation", 12)
@@ -472,19 +738,26 @@ func _build_duel_page(body: Container) -> void:
 	duel_map.item_selected.connect(_duel_map_selected)
 	_duel_map_row.add_child(duel_map)
 	_lan_section = VBoxContainer.new()
-	_lan_section.add_theme_constant_override("separation", 10)
+	_lan_section.add_theme_constant_override("separation", 8)
 	_duel_page.add_child(_lan_section)
-	_lan_title = _label("D/01   ·   局域网 1 对 1", 23, PAPER)
+	_lan_title = _label("D/01   ·   局域网多人对战", 21, PAPER)
 	_lan_section.add_child(_lan_title)
-	_lan_section.add_child(_label("两人就位后自动开赛，先赢 5 回合获胜。", 15, MUTED))
+	_lan_section.add_child(_label("不固定人数，多人自由选边（支持 1v1、2v3、5v5 等任意对局）。", 14, MUTED))
 
 	_connect_form = VBoxContainer.new()
-	_connect_form.add_theme_constant_override("separation", 8)
+	_connect_form.add_theme_constant_override("separation", 7)
 	_lan_section.add_child(_connect_form)
 	var form := GridContainer.new()
 	form.columns = 2
 	form.add_theme_constant_override("h_separation", 12)
+	form.add_theme_constant_override("v_separation", 6)
 	_connect_form.add_child(form)
+	form.add_child(_label("玩家昵称", 15, PAPER))
+	_nickname = LineEdit.new()
+	_nickname.placeholder_text = "可选，留空将自动编号"
+	_nickname.max_length = 16
+	_nickname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	form.add_child(_nickname)
 	form.add_child(_label("房主地址", 15, PAPER))
 	_address = LineEdit.new()
 	_address.placeholder_text = "加入时填写房主的局域网 IP"
@@ -492,26 +765,38 @@ func _build_duel_page(body: Container) -> void:
 	_address.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	form.add_child(_address)
 	_address.text_submitted.connect(func(_text: String) -> void: _request_join())
-	form.add_child(_label("UDP 端口", 15, PAPER))
+	form.add_child(_label("端口与赛制", 15, PAPER))
+	var port_row := HBoxContainer.new()
+	port_row.add_theme_constant_override("separation", 8)
+	form.add_child(port_row)
 	_port = SpinBox.new()
 	_port.min_value = 1
 	_port.max_value = 65535
 	_port.value = 27428
-	form.add_child(_port)
+	_port.tooltip_text = "UDP 端口"
+	port_row.add_child(_port)
+	_win_score_opt = OptionButton.new()
+	for target_score in DuelMatch.VALID_WIN_SCORES:
+		_win_score_opt.add_item("先赢 %d 回合" % target_score)
+	_win_score_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_win_score_opt.item_selected.connect(func(idx: int) -> void:
+		if not _syncing_room_opts:
+			win_score_changed.emit(DuelMatch.VALID_WIN_SCORES[idx]))
+	port_row.add_child(_win_score_opt)
 	var actions := HBoxContainer.new()
 	_connect_form.add_child(actions)
 	_button(actions, "开房", _request_host)
 	_button(actions, "加入", _request_join)
 
 	_room_details = VBoxContainer.new()
-	_room_details.add_theme_constant_override("separation", 8)
+	_room_details.add_theme_constant_override("separation", 7)
 	_lan_section.add_child(_room_details)
-	_room_endpoint = _label("", 16, PAPER)
+	_room_endpoint = _label("", 15, PAPER)
 	_room_endpoint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	_room_details.add_child(_room_endpoint)
 	_host_addresses = HBoxContainer.new()
 	_room_details.add_child(_host_addresses)
-	_host_addresses.add_child(_label("房主地址", 15, PAPER))
+	_host_addresses.add_child(_label("房主地址", 14, PAPER))
 	_interface_list = OptionButton.new()
 	_interface_list.fit_to_longest_item = false
 	_interface_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -520,24 +805,102 @@ func _build_duel_page(body: Container) -> void:
 		var selected := _interface_list.selected
 		if selected >= 0:
 			DisplayServer.clipboard_set(_interface_ips[selected]))
-	_room_result = _label("", 18, GREEN)
+
+	_host_room_controls = HBoxContainer.new()
+	_host_room_controls.add_theme_constant_override("separation", 8)
+	_room_details.add_child(_host_room_controls)
+	_host_room_controls.add_child(_label("房间设置", 14, PAPER))
+	_room_map_opt = OptionButton.new()
+	_room_map_opt.add_item("D/01 折廊")
+	_room_map_opt.add_item("Dust2")
+	_room_map_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_room_map_opt.item_selected.connect(func(idx: int) -> void:
+		if not _syncing_room_opts:
+			room_map_changed.emit("DUST2" if idx == 1 else "D01"))
+	_host_room_controls.add_child(_room_map_opt)
+	_room_win_opt = OptionButton.new()
+	for target_score in DuelMatch.VALID_WIN_SCORES:
+		_room_win_opt.add_item("抢 %d" % target_score)
+	_room_win_opt.item_selected.connect(func(idx: int) -> void:
+		if not _syncing_room_opts:
+			win_score_changed.emit(DuelMatch.VALID_WIN_SCORES[idx]))
+	_host_room_controls.add_child(_room_win_opt)
+
+	var team_cards := HBoxContainer.new()
+	team_cards.add_theme_constant_override("separation", 10)
+	_room_details.add_child(team_cards)
+
+	var card_a := _panel(team_cards, Color("#1a272b"), TEAM_A_COLOR, 10, 8)
+	card_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var va := VBoxContainer.new()
+	va.add_theme_constant_override("separation", 5)
+	card_a.add_child(va)
+	_team_a_header = _label("A 阵营（0 人）", 15, TEAM_A_COLOR)
+	va.add_child(_team_a_header)
+	var scroll_a := ScrollContainer.new()
+	scroll_a.custom_minimum_size.y = 74
+	scroll_a.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	va.add_child(scroll_a)
+	_team_a_roster = _label("暂无玩家", 13, PAPER)
+	_team_a_roster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_team_a_roster.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	scroll_a.add_child(_team_a_roster)
+	join_team_a_btn = _button(va, "加入 A 阵营", func() -> void: team_selected.emit(DuelMatch.TEAM_A))
+	join_team_a_btn.add_theme_color_override("font_color", TEAM_A_COLOR)
+
+	var card_b := _panel(team_cards, Color("#1a272b"), TEAM_B_COLOR, 10, 8)
+	card_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 5)
+	card_b.add_child(vb)
+	_team_b_header = _label("B 阵营（0 人）", 15, TEAM_B_COLOR)
+	vb.add_child(_team_b_header)
+	var scroll_b := ScrollContainer.new()
+	scroll_b.custom_minimum_size.y = 74
+	scroll_b.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll_b)
+	_team_b_roster = _label("暂无玩家", 13, PAPER)
+	_team_b_roster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_team_b_roster.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	scroll_b.add_child(_team_b_roster)
+	join_team_b_btn = _button(vb, "加入 B 阵营", func() -> void: team_selected.emit(DuelMatch.TEAM_B))
+	join_team_b_btn.add_theme_color_override("font_color", TEAM_B_COLOR)
+
+	var spec_row := HBoxContainer.new()
+	spec_row.add_theme_constant_override("separation", 8)
+	_room_details.add_child(spec_row)
+	_spec_roster = _label("观战 / 未选边（0）：无", 13, MUTED)
+	_spec_roster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_spec_roster.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	spec_row.add_child(_spec_roster)
+	join_spec_btn = _button(spec_row, "进入观战", func() -> void: team_selected.emit(DuelMatch.TEAM_SPEC))
+
+	_room_result = _label("", 17, GREEN)
 	_room_details.add_child(_room_result)
 	_room_result.hide()
 	var room_actions := HBoxContainer.new()
+	room_actions.add_theme_constant_override("separation", 8)
 	_room_details.add_child(room_actions)
+	_start_match_button = _button(room_actions, "开始对局", func() -> void: match_start_requested.emit())
+	_start_match_button.add_theme_color_override("font_color", GREEN)
+	_start_match_button.hide()
 	_rematch_button = _button(room_actions, "再来一局", func() -> void: rematch_requested.emit())
+	_rematch_button.add_theme_color_override("font_color", GREEN)
 	_rematch_button.hide()
+	_warmup_button = _button(room_actions, "返回热身", func() -> void: warmup_requested.emit())
+	_warmup_button.hide()
+	_spacer(room_actions)
 	_button(room_actions, "离开房间", func() -> void: leave_requested.emit())
 	_room_details.hide()
 
-	_connection = _label("请在同一局域网使用相同版本和端口。", 14, MUTED)
+	_connection = _label("请在同一局域网使用相同版本和端口，最多支持 16 人自由选边。", 13, MUTED)
 	_connection.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lan_section.add_child(_connection)
 	_bot_section = VBoxContainer.new()
-	_bot_section.add_theme_constant_override("separation", 8)
+	_bot_section.add_theme_constant_override("separation", 7)
 	_duel_page.add_child(_bot_section)
 	_bot_section.add_child(HSeparator.new())
-	_bot_title = _label("单人折廊陪练", 20, PAPER)
+	_bot_title = _label("单人折廊陪练", 19, PAPER)
 	_bot_section.add_child(_bot_title)
 	var bot_actions := HBoxContainer.new()
 	_bot_section.add_child(bot_actions)
@@ -555,8 +918,18 @@ func _build_duel_page(body: Container) -> void:
 	bot_rematch.hide()
 	bot_stop.hide()
 
+
 func selected_duel_map() -> String:
 	return "DUST2" if duel_map.selected == 1 else "D01"
+
+
+func selected_win_score() -> int:
+	return DuelMatch.VALID_WIN_SCORES[clampi(_win_score_opt.selected, 0, DuelMatch.VALID_WIN_SCORES.size() - 1)]
+
+
+func player_name() -> String:
+	return TrialLink.sanitize_name(_nickname.text)
+
 
 func _practice_map_selected(index: int) -> void:
 	var next_id := "DUST2" if index == 1 else "RANGE"
@@ -564,21 +937,25 @@ func _practice_map_selected(index: int) -> void:
 	_refresh_practice_controls()
 	practice_map_changed.emit(next_id, dust2_spot.selected)
 
+
 func _dust2_spot_selected(index: int) -> void:
 	_dust2_spot_index = index
 	if _practice_map_id == "DUST2":
 		practice_map_changed.emit("DUST2", index)
+
 
 func _duel_map_selected(_index: int) -> void:
 	var id := selected_duel_map()
 	_refresh_duel_map_labels()
 	duel_map_changed.emit(id)
 
+
 func _refresh_duel_map_labels() -> void:
 	var is_dust2 := selected_duel_map() == "DUST2"
-	_lan_title.text = "Dust2   ·   局域网 1 对 1" if is_dust2 else "D/01   ·   局域网 1 对 1"
+	_lan_title.text = "Dust2   ·   局域网多人对战" if is_dust2 else "D/01   ·   局域网多人对战"
 	if not _bot_active:
 		_bot_title.text = "单人 Dust2 陪练" if is_dust2 else "单人折廊陪练"
+
 
 func _refresh_practice_controls() -> void:
 	var offline := not _room_active and not _bot_active
@@ -587,6 +964,7 @@ func _refresh_practice_controls() -> void:
 	practice_map.visible = offline
 	_dust2_spot_label.visible = show_dust2
 	dust2_spot.visible = show_dust2
+
 
 func set_practice_mode(map_id: String, spot_index: int) -> void:
 	_practice_map_id = "DUST2" if map_id == "DUST2" else "RANGE"
@@ -604,6 +982,7 @@ func set_practice_mode(map_id: String, spot_index: int) -> void:
 			status_label.text = "离线练习"
 			_keys.text = PRACTICE_KEYS
 			_play_button.text = "进入练习"
+
 
 func set_bot_mode(difficulty: int, map_id: String = "D01") -> void:
 	_bot_active = difficulty >= 0
@@ -625,9 +1004,11 @@ func set_bot_mode(difficulty: int, map_id: String = "D01") -> void:
 		_refresh_duel_map_labels()
 		set_practice_mode(_practice_map_id, _dust2_spot_index)
 
+
 func _request_host() -> void:
 	if _apply_edits():
 		host_requested.emit(int(_port.value))
+
 
 func _request_join() -> void:
 	var address := _address.text.strip_edges()
@@ -637,6 +1018,7 @@ func _request_join() -> void:
 		return
 	if _apply_edits():
 		join_requested.emit(address, int(_port.value))
+
 
 func _list_host_addresses() -> void:
 	_interface_list.clear()
@@ -654,44 +1036,65 @@ func _list_host_addresses() -> void:
 		_interface_ips.append("127.0.0.1")
 		_interface_list.add_item("127.0.0.1  ·  仅限本机")
 	_interface_list.select(maxi(preferred, 0))
-	_interface_list.tooltip_text = "选择与另一名玩家连接同一局域网的网卡。"
+	_interface_list.tooltip_text = "选择与其他玩家连接同一局域网的网卡。"
 
-func set_room(active: bool, hosting: bool, ready: bool, address: String, port: int) -> void:
+
+func set_room(active: bool, hosting: bool, in_room: bool, address: String, port: int, map_id: String = "D01", player_count: int = 0) -> void:
 	if active and hosting and not _hosting:
 		_list_host_addresses()
 	_room_active = active
 	_hosting = active and hosting
+	_room_in = active and in_room
 	_duel_map_row.visible = not active and not _bot_active
 	_bot_section.visible = not active
 	_connect_form.visible = not active
 	_room_details.visible = active
 	_host_addresses.visible = _hosting
-	_reset_button.visible = not ready
+	_reset_button.visible = not _room_in
 	_refresh_practice_controls()
 	if active:
-		var map_label := "Dust2" if selected_duel_map() == "DUST2" and hosting else "D/01"
-		_room_endpoint.text = ("房主（%s）  ·  UDP %d" % [map_label, port]) if hosting else "房主  %s  ·  UDP %d" % [address, port]
-	if ready:
-		_play_button.text = "返回对战"
-		_keys.text = "WASD 移动 · 空格跳 · Ctrl 蹲 · Shift 静步 · 1 / 2 / 3 切换武器 · R 换弹 · Esc 房间与设置"
-	elif not _bot_active:
-		_play_button.text = "进入 Dust2" if _practice_map_id == "DUST2" else "进入练习"
-		_keys.text = DUST2_PRACTICE_KEYS if _practice_map_id == "DUST2" else PRACTICE_KEYS
+		var map_label := "Dust2" if map_id == "DUST2" else "D/01"
+		_lan_title.text = "%s   ·   局域网多人对战" % map_label
+		if hosting:
+			_room_endpoint.text = "房主（%s）  ·  UDP %d  ·  房间 %d / %d 人" % [map_label, port, maxi(1, player_count), TrialLink.MAX_PLAYERS]
+		elif in_room:
+			_room_endpoint.text = "%s  ·  房主 %s:%d  ·  房间 %d / %d 人" % [map_label, address, port, maxi(1, player_count), TrialLink.MAX_PLAYERS]
+		else:
+			_room_endpoint.text = "正在连接  %s  ·  UDP %d" % [address, port]
+	if not _room_in:
+		set_team_modal_open(false)
+		set_scoreboard_visible(false)
+		set_spectator_banner("")
+		update_teammate_markers([])
+		if not _bot_active:
+			_refresh_duel_map_labels()
+			_play_button.text = "进入 Dust2" if _practice_map_id == "DUST2" else "进入练习"
+			_keys.text = DUST2_PRACTICE_KEYS if _practice_map_id == "DUST2" else PRACTICE_KEYS
+	else:
+		_keys.text = MP_KEYS
+
 
 func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 	var playing := not state.is_empty()
 	_score_panel.visible = playing
-	_health_label.visible = playing
 	if not playing:
+		_health_label.hide()
 		_clear_combat_feedback()
 		_room_result.hide()
+		_start_match_button.hide()
 		_rematch_button.hide()
+		_warmup_button.hide()
+		_host_room_controls.hide()
 		return
+	if state.get("mode", "bot") == "team":
+		_set_team_state(state, local_slot, is_host)
+		return
+	_health_label.show()
 	var score = state["score"]
 	var health: int = state["hp"][local_slot]
 	_update_combat_feedback(state, local_slot, health)
 	var arena_label := "Dust2" if state.get("map", "D01") == "DUST2" else "D/01"
-	_round_label.text = "%s   ·   第 %d 回合   ·   先赢 5 回合" % [arena_label, state["round"]]
+	_round_label.text = "%s   ·   第 %d 回合   ·   先赢 %d 回合" % [arena_label, state["round"], int(state.get("win_score", DuelMatch.WIN_SCORE))]
 	_score_label.text = "我方  %d    —    %d  对手" % [score[local_slot], score[1 - local_slot]]
 	_health_label.text = "生命  %d" % health
 	_health_label.modulate = Color("#ffac92") if health <= 30 else GREEN
@@ -726,6 +1129,255 @@ func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 		if not is_host:
 			_room_result.text += "   ·   等待房主重赛"
 
+
+func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> void:
+	var map_id: String = state.get("map", "D01")
+	var arena_label := "Dust2" if map_id == "DUST2" else "D/01"
+	var label_a := DuelMatch.team_label(DuelMatch.TEAM_A, map_id)
+	var label_b := DuelMatch.team_label(DuelMatch.TEAM_B, map_id)
+	var short_a := DuelMatch.team_short(DuelMatch.TEAM_A, map_id)
+	var short_b := DuelMatch.team_short(DuelMatch.TEAM_B, map_id)
+	var phase: String = state["phase"]
+	var score: Array = state["score"]
+	var target_win := int(state.get("win_score", DuelMatch.WIN_SCORE))
+	var winner := int(state.get("winner", -1))
+	var players: Dictionary = state.get("players", {})
+	var me: Dictionary = players.get(local_peer_id, {})
+	var my_team := int(me.get("team", DuelMatch.TEAM_SPEC))
+	var my_alive := bool(me.get("alive", false))
+	var my_hp := int(me.get("hp", 0))
+
+	_health_label.visible = my_team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]
+	if _health_label.visible:
+		_health_label.text = ("生命  %d" % my_hp) if my_alive else "已阵亡（观战中）"
+		_health_label.modulate = Color("#ffac92") if my_hp <= 30 or not my_alive else GREEN
+	_update_team_combat_feedback(state, my_hp, my_alive)
+
+	# Partition players into rosters sorted by peer ID.
+	var list_a: Array[Dictionary] = []
+	var list_b: Array[Dictionary] = []
+	var list_spec: Array[Dictionary] = []
+	var ids: Array[int] = []
+	for pid: int in players.keys():
+		ids.append(pid)
+	ids.sort()
+	var alive_a := 0
+	var alive_b := 0
+	for pid in ids:
+		var entry: Dictionary = players[pid]
+		var team := int(entry["team"])
+		if team == DuelMatch.TEAM_A:
+			list_a.append(entry)
+			if bool(entry["alive"]):
+				alive_a += 1
+		elif team == DuelMatch.TEAM_B:
+			list_b.append(entry)
+			if bool(entry["alive"]):
+				alive_b += 1
+		else:
+			list_spec.append(entry)
+
+	# Top HUD score banner.
+	if phase == "waiting":
+		_round_label.text = "%s   ·   热身选边   ·   先赢 %d 回合" % [arena_label, target_win]
+		_score_label.text = "%s (%d人)    热身    (%d人) %s" % [label_a, list_a.size(), list_b.size(), label_b]
+	else:
+		_round_label.text = "%s   ·   第 %d 回合   ·   先赢 %d 回合" % [arena_label, int(state["round"]), target_win]
+		_score_label.text = "%s (%d/%d)   %d  —  %d   (%d/%d) %s" % [
+			short_a, alive_a, list_a.size(), int(score[0]), int(score[1]), alive_b, list_b.size(), short_b]
+
+	var result := ""
+	if phase == "waiting":
+		if list_a.size() >= 1 and list_b.size() >= 1:
+			result = "热身中 · 按 M 换边 · 按 Esc 点击开始对局" if is_host else "热身中 · 按 M 换边 · 等待房主开始对局"
+		else:
+			result = "等待自由选边 · 需双方阵营至少各有 1 人（按 M 选边）"
+	elif phase == "freeze":
+		result = "准备阶段 · %d 秒后开局" % int(state["remaining"])
+	elif phase == "live" and my_team == DuelMatch.TEAM_SPEC:
+		result = "观战模式 · 按 M 选择阵营加入对战"
+	elif phase == "intermission":
+		if winner < 0:
+			result = "本回合平局"
+		else:
+			var win_name := DuelMatch.team_label(winner, map_id)
+			var prefix := "我方 · " if winner == my_team else ""
+			result = "%s%s 获胜" % [prefix, win_name]
+		result += "   ·   %d 秒后开局" % int(state["remaining"])
+	elif phase == "finished":
+		var win_name := DuelMatch.team_label(winner, map_id) if winner >= 0 else "平局"
+		var suffix := "   ·   Esc 打开房间重赛" if is_host else "   ·   等待房主重赛"
+		result = "%s 赢得本局（%d — %d）%s" % [win_name, int(score[0]), int(score[1]), suffix]
+	_round_result.text = result
+	_round_result.visible = not result.is_empty()
+
+	# Update Esc Room page & M quick-select modal rosters.
+	var roster_a_text := _format_roster(list_a, local_peer_id, phase != "waiting")
+	var roster_b_text := _format_roster(list_b, local_peer_id, phase != "waiting")
+	_team_a_header.text = "%s（%d 人）" % [label_a, list_a.size()]
+	_team_b_header.text = "%s（%d 人）" % [label_b, list_b.size()]
+	_team_a_roster.text = roster_a_text
+	_team_b_roster.text = roster_b_text
+	join_team_a_btn.text = ("已在 " + label_a) if my_team == DuelMatch.TEAM_A else ("加入 " + label_a)
+	join_team_b_btn.text = ("已在 " + label_b) if my_team == DuelMatch.TEAM_B else ("加入 " + label_b)
+	join_team_a_btn.disabled = my_team == DuelMatch.TEAM_A
+	join_team_b_btn.disabled = my_team == DuelMatch.TEAM_B
+
+	var spec_names := PackedStringArray()
+	for entry in list_spec:
+		var tag := str(entry["name"])
+		if int(entry["id"]) == local_peer_id:
+			tag += "(我)"
+		spec_names.append(tag)
+	_spec_roster.text = "观战 / 未选边（%d）：%s" % [list_spec.size(), "、".join(spec_names) if not spec_names.is_empty() else "无"]
+	join_spec_btn.text = "正在观战" if my_team == DuelMatch.TEAM_SPEC else "进入观战"
+	join_spec_btn.disabled = my_team == DuelMatch.TEAM_SPEC
+
+	# Sync M quick-select modal.
+	_modal_subtitle.text = "%s · 不固定人数，自由选边 · 快捷键 1 / 2 / 3 · Esc / M 关闭" % arena_label
+	_modal_a_header.text = "%s（%d 人）" % [label_a, list_a.size()]
+	_modal_b_header.text = "%s（%d 人）" % [label_b, list_b.size()]
+	_modal_a_roster.text = roster_a_text
+	_modal_b_roster.text = roster_b_text
+	_modal_a_btn.text = ("已在 " + label_a) if my_team == DuelMatch.TEAM_A else ("1 · 加入 " + label_a)
+	_modal_b_btn.text = ("已在 " + label_b) if my_team == DuelMatch.TEAM_B else ("2 · 加入 " + label_b)
+	_modal_spec_btn.text = "正在观战" if my_team == DuelMatch.TEAM_SPEC else "3 · 进入观战"
+	_modal_a_btn.disabled = my_team == DuelMatch.TEAM_A
+	_modal_b_btn.disabled = my_team == DuelMatch.TEAM_B
+	_modal_spec_btn.disabled = my_team == DuelMatch.TEAM_SPEC
+
+	# Sync Host room controls & action buttons.
+	_syncing_room_opts = true
+	_room_map_opt.select(1 if map_id == "DUST2" else 0)
+	var win_idx := DuelMatch.VALID_WIN_SCORES.find(target_win)
+	if win_idx >= 0:
+		_room_win_opt.select(win_idx)
+		_win_score_opt.select(win_idx)
+	_syncing_room_opts = false
+	_host_room_controls.visible = is_host and phase in ["waiting", "finished"]
+	var can_start := list_a.size() >= 1 and list_b.size() >= 1
+	_start_match_button.visible = is_host and phase == "waiting"
+	_start_match_button.disabled = not can_start
+	_start_match_button.text = ("开始对局（%d vs %d）" % [list_a.size(), list_b.size()]) if can_start else "开始对局（需双方有人）"
+	_rematch_button.visible = is_host and phase == "finished" and can_start
+	_warmup_button.visible = is_host and phase != "waiting"
+	_room_result.visible = phase == "finished"
+	if phase == "finished":
+		var win_name := DuelMatch.team_label(winner, map_id) if winner >= 0 else "平局"
+		_room_result.text = "%s 获胜   ·   %d — %d" % [win_name, int(score[0]), int(score[1])]
+		if not is_host:
+			_room_result.text += "   ·   可自由换边，等待房主重赛"
+	if phase == "waiting":
+		_play_button.text = "进入热身" if my_team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B] else "观战地图"
+	else:
+		_play_button.text = "返回对战" if my_team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B] else "返回观战"
+
+	# Sync Tab Scoreboard.
+	_sb_header.text = "%s   ·   %s   ·   先赢 %d 回合" % [
+		arena_label, "热身阶段" if phase == "waiting" else ("第 %d 回合" % int(state["round"])), target_win]
+	_sb_score.text = "%s  %d    —    %d  %s" % [label_a, int(score[0]), int(score[1]), label_b]
+	_sb_a_title.text = "%s（%d 人 · %d 存活）" % [label_a, list_a.size(), alive_a]
+	_sb_b_title.text = "%s（%d 人 · %d 存活）" % [label_b, list_b.size(), alive_b]
+	_populate_scoreboard_rows(_sb_a_rows, list_a, local_peer_id, my_team == DuelMatch.TEAM_A or my_team == DuelMatch.TEAM_SPEC)
+	_populate_scoreboard_rows(_sb_b_rows, list_b, local_peer_id, my_team == DuelMatch.TEAM_B or my_team == DuelMatch.TEAM_SPEC)
+	_sb_footer.text = _spec_roster.text + "   ·   按 M 自由换边"
+
+
+func _populate_scoreboard_rows(container: VBoxContainer, entries: Array[Dictionary], local_peer_id: int, reveal_hp: bool) -> void:
+	for child in container.get_children():
+		container.remove_child(child)
+		child.free()
+	if entries.is_empty():
+		container.add_child(_label("暂无玩家", 14, MUTED))
+		return
+	for entry in entries:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var is_alive := bool(entry["alive"])
+		var is_me := int(entry["id"]) == local_peer_id
+		var tint := GREEN if is_me else (PAPER if is_alive else MUTED)
+		var name_text := ("%s %s" % ["●" if is_alive else "✕", str(entry["name"])]) + (" (我)" if is_me else "")
+		var name_lbl := _label(name_text, 14, tint)
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(name_lbl)
+		var status_text := ("HP %d" % int(entry["hp"])) if (is_alive and reveal_hp) else ("存活" if is_alive else "阵亡")
+		var status_lbl := _label(status_text, 14, tint)
+		status_lbl.custom_minimum_size.x = 58
+		status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(status_lbl)
+		var kd_lbl := _label("%d杀 / %d死" % [int(entry["kills"]), int(entry["deaths"])], 14, tint)
+		kd_lbl.custom_minimum_size.x = 74
+		kd_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(kd_lbl)
+		container.add_child(row)
+
+
+func _format_roster(entries: Array[Dictionary], local_peer_id: int, show_kd: bool) -> String:
+	if entries.is_empty():
+		return "暂无玩家"
+	var lines := PackedStringArray()
+	for entry in entries:
+		var label := str(entry["name"])
+		if int(entry["id"]) == TrialLink.HOST_ID:
+			label += " [房主]"
+		if int(entry["id"]) == local_peer_id:
+			label += " (我)"
+		if show_kd:
+			label += "  %d/%d" % [int(entry["kills"]), int(entry["deaths"])]
+		lines.append(label)
+	return "\n".join(lines)
+
+
+func _update_team_combat_feedback(state: Dictionary, health: int, alive: bool) -> void:
+	var phase: String = state["phase"]
+	var epoch: int = int(state["epoch"])
+	var new_round := _combat_epoch != epoch
+	if new_round:
+		_damage_time = 0.0
+		_damage_edge.hide()
+		if phase == "freeze" or phase == "waiting":
+			_team_kill_entries.clear()
+			_killfeed.hide()
+			_kill_label.text = ""
+	elif phase in ["live", "waiting"] and health < _combat_health and (_combat_health > 0):
+		_damage_time = DAMAGE_FLASH_SECONDS
+		_damage_edge.modulate.a = 1.0
+		_damage_edge.show()
+		set_process(true)
+	var kills: Array = state.get("kills", [])
+	var added := false
+	for kill: Dictionary in kills:
+		var seq := int(kill.get("seq", 0))
+		if seq > _team_kill_seq:
+			_team_kill_seq = seq
+			var weapon: String = ["USP-S", "AK-47", "刀"][clampi(int(kill.get("weapon", 0)), 0, 2)]
+			if int(kill.get("hitgroup", 0)) == TrialFighter.HIT_HEAD:
+				weapon += " · 爆头"
+			var line := "%s  [%s]  %s" % [str(kill.get("attacker_name", "玩家")), weapon, str(kill.get("victim_name", "玩家"))]
+			_team_kill_entries.append({"text": line, "ttl": TEAM_KILLFEED_SECONDS})
+			while _team_kill_entries.size() > 5:
+				_team_kill_entries.pop_front()
+			added = true
+	if added:
+		_refresh_team_killfeed()
+		set_process(true)
+	_combat_epoch = epoch
+	_combat_health = health if alive else 0
+
+
+func _refresh_team_killfeed() -> void:
+	if _team_kill_entries.is_empty():
+		_killfeed.hide()
+		_kill_label.text = ""
+		return
+	var lines := PackedStringArray()
+	for entry in _team_kill_entries:
+		lines.append(entry["text"])
+	_kill_label.text = "\n".join(lines)
+	_killfeed.show()
+
+
 func _update_combat_feedback(state: Dictionary, local_slot: int, health: int) -> void:
 	var phase: String = state["phase"]
 	var epoch: int = state["epoch"]
@@ -753,14 +1405,19 @@ func _update_combat_feedback(state: Dictionary, local_slot: int, health: int) ->
 	_combat_epoch = epoch
 	_combat_health = health
 
+
 func _clear_combat_feedback() -> void:
 	_combat_epoch = -1
+	_combat_health = 0
 	_damage_time = 0.0
 	_kill_time = 0.0
+	_team_kill_seq = 0
+	_team_kill_entries.clear()
 	_damage_edge.hide()
 	_killfeed.hide()
 	_kill_label.text = ""
 	set_process(false)
+
 
 func _process(delta: float) -> void:
 	if _damage_time > 0.0:
@@ -770,8 +1427,18 @@ func _process(delta: float) -> void:
 	if _kill_time > 0.0:
 		_kill_time = maxf(0.0, _kill_time - delta)
 		_killfeed.visible = _kill_time > 0.0
-	if _damage_time == 0.0 and _kill_time == 0.0:
+	if not _team_kill_entries.is_empty():
+		var expired := false
+		for i in range(_team_kill_entries.size() - 1, -1, -1):
+			_team_kill_entries[i]["ttl"] = float(_team_kill_entries[i]["ttl"]) - delta
+			if float(_team_kill_entries[i]["ttl"]) <= 0.0:
+				_team_kill_entries.remove_at(i)
+				expired = true
+		if expired:
+			_refresh_team_killfeed()
+	if _damage_time == 0.0 and _kill_time == 0.0 and _team_kill_entries.is_empty():
 		set_process(false)
+
 
 func _build_crosshair_page() -> void:
 	_crosshair_page.custom_minimum_size.x = 460
@@ -826,6 +1493,7 @@ func _build_crosshair_page() -> void:
 	_button(defaults_row, "恢复默认准星", func() -> void: _load_style(Reticle.DEFAULTS))
 	_load_style(Reticle.DEFAULTS)
 
+
 func _dimension(parent: Container, title: String, minimum: int, maximum: int) -> HSlider:
 	parent.add_child(_label(title, 15, PAPER))
 	var row := HBoxContainer.new()
@@ -847,12 +1515,14 @@ func _dimension(parent: Container, title: String, minimum: int, maximum: int) ->
 		_update_preview())
 	return slider
 
+
 func _style_toggle(parent: Container, title: String) -> CheckButton:
 	var toggle := CheckButton.new()
 	toggle.text = title
 	parent.add_child(toggle)
 	toggle.toggled.connect(func(_pressed: bool) -> void: _update_preview())
 	return toggle
+
 
 func _load_style(raw: Variant) -> void:
 	var style := Reticle.normalize(raw)
@@ -868,10 +1538,12 @@ func _load_style(raw: Variant) -> void:
 	_loading_style = false
 	_update_preview()
 
+
 func _edited_style() -> Dictionary:
 	return Reticle.normalize({"shape": _shape.selected, "color": _color.color,
 		"length": int(_length.value), "gap": int(_gap.value), "thickness": int(_thickness.value),
 		"dot": _dot.button_pressed, "outline": _outline.button_pressed, "dynamic": _dynamic.button_pressed})
+
 
 func _update_preview() -> void:
 	if _loading_style:
@@ -883,12 +1555,14 @@ func _update_preview() -> void:
 	_dynamic.disabled = not has_lines
 	_preview.apply_style(_edited_style())
 
+
 func dismiss_crosshair_popup() -> bool:
-	for button in [practice_map, dust2_spot, duel_map, bot_difficulty, _interface_list, _color, _shape]:
+	for button in [practice_map, dust2_spot, duel_map, _win_score_opt, _room_map_opt, _room_win_opt, bot_difficulty, _interface_list, _color, _shape]:
 		if button.get_popup().visible:
 			button.get_popup().hide()
 			return true
 	return false
+
 
 func _edit(parent: Container, title: String, initial: String) -> LineEdit:
 	parent.add_child(_label(title, 15, PAPER))
@@ -900,6 +1574,7 @@ func _edit(parent: Container, title: String, initial: String) -> LineEdit:
 	parent.add_child(field)
 	return field
 
+
 func _button(parent: Container, title: String, callback: Callable) -> Button:
 	var button := Button.new()
 	button.text = title
@@ -907,8 +1582,10 @@ func _button(parent: Container, title: String, callback: Callable) -> Button:
 	parent.add_child(button)
 	return button
 
+
 static func is_four_three(size: Vector2i) -> bool:
 	return size != Vector2i.ZERO and size.x * 3 == size.y * 4
+
 
 func _resolution_selected(index: int) -> void:
 	var size: Vector2i = RESOLUTIONS[index]
@@ -919,6 +1596,7 @@ func _resolution_selected(index: int) -> void:
 			_preset.select(1)
 	else:
 		_preset.select(0)
+
 
 func _view_selected(index: int) -> void:
 	var current: Vector2i = RESOLUTIONS[_resolution.selected]
@@ -936,6 +1614,7 @@ func _view_selected(index: int) -> void:
 			best = i
 	_resolution.select(best)
 
+
 func load_values(settings: Dictionary) -> void:
 	_settings_error.hide()
 	_load_style(settings.get("crosshair", Reticle.DEFAULTS))
@@ -943,6 +1622,7 @@ func load_values(settings: Dictionary) -> void:
 	_sense.text = str(settings["sensitivity"])
 	_axis_x.text = str(settings["axis_x"])
 	_axis_y.text = str(settings["axis_y"])
+	_nickname.text = str(settings.get("nickname", ""))
 	_preset.select(int(settings["view"]))
 	_resolution.select(maxi(0, RESOLUTIONS.find(settings["resolution"])))
 	_fullscreen.button_pressed = settings["fullscreen"]
@@ -954,9 +1634,11 @@ func load_values(settings: Dictionary) -> void:
 	_sync.button_pressed = settings["vsync"]
 	_sound.value = settings["volume"]
 
+
 func _apply_and_resume() -> void:
 	if _apply_edits():
 		resumed.emit()
+
 
 func _apply_edits() -> bool:
 	var fields := [_sense, _axis_x, _axis_y]
@@ -973,19 +1655,24 @@ func _apply_edits() -> bool:
 		return false
 	_settings_error.hide()
 	applied.emit({"sensitivity": float(_sense.text), "axis_x": float(_axis_x.text),
-		"axis_y": float(_axis_y.text), "view": _preset.selected,
+		"axis_y": float(_axis_y.text), "nickname": player_name(), "view": _preset.selected,
 		"resolution": RESOLUTIONS[_resolution.selected], "fullscreen": _fullscreen.button_pressed,
 		"cap": int(_custom_cap.text) if CAPS[_cap.selected] == -1 else CAPS[_cap.selected],
 		"vsync": _sync.button_pressed, "volume": int(_sound.value), "crosshair": _edited_style()})
 	return true
 
+
 func show_menu(visible_menu: bool) -> void:
-	if visible_menu and (_room_active or _bot_active):
-		_select_page(Page.DUEL)
+	if visible_menu:
+		set_team_modal_open(false)
+		_scoreboard.hide()
+		if _room_active or _bot_active:
+			_select_page(Page.DUEL)
 	_center.visible = visible_menu
 	_veil.visible = visible_menu
-	crosshair.visible = not visible_menu
+	crosshair.visible = not visible_menu and not _team_modal.visible
 	hit_label.visible = not visible_menu
+
 
 func connection_status(message: String) -> void:
 	status_label.text = message

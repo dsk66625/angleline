@@ -37,6 +37,51 @@ const SPAWNS := [
 	Vector3((180.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2380.0 - OY) * U),
 ]
 const SPAWN_YAW := [0.0, PI * 0.5]
+const TEAM_NAMES := ["T 阵营", "CT 阵营"]
+const TEAM_SPAWNS := [
+	[
+		Vector3((-696.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-806.0 - OY) * U),
+		Vector3((-820.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-806.0 - OY) * U),
+		Vector3((-944.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-806.0 - OY) * U),
+		Vector3((-1068.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-806.0 - OY) * U),
+		Vector3((-1192.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-806.0 - OY) * U),
+		Vector3((-1316.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-806.0 - OY) * U),
+		Vector3((-1440.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-806.0 - OY) * U),
+		Vector3((-1564.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-806.0 - OY) * U),
+		Vector3((-758.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-940.0 - OY) * U),
+		Vector3((-882.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-940.0 - OY) * U),
+		Vector3((-1006.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-940.0 - OY) * U),
+		Vector3((-1130.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-940.0 - OY) * U),
+		Vector3((-1254.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-940.0 - OY) * U),
+		Vector3((-1378.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-940.0 - OY) * U),
+		Vector3((-1502.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-940.0 - OY) * U),
+		Vector3((-1626.0 - OX) * U, (120.0 - OZ) * U + 0.02, -(-940.0 - OY) * U),
+	],
+	[
+		Vector3((180.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2380.0 - OY) * U),
+		Vector3((180.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2260.0 - OY) * U),
+		Vector3((180.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2140.0 - OY) * U),
+		Vector3((180.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2480.0 - OY) * U),
+		Vector3((265.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2440.0 - OY) * U),
+		Vector3((265.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2320.0 - OY) * U),
+		Vector3((265.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2200.0 - OY) * U),
+		Vector3((265.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2100.0 - OY) * U),
+		Vector3((350.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2480.0 - OY) * U),
+		Vector3((350.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2360.0 - OY) * U),
+		Vector3((350.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2240.0 - OY) * U),
+		Vector3((350.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2120.0 - OY) * U),
+		Vector3((435.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2440.0 - OY) * U),
+		Vector3((435.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2320.0 - OY) * U),
+		Vector3((435.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2200.0 - OY) * U),
+		Vector3((435.0 - OX) * U, (-120.0 - OZ) * U + 0.02, -(2100.0 - OY) * U),
+	],
+]
+const TEAM_SPAWN_YAW := [0.0, PI * 0.5]
+const SPEC_VIEW := {
+	"pos": Vector3((-420.0 - OX) * U, (190.0 - OZ) * U, -(1060.0 - OY) * U),
+	"yaw": 0.0,
+	"pitch": -0.25,
+}
 
 ## Free-roam practice teleport points across iconic CS2 Dust2 callouts.
 const TELEPORTS := [

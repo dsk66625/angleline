@@ -82,7 +82,18 @@ func _check_spawns() -> void:
 		_expect(_hull_clear(at, Fighter.DUCK_HEIGHT), "Spawn %d crouched hull collides" % slot)
 		for offset in [Vector3(0.4, 0, 0), Vector3(-0.4, 0, 0), Vector3(0, 0, 0.4), Vector3(0, 0, -0.4)]:
 			_expect(_hull_clear(at + offset, Fighter.STAND_HEIGHT), "Spawn %d hull collides at offset %s" % [slot, offset])
-	print("DUEL spawns clearance checked")
+	for team in Duel.TEAM_SPAWNS.size():
+		var list: Array = Duel.TEAM_SPAWNS[team]
+		_expect(list.size() >= 16, "Team %d has fewer than 16 spawns" % team)
+		for i in list.size():
+			var at: Vector3 = list[i]
+			_expect(_hull_clear(at, Fighter.STAND_HEIGHT), "D01 team %d spawn %d standing hull collides" % [team, i])
+			_expect(_hull_clear(at, Fighter.DUCK_HEIGHT), "D01 team %d spawn %d crouched hull collides" % [team, i])
+			var under := _ray(at + Vector3.UP * 0.4, at + Vector3.DOWN * 0.25)
+			_expect(not under.is_empty() and absf(under["position"].y) < 0.05, "D01 team %d spawn %d missing flat floor" % [team, i])
+			for j in range(i + 1, list.size()):
+				_expect(at.distance_to(list[j]) >= 1.2, "D01 team %d spawns %d and %d too close" % [team, i, j])
+	print("DUEL spawns clearance checked team_spawns=", Duel.TEAM_SPAWNS[0].size() * 2)
 
 
 func _ray(from: Vector3, to: Vector3) -> Dictionary:

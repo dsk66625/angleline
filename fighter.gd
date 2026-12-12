@@ -54,6 +54,10 @@ var recoil := Vector2.ZERO
 var grounded := false
 var accuracy_speed := 0.0
 var last_fire := 0.0
+var peer_id := 0
+var team := -1
+var alive := true
+var avatar_color := Color.TRANSPARENT
 
 var _collider: CollisionShape3D
 var _shape: BoxShape3D
@@ -79,10 +83,27 @@ func _ready() -> void:
 
 func show_avatar(color: Color) -> void:
 	if is_instance_valid(_avatar):
-		return
+		if avatar_color == color:
+			return
+		remove_child(_avatar)
+		_avatar.free()
+		_avatar = null
+	avatar_color = color
 	_avatar = VmAvatar.new(color, Vector2(STAND_HEIGHT, DUCK_HEIGHT), func() -> float: return pitch)
 	add_child(_avatar)
 	_show_avatar_weapon()
+
+func set_alive(is_alive: bool) -> void:
+	alive = is_alive
+	visible = is_alive
+	collision_layer = 2 if is_alive else 0
+	if not is_alive:
+		velocity = Vector3.ZERO
+		accuracy_speed = 0.0
+
+func set_avatar_visible(show_mesh: bool) -> void:
+	if is_instance_valid(_avatar):
+		_avatar.visible = show_mesh
 
 func _piece(size: Vector3, location: Vector3, material: Material, parent: Node3D = _avatar) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
@@ -375,6 +396,30 @@ func state() -> Dictionary:
 		"fire_inaccuracy": fire_inaccuracy, "accuracy_recovery_shots": accuracy_recovery_shots,
 		"cooldown": cooldown, "reloading": reloading, "streak": streak,
 		"shots": shots, "recoil": recoil, "rifle_recoil": _rifle_recoil.state(), "fire_held": _fire_held}
+
+func proxy_state() -> Array:
+	return [global_position, yaw, pitch, _stance, weapon, shots, alive, team,
+		rounds[weapon] if weapon != KNIFE else 0, reloading > 0.0]
+
+func restore_proxy(data: Array) -> void:
+	if data.size() < 8:
+		return
+	var old_shots := shots
+	global_position = data[0]
+	yaw = data[1]
+	pitch = data[2]
+	_stance = data[3]
+	weapon = data[4]
+	shots = data[5]
+	set_alive(bool(data[6]))
+	team = int(data[7])
+	if data.size() >= 10 and weapon != KNIFE:
+		rounds[weapon] = int(data[8])
+		reloading = 1.0 if bool(data[9]) else 0.0
+	_apply_stance()
+	_show_avatar_weapon()
+	if alive and weapon == KNIFE and shots > old_shots:
+		_swing_avatar_knife()
 
 func restore(data: Dictionary) -> void:
 	var old_shots := shots

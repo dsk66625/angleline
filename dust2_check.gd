@@ -111,7 +111,23 @@ func _check_spawns() -> void:
 		_expect(_hull_clear(pos, Fighter.STAND_HEIGHT), "Dust2 teleport %d (%s) standing hull collides" % [idx, tp["name"]])
 		var under := _ray(pos + Vector3.UP * 0.5, pos + Vector3.DOWN * 0.4)
 		_expect(not under.is_empty(), "Dust2 teleport %d (%s) has no floor beneath it" % [idx, tp["name"]])
-	print("DUST2 spawns & teleports checked count=", Dust2.TELEPORTS.size())
+	var mid_door_gap := _su(-416.0, 1624.0, -56.0)
+	for team in Dust2.TEAM_SPAWNS.size():
+		var list: Array = Dust2.TEAM_SPAWNS[team]
+		_expect(list.size() >= 16, "Dust2 team %d has fewer than 16 spawns" % team)
+		for i in list.size():
+			var at: Vector3 = list[i]
+			_expect(_hull_clear(at, Fighter.STAND_HEIGHT), "Dust2 team %d spawn %d standing hull collides" % [team, i])
+			_expect(_hull_clear(at, Fighter.DUCK_HEIGHT), "Dust2 team %d spawn %d crouched hull collides" % [team, i])
+			var under := _ray(at + Vector3.UP * 0.5, at + Vector3.DOWN * 0.3)
+			_expect(not under.is_empty() and absf(under["position"].y - (at.y - 0.02)) < 0.06,
+				"Dust2 team %d spawn %d floor mismatch" % [team, i])
+			if team == 0:
+				_expect(not _ray(at + Vector3.UP * Fighter.STAND_EYE, mid_door_gap).is_empty(),
+					"Dust2 T team spawn %d has direct sightline to Mid Doors" % i)
+			for j in range(i + 1, list.size()):
+				_expect(at.distance_to(list[j]) >= 1.5, "Dust2 team %d spawns %d and %d too close" % [team, i, j])
+	print("DUST2 spawns & teleports checked count=", Dust2.TELEPORTS.size(), " team_spawns=", Dust2.TEAM_SPAWNS[0].size() * 2)
 
 
 func _check_watertight_grid() -> void:

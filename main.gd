@@ -25,9 +25,10 @@ const MOTION_SOUNDS := [
 const LAND_SOUND := 4
 const STEP_DISTANCE := 2.05
 const LOCAL_MOTION_DB := -8.0
+const SPATIAL_VOICES := 24
 enum MotionContact { SPAWN, FLOOR, AIR }
 
-var options := {"sensitivity": 1.0, "axis_x": 1.0, "axis_y": 1.0, "view": 0,
+var options := {"sensitivity": 1.0, "axis_x": 1.0, "axis_y": 1.0, "nickname": "", "view": 0,
 	"resolution": Vector2i.ZERO, "fullscreen": false, "cap": 0, "vsync": false, "volume": 65,
 	"crosshair": Reticle.DEFAULTS.duplicate()}
 var _last_window_target := Vector2i(-1, -1)
@@ -35,12 +36,14 @@ var world: TrialWorld
 var practice_map_id := "RANGE"
 var dust2_spot_index := 0
 var duel_map_id := "D01"
+var room_win_score := DuelMatch.WIN_SCORE
 var duel := DuelMatch.new()
 var bot: BotController
 var _room_address := ""
 var _room_port := 27428
 var local_player: TrialFighter
 var remote_player: TrialFighter
+var remote_fighters: Dictionary = {}
 var camera: Camera3D
 var link: TrialLink
 var hud: TrialHUD
@@ -56,6 +59,10 @@ var _eye_prior := Vector3.ZERO
 var _proxy_from := Vector3.ZERO
 var _proxy_to := Vector3.ZERO
 var _proxy_elapsed := 0.0
+var _proxy_interp: Dictionary = {}
+var _peer_sim: Dictionary = {}
+var _spectate_id := 0
+var _snapshot_dirty := false
 var _commands: Array[Dictionary] = []
 var _remote_queue: Array[Dictionary] = []
 var _last_remote: Dictionary = {}
@@ -85,7 +92,7 @@ var _audio_next := 0
 var _sound_next: Array[int] = [0, 0, 0]
 var _hit_audio: AudioStreamPlayer
 var _local_motion: AudioStreamPlayer
-# Index 0 follows the local fighter, index 1 the host's simulation of the guest.
+# Index 0 follows the local fighter, index 1 the host's simulation of the single bot/legacy guest.
 var _step_distance: Array[float] = [0.0, 0.0]
 var _step_next: Array[int] = [0, 0]
 var _motion_contact: Array[int] = [MotionContact.SPAWN, MotionContact.SPAWN]
@@ -110,6 +117,7 @@ var _test_stop := 0.0
 var _test_reverse := 0.0
 var _test_jump := 0.0
 
+
 func _ready() -> void:
 	var viewport_window := get_window()
 	viewport_window.min_size = Vector2i(720, 580)
@@ -118,11 +126,15 @@ func _ready() -> void:
 	link.name = "TrialLink"
 	add_child(link)
 	link.state_changed.connect(_connection_status)
-	link.peer_arrived.connect(_arrive)
-	link.peer_departed.connect(_depart)
-	link.input_received.connect(_enqueue_remote)
+	link.room_opened.connect(_on_room_opened)
+	link.room_closed.connect(_on_room_closed)
+	link.peer_joined.connect(_on_peer_joined)
+	link.peer_left.connect(_on_peer_left)
+	link.input_received.connect(_enqueue_peer_input)
 	link.snapshot_received.connect(_queue_snapshot)
 	link.shot_received.connect(_receive_shot)
+	link.team_requested.connect(_on_team_requested)
+	link.room_notice.connect(_on_room_notice)
 
 	local_player = Fighter.new()
 	add_child(local_player)
@@ -143,6 +155,11 @@ func _ready() -> void:
 	hud.join_requested.connect(_join)
 	hud.leave_requested.connect(link.leave)
 	hud.rematch_requested.connect(_rematch)
+	hud.team_selected.connect(_select_local_team)
+	hud.match_start_requested.connect(_start_team_match)
+	hud.warmup_requested.connect(_return_to_warmup)
+	hud.room_map_changed.connect(_change_room_map)
+	hud.win_score_changed.connect(_set_win_score)
 	hud.bot_requested.connect(_start_bot_duel)
 	hud.bot_exit_requested.connect(_stop_bot_duel)
 	hud.practice_map_changed.connect(_set_practice_map)
@@ -203,9 +220,26 @@ func _ready() -> void:
 	if _smoke.is_empty() and DisplayServer.get_name() != "headless":
 		updater.start.call_deferred()
 
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_instance_valid(hud) and active_play and _smoke.is_empty():
 		_pause()
+
+
+func _is_spectating() -> bool:
+	return link.in_room and duel.mode == "team" and (not local_player.alive or local_player.team == DuelMatch.TEAM_SPEC)
+
+
+func _set_team_modal(open: bool) -> void:
+	hud.set_team_modal_open(open)
+	if open:
+		_jump_pressed = false
+		_fire_pressed = false
+		_reload_pressed = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif active_play and _smoke.is_empty() and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -217,12 +251,41 @@ func _input(event: InputEvent) -> void:
 			if not active_play and hud.dismiss_crosshair_popup():
 				get_viewport().set_input_as_handled()
 				return
+			if active_play and hud.is_team_modal_open():
+				_set_team_modal(false)
+				get_viewport().set_input_as_handled()
+				return
 			if active_play:
 				_pause()
 			else:
 				_resume()
 			get_viewport().set_input_as_handled()
-		elif active_play:
+			return
+		if active_play and link.in_room and duel.mode == "team":
+			if event.physical_keycode == KEY_M:
+				_set_team_modal(not hud.is_team_modal_open())
+				get_viewport().set_input_as_handled()
+				return
+			if hud.is_team_modal_open():
+				match event.physical_keycode:
+					KEY_1:
+						_select_local_team(DuelMatch.TEAM_A)
+						_set_team_modal(false)
+						get_viewport().set_input_as_handled()
+					KEY_2:
+						_select_local_team(DuelMatch.TEAM_B)
+						_set_team_modal(false)
+						get_viewport().set_input_as_handled()
+					KEY_3:
+						_select_local_team(DuelMatch.TEAM_SPEC)
+						_set_team_modal(false)
+						get_viewport().set_input_as_handled()
+				return
+		if active_play and not hud.is_team_modal_open():
+			if _is_spectating():
+				if event.physical_keycode == KEY_SPACE:
+					_cycle_spectate(1)
+				return
 			match event.physical_keycode:
 				KEY_1: requested_weapon = Fighter.RIFLE
 				KEY_2: requested_weapon = Fighter.PISTOL
@@ -232,7 +295,14 @@ func _input(event: InputEvent) -> void:
 				KEY_F: _viewmodel.inspect()
 				KEY_F2: _reset_player()
 				KEY_F3: _cycle_dust2_spot()
-	if not active_play:
+	if not active_play or hud.is_team_modal_open():
+		return
+	if _is_spectating():
+		if event is InputEventMouseButton and event.pressed:
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				_cycle_spectate(1)
+			elif event.button_index == MOUSE_BUTTON_RIGHT:
+				_cycle_spectate(-1)
 		return
 	if event is InputEventMouseMotion:
 		var axis := Vector2(options["axis_x"], options["axis_y"])
@@ -244,20 +314,26 @@ func _input(event: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT: _fire_pressed = true
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN: _jump_pressed = true
 
+
 func _pause() -> void:
 	active_play = false
 	_jump_pressed = false
 	_fire_pressed = false
 	_reload_pressed = false
+	hud.set_team_modal_open(false)
+	hud.set_scoreboard_visible(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	hud.load_values(options)
 	hud.show_menu(true)
 
+
 func _resume(capture_mouse: bool = true) -> void:
 	active_play = true
+	hud.set_team_modal_open(false)
 	hud.show_menu(false)
 	if capture_mouse and _smoke.is_empty() and DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
 
 func _load_options() -> void:
 	var config := ConfigFile.new()
@@ -271,6 +347,7 @@ func _load_options() -> void:
 	for key in ["sensitivity", "axis_x", "axis_y"]:
 		if not is_finite(options[key]) or options[key] <= 0.0 or options[key] > 50.0:
 			options[key] = 1.0
+	options["nickname"] = Link.sanitize_name(str(options.get("nickname", "")))
 	options["view"] = clampi(options["view"], 0, 2)
 	var size: Vector2i = options["resolution"]
 	if size not in HUD.RESOLUTIONS:
@@ -284,6 +361,7 @@ func _load_options() -> void:
 	options["volume"] = clampi(options["volume"], 0, 100)
 	options["crosshair"] = Reticle.normalize(options["crosshair"])
 
+
 func _save_options(values: Dictionary) -> void:
 	options = values
 	_apply_options()
@@ -292,6 +370,7 @@ func _save_options(values: Dictionary) -> void:
 		config.set_value("client", key, options[key])
 	if config.save(SETTINGS_PATH) != OK:
 		push_warning("Could not save angleline.cfg")
+
 
 func _apply_options() -> void:
 	hud.crosshair.apply_style(options["crosshair"])
@@ -317,6 +396,7 @@ func _apply_options() -> void:
 	_hit_audio.volume_db = volume
 	_local_motion.volume_db = volume + LOCAL_MOTION_DB
 
+
 func _fit_window(selected: Vector2i) -> void:
 	var window := get_window()
 	var usable := DisplayServer.screen_get_usable_rect(window.current_screen)
@@ -332,6 +412,7 @@ func _fit_window(selected: Vector2i) -> void:
 	var decorated := window.get_size_with_decorations()
 	var client_offset := window.position - window.get_position_with_decorations()
 	window.position = usable.position + (usable.size - decorated) / 2 + client_offset
+
 
 func _sync_render_size() -> void:
 	var window := get_window()
@@ -352,11 +433,23 @@ func _sync_render_size() -> void:
 		window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
 	hud.fit_render_size(render_size)
 
+
+func _refresh_room_hud() -> void:
+	var map_id := duel.map_id if link.in_room else (duel_map_id if link.is_host else link.room_map_id)
+	var count := duel.players.size() if (link.in_room and duel.mode == "team") else link.peer_count()
+	hud.set_room(link.active, link.is_host, link.in_room, _room_address, _room_port, map_id, count)
+
+
 func _connection_status(message: String) -> void:
-	hud.set_room(link.active, link.is_host, link.remote_ready, _room_address, _room_port)
+	_refresh_room_hud()
 	hud.connection_status(message)
 	if _smoke in ["--smoke-host", "--smoke-client"]:
 		print("NETWORK_STATUS ", message)
+
+
+func _on_room_notice(message: String) -> void:
+	hud.connection_status(message)
+
 
 func _host(port: int) -> void:
 	if bot != null:
@@ -364,9 +457,14 @@ func _host(port: int) -> void:
 	if not link.active:
 		_room_address = ""
 		_room_port = port
-	var result := link.start_host(port, duel_map_id)
+	room_win_score = hud.selected_win_score()
+	var nick := hud.player_name()
+	if nick.is_empty():
+		nick = str(options.get("nickname", ""))
+	var result := link.start_host(port, duel_map_id, nick)
 	if result != OK:
 		hud.connection_status("开房失败（%s）。请先断开现有连接并检查端口。" % error_string(result))
+
 
 func _join(address: String, port: int) -> void:
 	if bot != null:
@@ -374,9 +472,13 @@ func _join(address: String, port: int) -> void:
 	if not link.active:
 		_room_address = address
 		_room_port = port
-	var result := link.join_host(address, port)
+	var nick := hud.player_name()
+	if nick.is_empty():
+		nick = str(options.get("nickname", ""))
+	var result := link.join_host(address, port, nick)
 	if result != OK:
 		hud.connection_status("加入失败（%s）。请检查地址和端口。" % error_string(result))
+
 
 func _place(fighter: TrialFighter, slot: int) -> void:
 	fighter.global_position = SPAWN[slot]
@@ -384,13 +486,42 @@ func _place(fighter: TrialFighter, slot: int) -> void:
 	fighter.grounded = false
 	fighter.reset_physics_interpolation()
 
+
 func _set_duel_map(map_id: String) -> void:
 	if bot != null or link.active:
 		return
 	duel_map_id = "DUST2" if map_id == "DUST2" else "D01"
 
+
+func _set_win_score(next_win: int) -> void:
+	if next_win not in DuelMatch.VALID_WIN_SCORES:
+		return
+	room_win_score = next_win
+	if link.in_room and link.is_host and duel.mode == "team" and duel.phase in ["waiting", "finished"]:
+		duel.set_win_score(next_win)
+		_snapshot_dirty = true
+
+
+func _change_room_map(map_id: String) -> void:
+	if not (link.in_room and link.is_host and duel.mode == "team" and duel.phase in ["waiting", "finished"]):
+		return
+	var resolved := "DUST2" if map_id == "DUST2" else "D01"
+	if resolved == duel.map_id:
+		return
+	duel_map_id = resolved
+	link.set_host_map(resolved)
+	_load_world(Dust2Arena.new() if resolved == "DUST2" else DuelArena.new())
+	duel.enter_waiting(resolved)
+	_spawn_team_round()
+	_refresh_room_hud()
+	var notice := "房主已切换地图至 %s，已进入热身。" % ("Dust2" if resolved == "DUST2" else "D/01")
+	hud.connection_status(notice)
+	link.broadcast_notice(notice)
+	_snapshot_dirty = true
+
+
 func _set_practice_map(map_id: String, spot_index: int) -> void:
-	if bot != null or link.remote_ready:
+	if bot != null or link.in_room:
 		return
 	var next_map := "DUST2" if map_id == "DUST2" else "RANGE"
 	var next_spot := clampi(spot_index, 0, Dust2Arena.TELEPORTS.size() - 1)
@@ -402,8 +533,12 @@ func _set_practice_map(map_id: String, spot_index: int) -> void:
 	_spawn_practice_player()
 	hud.set_practice_mode(practice_map_id, dust2_spot_index)
 
+
 func _spawn_practice_player() -> void:
 	_reset_motion_audio()
+	local_player.peer_id = 0
+	local_player.team = DuelMatch.TEAM_SPEC
+	local_player.set_alive(true)
 	if practice_map_id == "DUST2":
 		var tp: Dictionary = Dust2Arena.TELEPORTS[dust2_spot_index]
 		local_player.respawn(tp["pos"], tp["yaw"])
@@ -411,18 +546,20 @@ func _spawn_practice_player() -> void:
 		local_player.respawn(SPAWN[0], 0.0)
 	_reset_view()
 
+
 func _cycle_dust2_spot() -> void:
-	if practice_map_id != "DUST2" or bot != null or link.remote_ready:
+	if practice_map_id != "DUST2" or bot != null or link.in_room:
 		return
 	dust2_spot_index = (dust2_spot_index + 1) % Dust2Arena.TELEPORTS.size()
 	_spawn_practice_player()
 	hud.set_practice_mode(practice_map_id, dust2_spot_index)
 
+
 func _reset_player() -> void:
 	if bot != null:
 		return
-	if link.remote_ready:
-		hud.connection_status("联机中请在断开后使用复位")
+	if link.in_room:
+		hud.connection_status("联机中请在离开房间后使用复位")
 		return
 	if practice_map_id == "DUST2":
 		_spawn_practice_player()
@@ -436,8 +573,11 @@ func _reset_player() -> void:
 	for mark in _marks:
 		mark.hide()
 
+
+# --- Legacy 1v1 probe entry point (kept for audio_check / combat_feedback_check / leak_probe) ---
 func _arrive() -> void:
 	_open_duel(link.is_host, link.room_map_id)
+
 
 func _start_bot_duel(difficulty: int) -> void:
 	if link.active or bot != null:
@@ -447,6 +587,7 @@ func _start_bot_duel(difficulty: int) -> void:
 	hud.set_bot_mode(bot.difficulty, map_id)
 	_open_duel(true, map_id)
 
+
 func _stop_bot_duel() -> void:
 	if bot == null:
 		return
@@ -454,23 +595,268 @@ func _stop_bot_duel() -> void:
 	hud.set_bot_mode(-1)
 	_depart()
 
+
 func _open_duel(local_is_host: bool, map_id: String = "D01") -> void:
 	_clear_network()
 	var resolved_map := "DUST2" if map_id == "DUST2" else "D01"
 	_load_world(Dust2Arena.new() if resolved_map == "DUST2" else DuelArena.new())
+	local_player.peer_id = 1 if local_is_host else 2
+	local_player.team = 0 if local_is_host else 1
+	local_player.set_alive(true)
 	remote_player = Fighter.new()
+	remote_player.peer_id = 2 if local_is_host else 1
+	remote_player.team = 1 if local_is_host else 0
 	add_child(remote_player)
 	remote_player.show_avatar(Color("#67b4c2") if local_is_host else Color("#c7a765"))
 	duel.begin(resolved_map)
 	_spawn_round()
-	for index in 10:
+	_build_spatial_voices(10)
+	_resume()
+
+
+func _build_spatial_voices(count: int) -> void:
+	for index in count:
 		var voice := AudioStreamPlayer3D.new()
 		voice.volume_db = _audio[0].volume_db
 		voice.unit_size = 6.0
 		voice.max_distance = 75.0
 		add_child(voice)
 		_opponent_audio.append(voice)
+
+
+# --- Multi-player Room Lifecycle ---
+func _on_room_opened() -> void:
+	_clear_network()
+	var resolved_map := "DUST2" if link.room_map_id == "DUST2" else "D01"
+	_load_world(Dust2Arena.new() if resolved_map == "DUST2" else DuelArena.new())
+	_build_spatial_voices(SPATIAL_VOICES)
+	duel.open_room(resolved_map, room_win_score)
+	local_player.peer_id = link.local_id
+	local_player.team = DuelMatch.TEAM_SPEC
+	local_player.set_alive(false)
+	if link.is_host:
+		var init_team := DuelMatch.TEAM_A if _smoke == "--smoke-host" else DuelMatch.TEAM_SPEC
+		duel.add_player(Link.HOST_ID, link.local_name, init_team)
+		if init_team != DuelMatch.TEAM_SPEC:
+			_apply_fighter_from_roster(Link.HOST_ID, true)
+	_refresh_room_hud()
+	_update_duel_hud()
+	if _smoke in ["--smoke-host", "--smoke-client"]:
+		_resume(false)
+	else:
+		_pause()
+
+
+func _on_room_closed() -> void:
+	_depart()
+
+
+func _on_peer_joined(peer_id: int, guest_name: String) -> void:
+	if not (link.is_host and link.in_room and duel.mode == "team"):
+		return
+	var fighter := _ensure_remote_fighter(peer_id, DuelMatch.TEAM_SPEC)
+	fighter.set_alive(false)
+	_peer_sim[peer_id] = {
+		"queue": [] as Array[Dictionary],
+		"last_cmd": {},
+		"ack": -1,
+		"silence": 0,
+		"step_dist": 0.0,
+		"step_next": 0,
+		"contact": MotionContact.SPAWN,
+	}
+	var init_team := DuelMatch.TEAM_B if _smoke == "--smoke-host" else DuelMatch.TEAM_SPEC
+	var entry := duel.add_player(peer_id, guest_name, init_team)
+	if init_team != DuelMatch.TEAM_SPEC:
+		_apply_fighter_from_roster(peer_id, true)
+	if _smoke == "--smoke-host" and duel.phase == "waiting" and duel.can_start_match():
+		_start_team_match()
+	_refresh_room_hud()
+	var notice := "%s 加入了房间（当前 %d 人）。" % [entry["name"], duel.players.size()]
+	hud.connection_status(notice)
+	link.broadcast_notice(notice)
+	_snapshot_dirty = true
+
+
+func _on_peer_left(peer_id: int) -> void:
+	if not (link.is_host and link.in_room and duel.mode == "team"):
+		return
+	var departed_name := str(duel.player_info(peer_id).get("name", "玩家"))
+	_remove_remote_fighter(peer_id)
+	_peer_sim.erase(peer_id)
+	var res := duel.remove_player(peer_id)
+	if res["returned_to_waiting"]:
+		_spawn_team_round()
+	_refresh_room_hud()
+	var notice := "%s 离开了房间（当前 %d 人）。" % [departed_name, duel.players.size()]
+	if res["returned_to_waiting"]:
+		notice += " 对方阵营暂无玩家，已回到热身。"
+	hud.connection_status(notice)
+	link.broadcast_notice(notice)
+	_snapshot_dirty = true
+
+
+func _ensure_remote_fighter(peer_id: int, team: int) -> TrialFighter:
+	if remote_fighters.has(peer_id) and is_instance_valid(remote_fighters[peer_id]):
+		var existing: TrialFighter = remote_fighters[peer_id]
+		existing.team = team
+		if team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
+			existing.show_avatar(DuelMatch.team_color(team))
+		return existing
+	var fighter := Fighter.new()
+	fighter.peer_id = peer_id
+	fighter.team = team
+	add_child(fighter)
+	fighter.show_avatar(DuelMatch.team_color(team if team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B] else DuelMatch.TEAM_B))
+	fighter.set_alive(false)
+	remote_fighters[peer_id] = fighter
+	_sync_primary_remote()
+	return fighter
+
+
+func _remove_remote_fighter(peer_id: int) -> void:
+	if remote_fighters.has(peer_id):
+		var fighter: TrialFighter = remote_fighters[peer_id]
+		remote_fighters.erase(peer_id)
+		if is_instance_valid(fighter):
+			remove_child(fighter)
+			fighter.queue_free()
+	_proxy_interp.erase(peer_id)
+	if _spectate_id == peer_id:
+		_spectate_id = 0
+	_sync_primary_remote()
+
+
+func _sync_primary_remote() -> void:
+	if bot != null:
+		return
+	var ids: Array[int] = []
+	for pid: int in remote_fighters.keys():
+		if is_instance_valid(remote_fighters[pid]):
+			ids.append(pid)
+	ids.sort()
+	remote_player = remote_fighters[ids[0]] if not ids.is_empty() else null
+
+
+func _fighter_for_peer(peer_id: int) -> TrialFighter:
+	if peer_id == local_player.peer_id:
+		return local_player
+	return remote_fighters.get(peer_id, null)
+
+
+func _select_local_team(team: int) -> void:
+	if not link.in_room or duel.mode != "team":
+		return
+	if link.is_host:
+		_apply_team_choice(Link.HOST_ID, team)
+	else:
+		link.send_team_request(team)
+
+
+func _on_team_requested(peer_id: int, team: int) -> void:
+	if link.is_host and link.in_room and duel.mode == "team":
+		_apply_team_choice(peer_id, team)
+
+
+func _apply_team_choice(peer_id: int, team: int) -> void:
+	var res := duel.set_player_team(peer_id, team)
+	if not res["changed"]:
+		return
+	var entry := duel.player_info(peer_id)
+	if res["returned_to_waiting"]:
+		_spawn_team_round()
+	else:
+		_apply_fighter_from_roster(peer_id, bool(res["needs_spawn"]))
+	var label := DuelMatch.team_label(team, duel.map_id)
+	var notice := "%s 切换至 %s" % [entry.get("name", "玩家"), label]
+	if res["returned_to_waiting"]:
+		notice += " · 已回到热身等待"
+	hud.connection_status(notice)
+	link.broadcast_notice(notice)
+	_refresh_room_hud()
+	_snapshot_dirty = true
+
+
+func _team_spawn_transform(team: int, spawn_index: int) -> Dictionary:
+	var team_spawns: Array = Dust2Arena.TEAM_SPAWNS if duel.map_id == "DUST2" else DuelArena.TEAM_SPAWNS
+	var team_yaws: Array = Dust2Arena.TEAM_SPAWN_YAW if duel.map_id == "DUST2" else DuelArena.TEAM_SPAWN_YAW
+	var side := clampi(team, 0, 1)
+	var list: Array = team_spawns[side]
+	var pos: Vector3 = list[posmod(spawn_index, list.size())]
+	return {"pos": pos, "yaw": float(team_yaws[side])}
+
+
+func _apply_fighter_from_roster(peer_id: int, do_respawn: bool) -> void:
+	var entry := duel.player_info(peer_id)
+	if entry.is_empty():
+		return
+	var team := int(entry["team"])
+	var alive := bool(entry["alive"])
+	var fighter := _fighter_for_peer(peer_id)
+	if fighter == null:
+		return
+	fighter.team = team
+	if fighter != local_player and team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
+		fighter.show_avatar(DuelMatch.team_color(team))
+	fighter.set_alive(alive)
+	if do_respawn and alive and team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
+		var sp := _team_spawn_transform(team, int(entry["spawn_index"]))
+		fighter.respawn(sp["pos"], sp["yaw"])
+		fighter.set_alive(true)
+		if fighter == local_player:
+			_reset_motion_audio()
+			_reset_view()
+		elif _peer_sim.has(peer_id):
+			var sim: Dictionary = _peer_sim[peer_id]
+			sim["queue"].clear()
+			sim["last_cmd"].clear()
+			sim["silence"] = 0
+			sim["step_dist"] = 0.0
+			sim["contact"] = MotionContact.SPAWN
+
+
+func _start_team_match() -> void:
+	if not (link.is_host and link.in_room and duel.mode == "team"):
+		return
+	if not duel.start_team_match():
+		hud.connection_status("开始失败：需要双方阵营至少各有 1 名玩家。")
+		return
+	_spawn_team_round()
+	_refresh_room_hud()
+	var notice := "对局开始（%d vs %d）！" % [duel.team_count(DuelMatch.TEAM_A), duel.team_count(DuelMatch.TEAM_B)]
+	hud.connection_status(notice)
+	link.broadcast_notice(notice)
+	_snapshot_dirty = true
 	_resume()
+
+
+func _return_to_warmup() -> void:
+	if not (link.is_host and link.in_room and duel.mode == "team"):
+		return
+	duel.enter_waiting()
+	_spawn_team_round()
+	_refresh_room_hud()
+	var notice := "房主已切回热身模式，可自由选边或换图。"
+	hud.connection_status(notice)
+	link.broadcast_notice(notice)
+	_snapshot_dirty = true
+
+
+func _spawn_team_round() -> void:
+	_reset_motion_audio()
+	_spectate_id = 0
+	for pid: int in duel.players.keys():
+		_apply_fighter_from_roster(pid, true)
+	for pid: int in _peer_sim.keys():
+		var sim: Dictionary = _peer_sim[pid]
+		sim["queue"].clear()
+		sim["last_cmd"].clear()
+		sim["silence"] = 0
+		sim["step_dist"] = 0.0
+		sim["contact"] = MotionContact.SPAWN
+	_commands.clear()
+	_snapshot_dirty = true
+
 
 func _load_world(next: TrialWorld) -> void:
 	if is_instance_valid(world):
@@ -481,6 +867,7 @@ func _load_world(next: TrialWorld) -> void:
 	world = next
 	add_child(world)
 
+
 func _spawn_round() -> void:
 	_reset_motion_audio()
 	var local_slot := 0 if bot != null or link.is_host else 1
@@ -488,16 +875,20 @@ func _spawn_round() -> void:
 		bot.begin_round(duel.round_number)
 	var spawns: Array = Dust2Arena.SPAWNS if duel.map_id == "DUST2" else DuelArena.SPAWNS
 	var yaws: Array = Dust2Arena.SPAWN_YAW if duel.map_id == "DUST2" else DuelArena.SPAWN_YAW
+	local_player.set_alive(true)
 	local_player.respawn(spawns[local_slot], yaws[local_slot])
-	remote_player.respawn(spawns[1 - local_slot], yaws[1 - local_slot])
+	if is_instance_valid(remote_player):
+		remote_player.set_alive(true)
+		remote_player.respawn(spawns[1 - local_slot], yaws[1 - local_slot])
+		_proxy_from = remote_player.global_position
+		_proxy_to = _proxy_from
+		_proxy_elapsed = 0.0
 	_last_remote.clear()
 	_remote_queue.clear()
 	_commands.clear()
 	_silence = 0
 	_reset_view()
-	_proxy_from = remote_player.global_position
-	_proxy_to = _proxy_from
-	_proxy_elapsed = 0.0
+
 
 func _reset_view() -> void:
 	requested_weapon = local_player.weapon
@@ -515,17 +906,28 @@ func _reset_view() -> void:
 		tracer.hide()
 	_tracer_timers.fill(0.0)
 
+
 func _update_duel_hud() -> void:
 	var state := {} if duel.phase == "offline" else duel.state()
+	if duel.mode == "team" and link.in_room:
+		_refresh_room_hud()
+		hud.set_duel_state(state, link.local_id, link.is_host)
+		return
 	var local_authority := bot != null or link.is_host
 	hud.set_duel_state(state, 0 if local_authority else 1, local_authority)
 
+
 func _rematch() -> void:
+	if duel.mode == "team" and link.in_room:
+		if duel.phase == "finished" and link.is_host:
+			_start_team_match()
+		return
 	if duel.phase != "finished" or (bot == null and not (link.is_host and link.remote_ready)):
 		return
 	duel.begin(duel.map_id)
 	_spawn_round()
 	_resume()
+
 
 func _depart() -> void:
 	_reset_motion_audio()
@@ -534,11 +936,23 @@ func _depart() -> void:
 	_load_world(Dust2Arena.new() if practice_map_id == "DUST2" else Arena.new())
 	_spawn_practice_player()
 	hud.set_practice_mode(practice_map_id, dust2_spot_index)
+	_refresh_room_hud()
 	_pause()
 
+
 func _clear_network() -> void:
+	for pid: int in remote_fighters.keys():
+		var fighter: TrialFighter = remote_fighters[pid]
+		if fighter == remote_player:
+			remote_player = null
+		if is_instance_valid(fighter):
+			if fighter.get_parent() == self:
+				remove_child(fighter)
+			fighter.queue_free()
+	remote_fighters.clear()
 	if is_instance_valid(remote_player):
-		remove_child(remote_player)
+		if remote_player.get_parent() == self:
+			remove_child(remote_player)
 		remote_player.queue_free()
 	remote_player = null
 	for voice in _opponent_audio:
@@ -546,6 +960,10 @@ func _clear_network() -> void:
 		voice.queue_free()
 	_opponent_audio.clear()
 	_opponent_voice = 0
+	_peer_sim.clear()
+	_proxy_interp.clear()
+	_spectate_id = 0
+	_snapshot_dirty = false
 	_commands.clear()
 	_remote_queue.clear()
 	_last_remote.clear()
@@ -555,23 +973,49 @@ func _clear_network() -> void:
 	_last_snapshot = -1
 	_silence = 0
 
+
+# Kept for legacy combat_feedback_check compatibility.
 func _enqueue_remote(command: Dictionary) -> void:
 	if duel.phase in ["freeze", "live"] and command.get("epoch", -1) == duel.epoch and _remote_queue.size() < 192:
 		if duel.phase == "freeze":
 			_freeze_command(command)
 		_remote_queue.append(command)
 
+
+func _enqueue_peer_input(peer_id: int, command: Dictionary) -> void:
+	if duel.mode != "team":
+		_enqueue_remote(command)
+		return
+	if not _peer_sim.has(peer_id):
+		return
+	if duel.phase not in ["waiting", "freeze", "live"] or command.get("epoch", -1) != duel.epoch:
+		return
+	var sim: Dictionary = _peer_sim[peer_id]
+	var queue: Array = sim["queue"]
+	if queue.size() >= 192:
+		return
+	if duel.phase == "freeze":
+		_freeze_command(command)
+	queue.append(command)
+
+
 func _queue_snapshot(snapshot: Dictionary) -> void:
-	if not is_instance_valid(remote_player) or not snapshot.has("duel"):
+	if not snapshot.has("duel"):
+		return
+	if duel.mode != "team" and not is_instance_valid(remote_player):
 		return
 	var tick: int = snapshot.get("tick", -1)
 	if tick > _last_snapshot:
 		_pending_snapshot = snapshot
 		_last_snapshot = tick
 
+
 func _reconcile() -> void:
 	var snapshot := _pending_snapshot
 	_pending_snapshot = {}
+	if snapshot["duel"].get("mode", "bot") == "team":
+		_reconcile_team(snapshot)
+		return
 	var new_round: bool = duel.epoch != snapshot["duel"]["epoch"]
 	var rematch_started: bool = duel.phase == "finished" and new_round
 	duel.restore(snapshot["duel"])
@@ -599,23 +1043,110 @@ func _reconcile() -> void:
 	if local_player.global_position.distance_to(predicted_before) > 1.0:
 		_eye_prior = local_player.eye_position()
 
+
+func _reconcile_team(snapshot: Dictionary) -> void:
+	var snap_duel: Dictionary = snapshot["duel"]
+	var old_phase := duel.phase
+	var old_epoch := duel.epoch
+	var old_map := duel.map_id
+	var was_alive := local_player.alive
+	var new_round := old_epoch != int(snap_duel["epoch"])
+	var next_map: String = snap_duel.get("map", "D01")
+	if next_map != old_map and next_map in Link.VALID_MAPS:
+		_load_world(Dust2Arena.new() if next_map == "DUST2" else DuelArena.new())
+	duel.restore(snap_duel)
+
+	# Reconcile remote proxies.
+	var proxies: Dictionary = snapshot.get("proxies", {})
+	var active_ids := {}
+	for raw_pid in proxies.keys():
+		var pid := int(raw_pid)
+		if pid == link.local_id:
+			continue
+		active_ids[pid] = true
+		var pdata: Array = proxies[raw_pid]
+		var pteam := int(pdata[7]) if pdata.size() >= 8 else DuelMatch.TEAM_SPEC
+		var palive := bool(pdata[6]) if pdata.size() >= 7 else false
+		var is_new := not remote_fighters.has(pid)
+		var fighter := _ensure_remote_fighter(pid, pteam)
+		var prev_alive := fighter.alive
+		var prev_pos := fighter.global_position
+		var prev_yaw := fighter.yaw
+		var prev_pitch := fighter.pitch
+		var target_pos: Vector3 = pdata[0]
+		var target_yaw: float = pdata[1]
+		var target_pitch: float = pdata[2]
+		fighter.restore_proxy(pdata)
+		var snap_pos := is_new or new_round or (not prev_alive and palive) or prev_pos.distance_to(target_pos) > 2.5
+		if snap_pos:
+			fighter.global_position = target_pos
+			_proxy_interp[pid] = {"from": target_pos, "to": target_pos, "yaw_from": target_yaw, "yaw_to": target_yaw,
+				"pitch_from": target_pitch, "pitch_to": target_pitch, "elapsed": 1.0}
+		else:
+			fighter.global_position = prev_pos
+			_proxy_interp[pid] = {"from": prev_pos, "to": target_pos, "yaw_from": prev_yaw, "yaw_to": target_yaw,
+				"pitch_from": prev_pitch, "pitch_to": target_pitch, "elapsed": 0.0}
+	for existing_pid: int in remote_fighters.keys().duplicate():
+		if not active_ids.has(existing_pid):
+			_remove_remote_fighter(existing_pid)
+
+	# Reconcile local player.
+	var me := duel.player_info(link.local_id)
+	var my_team := int(me.get("team", DuelMatch.TEAM_SPEC))
+	var my_alive := bool(me.get("alive", false))
+	local_player.peer_id = link.local_id
+	local_player.team = my_team
+	local_player.set_alive(my_alive)
+
+	if my_alive and snapshot.has("self"):
+		var accepted := int(snapshot.get("ack", -1))
+		while not _commands.is_empty() and int(_commands[0]["seq"]) <= accepted:
+			_commands.pop_front()
+		var predicted_before := local_player.global_position
+		local_player.restore(snapshot["self"])
+		var just_spawned := (not was_alive) or new_round
+		if just_spawned or duel.phase not in ["waiting", "freeze", "live"]:
+			_commands.clear()
+			if just_spawned:
+				_reset_motion_audio()
+				_reset_view()
+		else:
+			for command in _commands:
+				if duel.phase == "freeze":
+					var frozen_cmd := command.duplicate()
+					_freeze_command(frozen_cmd)
+					local_player.step(frozen_cmd, TICK)
+				else:
+					local_player.step(command, TICK)
+			if local_player.global_position.distance_to(predicted_before) > 1.0:
+				_eye_prior = local_player.eye_position()
+	else:
+		_commands.clear()
+
+	# Auto-enter active play when host starts/restarts a match or a late joiner spawns into their first round.
+	if duel.phase == "freeze" and (old_phase in ["waiting", "finished"] or (new_round and (old_phase == "offline" or (my_alive and not was_alive)))):
+		_resume()
+
+
 func _read_player() -> Dictionary:
 	var d := Vector2.ZERO
-	var jump_held := active_play and Input.is_physical_key_pressed(KEY_SPACE)
-	if active_play:
+	var can_control := active_play and not hud.is_team_modal_open() and not _is_spectating()
+	var jump_held := can_control and Input.is_physical_key_pressed(KEY_SPACE)
+	if can_control:
 		d.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
 		d.y = float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
 	var command := {"seq": _seq, "move": d, "yaw": aim.x, "pitch": aim.y, "weapon": requested_weapon,
-		"walk": active_play and Input.is_physical_key_pressed(KEY_SHIFT),
-		"crouch": active_play and Input.is_physical_key_pressed(KEY_CTRL),
-		"jump": active_play and (_jump_pressed or jump_held), "jump_held": jump_held,
-		"reload": active_play and _reload_pressed,
-		"fire": active_play and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT),
-		"fire_pressed": active_play and _fire_pressed}
+		"walk": can_control and Input.is_physical_key_pressed(KEY_SHIFT),
+		"crouch": can_control and Input.is_physical_key_pressed(KEY_CTRL),
+		"jump": can_control and (_jump_pressed or jump_held), "jump_held": jump_held,
+		"reload": can_control and _reload_pressed,
+		"fire": can_control and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT),
+		"fire_pressed": can_control and _fire_pressed}
 	_jump_pressed = false
 	_fire_pressed = false
 	_reload_pressed = false
 	return command
+
 
 func _freeze_command(command: Dictionary) -> void:
 	command["move"] = Vector2.ZERO
@@ -626,12 +1157,14 @@ func _freeze_command(command: Dictionary) -> void:
 	command["fire"] = false
 	command["fire_pressed"] = false
 
+
 func _physics_process(_dt: float) -> void:
 	_world_tick += 1
 	if bot != null and not active_play:
 		return
-	if not _pending_snapshot.is_empty() and is_instance_valid(remote_player):
-		_reconcile()
+	if not _pending_snapshot.is_empty():
+		if duel.mode == "team" or is_instance_valid(remote_player):
+			_reconcile()
 	_eye_prior = local_player.eye_position()
 	var command := _read_player()
 	if _smoke == "--self-test":
@@ -640,6 +1173,12 @@ func _physics_process(_dt: float) -> void:
 		_network_test(command)
 	elif _smoke == "--bench-run":
 		_benchmark_input(command)
+
+	if link.in_room and duel.mode == "team":
+		_physics_team(command)
+		return
+
+	# Offline practice range, Dust2 free-roam, single-player Bot, or legacy combat_feedback_check.
 	var playing_duel := bot != null or link.remote_ready
 	var hosting := link.is_host and link.remote_ready
 	if playing_duel and duel.phase not in ["live", "freeze"]:
@@ -690,15 +1229,180 @@ func _physics_process(_dt: float) -> void:
 	if hosting:
 		_send_world_snapshot()
 
+
+func _physics_team(command: Dictionary) -> void:
+	var hosting := link.is_host
+	if not hosting:
+		# Guest client prediction.
+		if duel.phase not in ["waiting", "freeze", "live"] or not local_player.alive:
+			return
+		if duel.phase == "freeze":
+			_freeze_command(command)
+		command["epoch"] = duel.epoch
+		link.send_input(command)
+		_commands.append(command)
+		if _commands.size() > 256:
+			_commands.pop_front()
+		_seq += 1
+		var guest_shot := _step_with_audio(local_player, command)
+		if not guest_shot.is_empty():
+			_test_fires += 1
+			var guest_impact := _cast(guest_shot, local_player)
+			_viewmodel.notify_attack(guest_shot["weapon"])
+			_feedback(guest_impact, true)
+		return
+
+	# Host authoritative multi-player simulation.
+	if duel.phase in ["intermission", "finished"]:
+		var adv := duel.advance_team()
+		if adv["new_round"]:
+			_spawn_team_round()
+		_send_team_snapshots()
+		return
+
+	if duel.phase == "waiting":
+		var adv := duel.advance_team()
+		for respawn_pid: int in adv["respawn_ids"]:
+			_apply_fighter_from_roster(respawn_pid, true)
+			_snapshot_dirty = true
+
+	var frozen := duel.phase == "freeze"
+	var pending_shots: Array[Dictionary] = []
+
+	# Step Host fighter first.
+	if local_player.alive:
+		if frozen:
+			_freeze_command(command)
+		var host_shot := _step_with_audio(local_player, command)
+		if not host_shot.is_empty():
+			pending_shots.append({"peer_id": Link.HOST_ID, "fighter": local_player, "shot": host_shot})
+
+	# Step all living guest fighters.
+	for pid: int in link.connected_peer_ids():
+		var fighter: TrialFighter = remote_fighters.get(pid, null)
+		if fighter == null or not fighter.alive:
+			# Drain stale inputs so ack advances cleanly even while dead/spectating.
+			_drain_peer_queue(pid)
+			continue
+		var peer_cmd := _next_peer_command(pid, fighter)
+		if frozen:
+			_freeze_command(peer_cmd)
+		var peer_shot := _step_peer_with_audio(pid, fighter, peer_cmd)
+		if not peer_shot.is_empty():
+			pending_shots.append({"peer_id": pid, "fighter": fighter, "shot": peer_shot})
+
+	# Resolve all shots AFTER all movement so simultaneous knockouts are completely order-independent.
+	var impacts: Array[Dictionary] = []
+	for entry in pending_shots:
+		var pid: int = entry["peer_id"]
+		var shooter: TrialFighter = entry["fighter"]
+		var shot: Dictionary = entry["shot"]
+		var impact := _cast(shot, shooter)
+		impact["attacker_id"] = pid
+		impact["slot"] = shooter.team
+		impact["epoch"] = duel.epoch
+		if pid == Link.HOST_ID:
+			_test_fires += 1
+			_viewmodel.notify_attack(shot["weapon"])
+			_feedback(impact, true)
+		else:
+			_test_received += 1
+			_feedback(impact, false)
+		link.broadcast_shot(impact)
+		if int(impact.get("damage", 0)) > 0 and int(impact.get("victim_id", 0)) > 0:
+			impacts.append(impact)
+
+	if frozen:
+		duel.advance_team()
+	elif not impacts.is_empty():
+		var killed_ids := duel.resolve_team_hits(impacts)
+		for victim_id in killed_ids:
+			var victim_fighter := _fighter_for_peer(victim_id)
+			if victim_fighter != null:
+				victim_fighter.set_alive(false)
+			_snapshot_dirty = true
+
+	_send_team_snapshots()
+
+
+func _drain_peer_queue(peer_id: int) -> void:
+	if not _peer_sim.has(peer_id):
+		return
+	var sim: Dictionary = _peer_sim[peer_id]
+	var queue: Array = sim["queue"]
+	while not queue.is_empty():
+		var cmd: Dictionary = queue.pop_front()
+		sim["ack"] = int(cmd.get("seq", sim["ack"]))
+		sim["last_cmd"] = cmd
+
+
+func _next_peer_command(peer_id: int, fighter: TrialFighter) -> Dictionary:
+	var sim: Dictionary = _peer_sim[peer_id]
+	var queue: Array = sim["queue"]
+	if not queue.is_empty():
+		sim["silence"] = 0
+		var cmd: Dictionary = queue.pop_front()
+		sim["last_cmd"] = cmd
+		sim["ack"] = int(cmd.get("seq", sim["ack"]))
+		if peer_id == (remote_player.peer_id if is_instance_valid(remote_player) else -1):
+			_ack = int(sim["ack"])
+		return cmd
+	sim["silence"] = int(sim["silence"]) + 1
+	var repeat_held := int(sim["silence"]) < 8
+	var last_cmd: Dictionary = sim["last_cmd"]
+	var pistol_held: bool = fighter.weapon == Fighter.PISTOL and bool(last_cmd.get("fire", false))
+	return {
+		"move": last_cmd.get("move", Vector2.ZERO) if repeat_held else Vector2.ZERO,
+		"fire": pistol_held,
+		"jump": repeat_held and bool(last_cmd.get("jump_held", false)),
+		"crouch": repeat_held and bool(last_cmd.get("crouch", false)),
+		"walk": repeat_held and bool(last_cmd.get("walk", false)),
+		"yaw": last_cmd.get("yaw", fighter.yaw),
+		"pitch": last_cmd.get("pitch", fighter.pitch),
+	}
+
+
+func _send_team_snapshots() -> void:
+	var peer_ids := link.connected_peer_ids()
+	if peer_ids.is_empty():
+		_snapshot_dirty = false
+		return
+	var interval := 2 if peer_ids.size() <= 8 else 3
+	if not _snapshot_dirty and _world_tick % interval != 0:
+		return
+	_snapshot_dirty = false
+	var duel_state := duel.state()
+	var proxies := {}
+	proxies[Link.HOST_ID] = local_player.proxy_state()
+	for pid in peer_ids:
+		var fighter: TrialFighter = remote_fighters.get(pid, null)
+		if fighter != null:
+			proxies[pid] = fighter.proxy_state()
+	for pid in peer_ids:
+		var fighter: TrialFighter = remote_fighters.get(pid, null)
+		var sim: Dictionary = _peer_sim.get(pid, {})
+		var snap := {
+			"tick": _world_tick,
+			"ack": int(sim.get("ack", -1)),
+			"proxies": proxies,
+			"duel": duel_state,
+		}
+		if fighter != null:
+			snap["self"] = fighter.state()
+		link.send_snapshot_to(pid, snap)
+
+
 func _send_world_snapshot() -> void:
 	if _world_tick % 2 == 0:
 		link.send_snapshot({"tick": _world_tick, "ack": _ack, "host": local_player.state(),
 			"guest": remote_player.state(), "duel": duel.state()})
 
+
 func _send_duel_shot(impact: Dictionary, slot: int) -> void:
 	impact["slot"] = slot
 	impact["epoch"] = duel.epoch
 	link.send_shot(impact)
+
 
 func _next_remote_command() -> Dictionary:
 	if not _remote_queue.is_empty():
@@ -717,14 +1421,24 @@ func _next_remote_command() -> Dictionary:
 		"walk": repeat_held and _last_remote.get("walk", false),
 		"yaw": _last_remote.get("yaw", remote_player.yaw), "pitch": _last_remote.get("pitch", remote_player.pitch)}
 
+
 func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 	var origin: Vector3 = shot["origin"]
 	var reach: float = shot.get("range", 150.0)
 	var end: Vector3 = origin + shot["direction"] * reach
-	var ray := PhysicsRayQueryParameters3D.create(origin, end, 3, [shooter.get_rid()])
+	var exclude: Array[RID] = [shooter.get_rid()]
+	# Friendly fire OFF: rays pass cleanly through living teammates in team mode.
+	if duel.mode == "team" and shooter.team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
+		if local_player != shooter and local_player.alive and local_player.team == shooter.team:
+			exclude.append(local_player.get_rid())
+		for fighter: TrialFighter in remote_fighters.values():
+			if is_instance_valid(fighter) and fighter != shooter and fighter.alive and fighter.team == shooter.team:
+				exclude.append(fighter.get_rid())
+	var ray := PhysicsRayQueryParameters3D.create(origin, end, 3, exclude)
 	ray.hit_from_inside = shot["weapon"] == Fighter.KNIFE
 	var impact := get_world_3d().direct_space_state.intersect_ray(ray)
 	var target := 0
+	var victim_id := 0
 	var hitgroup := Fighter.HIT_NONE
 	var normal := Vector3.ZERO
 	if not impact.is_empty():
@@ -734,24 +1448,38 @@ func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 		if collider.is_in_group("practice_target"):
 			target = int(collider.get_meta("target_id", 1))
 		elif collider is TrialFighter:
-			target = 99
-			if not link.remote_ready or link.is_host:
-				hitgroup = collider.hitgroup_at(end.y)
+			var victim_fighter := collider as TrialFighter
+			if duel.mode != "team" or shooter.team != victim_fighter.team:
+				target = 99
+				victim_id = victim_fighter.peer_id
+				if (not link.in_room and not link.remote_ready) or link.is_host:
+					hitgroup = victim_fighter.hitgroup_at(end.y)
 	return {"origin": origin, "end": end, "normal": normal, "target": target,
-		"hitgroup": hitgroup, "damage": DuelMatch.damage_for(shot["weapon"], hitgroup),
+		"victim_id": victim_id, "hitgroup": hitgroup,
+		"damage": DuelMatch.damage_for(shot["weapon"], hitgroup),
 		"weapon": shot["weapon"], "shots": shot["shots"]}
+
 
 func _receive_shot(event: Dictionary) -> void:
 	if event.get("epoch", -1) != duel.epoch:
 		return
 	if event.has("motion_sound"):
-		_play_motion_sound(event["motion_sound"], false, event["origin"])
+		if int(event.get("peer_id", -1)) != link.local_id:
+			_play_motion_sound(event["motion_sound"], false, event["origin"])
 		return
 	_test_received += 1
+	if duel.mode == "team" and event.has("attacker_id"):
+		var attacker_id := int(event["attacker_id"])
+		if attacker_id == link.local_id:
+			_show_hit(event)
+		else:
+			_feedback(event, false)
+		return
 	if int(event.get("slot", -1)) == 0:
 		_feedback(event, false)
 	else:
 		_show_hit(event)
+
 
 func _play_weapon_sound(which: int) -> void:
 	var variants: Array = _sounds[which]
@@ -762,10 +1490,12 @@ func _play_weapon_sound(which: int) -> void:
 	if DisplayServer.get_name() != "headless":
 		voice.play()
 
+
 func _play_hit_sound(hitgroup: int) -> void:
 	_hit_audio.stream = HIT_HEAD_SOUND if hitgroup == Fighter.HIT_HEAD else HIT_BODY_SOUND
 	if DisplayServer.get_name() != "headless":
 		_hit_audio.play()
+
 
 func _reset_motion_audio() -> void:
 	_step_distance.fill(0.0)
@@ -774,13 +1504,14 @@ func _reset_motion_audio() -> void:
 	_local_motion.stop()
 	_hit_audio.stop()
 
+
 func _step_with_audio(fighter: TrialFighter, command: Dictionary) -> Dictionary:
 	# Observe only this forward physics step. Reconciliation can teleport and replay
 	# several commands at once and must never count that distance as new strides.
 	var previous := fighter.global_position
 	var was_grounded := fighter.grounded
 	var shot := fighter.step(command, TICK)
-	if duel.phase != "live" and duel.phase != "offline":
+	if duel.phase not in ["live", "offline", "waiting"]:
 		return shot
 	var own := fighter == local_player
 	var index := 0 if own else 1
@@ -808,9 +1539,46 @@ func _step_with_audio(fighter: TrialFighter, command: Dictionary) -> Dictionary:
 	_motion_contact[index] = MotionContact.FLOOR
 	if sound_index >= 0:
 		_play_motion_sound(sound_index, own, fighter.global_position)
-		if own and link.is_host and link.remote_ready:
-			link.send_shot({"epoch": duel.epoch, "motion_sound": sound_index, "origin": fighter.global_position})
+		if own and link.is_host and (link.in_room or link.remote_ready):
+			link.send_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID,
+				"motion_sound": sound_index, "origin": fighter.global_position})
 	return shot
+
+
+func _step_peer_with_audio(peer_id: int, fighter: TrialFighter, command: Dictionary) -> Dictionary:
+	var previous := fighter.global_position
+	var was_grounded := fighter.grounded
+	var shot := fighter.step(command, TICK)
+	if duel.phase not in ["live", "waiting"]:
+		return shot
+	var sim: Dictionary = _peer_sim[peer_id]
+	var full_speed := float(Fighter.RUN_SPEED[fighter.weapon]) * Fighter.UNIT
+	var quiet: bool = command.get("walk", false) or command.get("crouch", false)
+	if not fighter.grounded:
+		if was_grounded or int(sim["contact"]) == MotionContact.FLOOR:
+			sim["contact"] = MotionContact.AIR
+		sim["step_dist"] = 0.0
+		return shot
+	var sound_index := -1
+	if int(sim["contact"]) == MotionContact.AIR:
+		sound_index = LAND_SOUND
+	elif quiet or fighter.accuracy_speed <= full_speed * 0.58:
+		sim["step_dist"] = 0.0
+	else:
+		var travel := fighter.global_position - previous
+		sim["step_dist"] = float(sim["step_dist"]) + Vector2(travel.x, travel.z).length()
+		if float(sim["step_dist"]) >= STEP_DISTANCE:
+			sim["step_dist"] = fmod(float(sim["step_dist"]), STEP_DISTANCE)
+			sound_index = int(sim["step_next"]) % LAND_SOUND
+			sim["step_next"] = int(sim["step_next"]) + 1
+	sim["contact"] = MotionContact.FLOOR
+	if sound_index >= 0:
+		_play_motion_sound(sound_index, false, fighter.global_position)
+		# Broadcast this peer's footstep/landing to every OTHER connected guest.
+		link.broadcast_shot({"epoch": duel.epoch, "peer_id": peer_id,
+			"motion_sound": sound_index, "origin": fighter.global_position}, peer_id)
+	return shot
+
 
 func _play_motion_sound(sound_index: int, own: bool, origin: Vector3) -> void:
 	if sound_index < 0 or sound_index >= MOTION_SOUNDS.size():
@@ -822,6 +1590,7 @@ func _play_motion_sound(sound_index: int, own: bool, origin: Vector3) -> void:
 	else:
 		_play_spatial_sound(MOTION_SOUNDS[sound_index], origin)
 
+
 func _play_spatial_sound(stream: AudioStream, origin: Vector3) -> void:
 	if _opponent_audio.is_empty():
 		return
@@ -832,10 +1601,11 @@ func _play_spatial_sound(stream: AudioStream, origin: Vector3) -> void:
 	if DisplayServer.get_name() != "headless":
 		voice.play()
 
+
 func _feedback(event: Dictionary, own: bool) -> void:
 	if own:
 		_play_weapon_sound(event["weapon"])
-		if not link.remote_ready or link.is_host:
+		if (not link.in_room and not link.remote_ready) or link.is_host:
 			_show_hit(event)
 	elif not _opponent_audio.is_empty():
 		if _smoke in ["--smoke-host", "--smoke-client"]:
@@ -864,6 +1634,7 @@ func _feedback(event: Dictionary, own: bool) -> void:
 		_tracer_timers[_tracer_next] = 0.105
 		_tracer_next = (_tracer_next + 1) % _tracer_pool.size()
 
+
 func _show_hit(event: Dictionary) -> void:
 	var target: int = event["target"]
 	if target == 0:
@@ -878,17 +1649,141 @@ func _show_hit(event: Dictionary) -> void:
 	else:
 		hud.hit_label.text = "命中靶标  %02d" % target
 
+
+func _spectate_candidates() -> Array[int]:
+	var candidates: Array[int] = []
+	var my_team := local_player.team
+	var team_only := my_team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B] and duel.phase == "live"
+	var ids: Array[int] = []
+	for pid: int in duel.players.keys():
+		ids.append(pid)
+	ids.sort()
+	for pid in ids:
+		if pid == link.local_id:
+			continue
+		var entry: Dictionary = duel.players[pid]
+		if not bool(entry.get("alive", false)):
+			continue
+		if team_only and int(entry.get("team", -1)) != my_team:
+			continue
+		var fighter := _fighter_for_peer(pid)
+		if fighter != null and fighter.alive:
+			candidates.append(pid)
+	return candidates
+
+
+func _cycle_spectate(step_dir: int) -> void:
+	var candidates := _spectate_candidates()
+	if candidates.is_empty():
+		_spectate_id = 0
+		return
+	var idx := candidates.find(_spectate_id)
+	if idx < 0:
+		_spectate_id = candidates[0]
+	else:
+		_spectate_id = candidates[posmod(idx + step_dir, candidates.size())]
+
+
+func _update_spectator_view() -> void:
+	var candidates := _spectate_candidates()
+	if _spectate_id not in candidates:
+		_spectate_id = candidates[0] if not candidates.is_empty() else 0
+	for pid: int in remote_fighters.keys():
+		var fighter: TrialFighter = remote_fighters[pid]
+		if is_instance_valid(fighter):
+			fighter.set_avatar_visible(pid != _spectate_id)
+	_viewmodel.visible = false
+	hud.crosshair.visible = false
+	hud.hit_label.visible = false
+	if _spectate_id > 0:
+		var target := _fighter_for_peer(_spectate_id)
+		var info := duel.player_info(_spectate_id)
+		if target != null and not info.is_empty():
+			camera.position = target.eye_position()
+			camera.rotation = Vector3(target.pitch, target.yaw, 0.0)
+			var team_name := DuelMatch.team_label(int(info["team"]), duel.map_id)
+			var hint := "左键/空格切换视角 · " if candidates.size() > 1 else ""
+			hud.set_spectator_banner("正在观战：%s（%s · 生命 %d） · %sM 选边" % [info["name"], team_name, int(info["hp"]), hint])
+			return
+	var spec: Dictionary = Dust2Arena.SPEC_VIEW if duel.map_id == "DUST2" else DuelArena.SPEC_VIEW
+	camera.position = spec["pos"]
+	camera.rotation = Vector3(float(spec["pitch"]), float(spec["yaw"]), 0.0)
+	hud.set_spectator_banner("自由观察视角 · 按 M 选择阵营加入对战")
+
+
+func _update_teammate_markers() -> void:
+	if not (link.in_room and duel.mode == "team" and active_play):
+		hud.update_teammate_markers([])
+		return
+	var my_team := local_player.team
+	var markers: Array[Dictionary] = []
+	var vp_rect := get_viewport().get_visible_rect()
+	for pid: int in remote_fighters.keys():
+		if pid == _spectate_id and _is_spectating():
+			continue
+		var fighter: TrialFighter = remote_fighters[pid]
+		if not is_instance_valid(fighter) or not fighter.alive:
+			continue
+		var entry := duel.player_info(pid)
+		if entry.is_empty() or not bool(entry.get("alive", false)):
+			continue
+		var pteam := int(entry["team"])
+		if pteam not in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
+			continue
+		# Alive/dead players on a team only see their own teammates; pure spectators see both teams.
+		if my_team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B] and pteam != my_team:
+			continue
+		var world_pt := fighter.eye_position() + Vector3.UP * 0.36
+		if camera.is_position_behind(world_pt):
+			continue
+		var screen_pt := camera.unproject_position(world_pt)
+		if not vp_rect.has_point(screen_pt):
+			continue
+		markers.append({
+			"pos": screen_pt,
+			"text": "▼ %s · %d" % [str(entry["name"]), int(entry["hp"])],
+			"color": DuelMatch.team_color(pteam).lightened(0.28),
+		})
+	hud.update_teammate_markers(markers)
+
+
 func _process(dt: float) -> void:
-	camera.position = _eye_prior.lerp(local_player.eye_position(), Engine.get_physics_interpolation_fraction())
-	var recoil := local_player.recoil
-	camera.rotation = Vector3(aim.y + deg_to_rad(recoil.y), aim.x + deg_to_rad(recoil.x), 0.0)
-	if link.remote_ready and not link.is_host and is_instance_valid(remote_player):
+	# Interpolate remote proxies smoothly on guests.
+	if link.in_room and not link.is_host and duel.mode == "team":
+		for pid: int in _proxy_interp.keys():
+			var fighter: TrialFighter = remote_fighters.get(pid, null)
+			if not is_instance_valid(fighter) or not fighter.alive:
+				continue
+			var interp: Dictionary = _proxy_interp[pid]
+			interp["elapsed"] = float(interp["elapsed"]) + dt
+			var weight := clampf(float(interp["elapsed"]) * 64.0, 0.0, 1.0)
+			fighter.global_position = (interp["from"] as Vector3).lerp(interp["to"] as Vector3, weight)
+			fighter.yaw = lerp_angle(float(interp["yaw_from"]), float(interp["yaw_to"]), weight)
+			fighter.pitch = lerpf(float(interp["pitch_from"]), float(interp["pitch_to"]), weight)
+			fighter._apply_stance()
+	elif link.remote_ready and not link.is_host and is_instance_valid(remote_player):
 		_proxy_elapsed += dt
 		remote_player.global_position = _proxy_from.lerp(_proxy_to, clampf(_proxy_elapsed * 64.0, 0.0, 1.0))
+
+	if _is_spectating():
+		_update_spectator_view()
+	else:
+		for fighter: TrialFighter in remote_fighters.values():
+			if is_instance_valid(fighter):
+				fighter.set_avatar_visible(true)
+		_viewmodel.visible = true
+		hud.set_spectator_banner("")
+		camera.position = _eye_prior.lerp(local_player.eye_position(), Engine.get_physics_interpolation_fraction())
+		var recoil := local_player.recoil
+		camera.rotation = Vector3(aim.y + deg_to_rad(recoil.y), aim.x + deg_to_rad(recoil.x), 0.0)
+		var look_delta := aim - _aim_prior
+		_aim_prior = aim
+		_viewmodel.tick(dt, local_player, look_delta)
+
+	hud.set_scoreboard_visible(active_play and link.in_room and duel.mode == "team" and Input.is_physical_key_pressed(KEY_TAB))
+	_update_teammate_markers()
+
 	_hit_time = maxf(_hit_time - dt, 0.0)
-	var look_delta := aim - _aim_prior
-	_aim_prior = aim
-	_viewmodel.tick(dt, local_player, look_delta)
 	for index in _tracer_pool.size():
 		if _tracer_timers[index] > 0.0:
 			_tracer_timers[index] -= dt
@@ -912,6 +1807,7 @@ func _process(dt: float) -> void:
 	elif _smoke == "--bench-run":
 		_measure_benchmark()
 
+
 func _update_telemetry() -> void:
 	_performance.sort()
 	var p99: float = _performance[mini(ceili(_performance.size() * 0.99) - 1, _performance.size() - 1)]
@@ -920,14 +1816,20 @@ func _update_telemetry() -> void:
 	_performance.clear()
 	_performance_elapsed = 0.0
 
+
 func _update_player_stats(spread: float) -> void:
 	var sens: float = options["sensitivity"]
 	var state_name := ["宽屏", "4:3 黑边", "4:3 拉伸"][int(options["view"])] as String
 	hud.position_label.text = "%s  ·  灵敏度 %s  ·  命中 %d" % [state_name, str(sens), _number_hits]
+	if _is_spectating():
+		var target := _fighter_for_peer(_spectate_id) if _spectate_id > 0 else null
+		hud.rig_label.text = "观战视角  ·  按 M 选择阵营"
+		_update_ammo(target)
+		return
 	var speed := local_player.accuracy_speed / Fighter.UNIT
 	if local_player.weapon == Fighter.KNIFE:
 		hud.rig_label.text = "%03d u/s" % roundi(speed)
-		_update_ammo()
+		_update_ammo(local_player)
 		return
 	var accuracy_state := "急停就绪"
 	if not local_player.grounded:
@@ -935,18 +1837,22 @@ func _update_player_stats(spread: float) -> void:
 	elif spread > 0.0:
 		accuracy_state = "移动散布"
 	hud.rig_label.text = "%05.1f u/s   /   %s   /   %.1f°" % [speed, accuracy_state, spread]
-	_update_ammo()
+	_update_ammo(local_player)
 
-func _update_ammo() -> void:
-	var info := "3  近战刀    左键挥击"
-	if local_player.weapon != Fighter.KNIFE:
-		var label := "1  主武器" if local_player.weapon == Fighter.RIFLE else "2  手枪"
-		info = "%s    %02d / %02d" % [label, local_player.rounds[local_player.weapon], Fighter.CAPACITY[local_player.weapon]]
-		if local_player.reloading > 0.0:
-			info += "  换弹"
+
+func _update_ammo(actor: TrialFighter = local_player) -> void:
+	var info := "观战模式"
+	if actor != null:
+		info = "3  近战刀    左键挥击"
+		if actor.weapon != Fighter.KNIFE:
+			var label := "1  主武器" if actor.weapon == Fighter.RIFLE else "2  手枪"
+			info = "%s    %02d / %02d" % [label, actor.rounds[actor.weapon], Fighter.CAPACITY[actor.weapon]]
+			if actor.reloading > 0.0:
+				info += "  换弹"
 	if info != _last_info:
 		_last_info = info
 		hud.ammo_label.text = info
+
 
 func _build_presentation() -> void:
 	_sounds = [
@@ -976,6 +1882,7 @@ func _build_presentation() -> void:
 		mark.hide()
 		_marks.append(mark)
 
+
 func _visual_check() -> void:
 	_visual_frames += 1
 	if _visual_frames == 45:
@@ -985,6 +1892,7 @@ func _visual_check() -> void:
 	elif _visual_frames == 150:
 		RenderingServer.frame_post_draw.connect(_capture_visual.bind("range"), CONNECT_ONE_SHOT)
 
+
 func _capture_visual(name_of_view: String) -> void:
 	var image := get_viewport().get_texture().get_image()
 	var filename := "angleline-%s-%d.png" % [name_of_view, _visual_view]
@@ -992,6 +1900,7 @@ func _capture_visual(name_of_view: String) -> void:
 	print("VISUAL_TEST ", ProjectSettings.globalize_path("user://" + filename), " code=", error, " size=", image.get_size())
 	if name_of_view == "range":
 		get_tree().quit(error)
+
 
 func _benchmark_input(command: Dictionary) -> void:
 	var phase := _world_tick % 384
@@ -1004,6 +1913,7 @@ func _benchmark_input(command: Dictionary) -> void:
 		_eye_prior = local_player.eye_position()
 	aim.x = sin(float(phase) / 384.0 * TAU) * 0.15
 	command["yaw"] = aim.x
+
 
 func _measure_benchmark() -> void:
 	var now := Time.get_ticks_usec()
@@ -1022,6 +1932,7 @@ func _measure_benchmark() -> void:
 		" avg_fps=", snappedf(float(_bench_frames.size()) / (seconds - 2.0), 0.1), " p99_ms=", snappedf(p99, 0.01))
 	get_tree().quit()
 
+
 func _material(color: Color, flat: bool = false) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
@@ -1029,6 +1940,7 @@ func _material(color: Color, flat: bool = false) -> StandardMaterial3D:
 	if flat:
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	return material
+
 
 func _solid(parent: Node3D, size: Vector3, location: Vector3, material: Material) -> MeshInstance3D:
 	var geometry := BoxMesh.new()
@@ -1040,6 +1952,7 @@ func _solid(parent: Node3D, size: Vector3, location: Vector3, material: Material
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(instance)
 	return instance
+
 
 func _knife_sound() -> AudioStreamWAV:
 	var sound := AudioStreamWAV.new()
@@ -1059,6 +1972,7 @@ func _knife_sound() -> AudioStreamWAV:
 	sound.data = samples
 	return sound
 
+
 func _print_engine_licenses() -> void:
 	print(Engine.get_license_text())
 	var licenses := Engine.get_license_info()
@@ -1071,6 +1985,7 @@ func _print_engine_licenses() -> void:
 			for holder in part["copyright"]:
 				print(holder)
 			print("License: ", part["license"])
+
 
 func _simulate_test(command: Dictionary) -> void:
 	if _world_tick == 10:
@@ -1109,6 +2024,7 @@ func _simulate_test(command: Dictionary) -> void:
 			" coast=", snappedf(_test_stop, 0.0001), " counter=", snappedf(_test_reverse, 0.0001),
 			" jump=", snappedf(_test_jump, 0.0001), " shots=", _test_fires, " distance=", snappedf(distance, 0.0001))
 		get_tree().quit(0 if valid else 1)
+
 
 func _network_test(command: Dictionary) -> void:
 	if not link.remote_ready:
@@ -1154,10 +2070,12 @@ func _network_test(command: Dictionary) -> void:
 		print("NETWORK_TEST FAIL peer result timed out")
 		get_tree().quit(1)
 
+
 @rpc("any_peer", "call_remote", "reliable", 3)
 func _confirm_smoke_result() -> void:
 	if _smoke in ["--smoke-host", "--smoke-client"] and link.remote_ready:
 		_test_peer_verified = true
+
 
 func _exit_tree() -> void:
 	if DisplayServer.get_name() == "headless":

@@ -1,4 +1,4 @@
-"""Run two headless D/01 clients. With --pack, also smoke-test the Windows executable."""
+"""Run multi-process LAN tests over ENet UDP. With --pack, also smoke-test the Windows executable."""
 
 import argparse
 import os
@@ -39,7 +39,7 @@ def run_clients(directory, command, checks, timeout):
                     stdout=output, stderr=subprocess.STDOUT,
                 ))
             if ready_marker:
-                deadline = time.monotonic() + 8
+                deadline = time.monotonic() + 12
                 while ready_marker not in read_log(log):
                     if processes[-1].poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError(f"{role} failed to report {ready_marker}")
@@ -103,7 +103,7 @@ def main():
                 run_clients(smoke_dir, smoke_command, [
                     ("host", host_ready, "NETWORK_TEST PASS role=host"),
                     ("guest", None, "NETWORK_TEST PASS role=guest"),
-                ], 18)
+                ], 22)
                 for role, expected in (("host", 3), ("guest", 6)):
                     output_line = next(line for line in read_log(smoke_dir / f"{role}.log").splitlines()
                                        if line.startswith("NETWORK_TEST PASS"))
@@ -120,11 +120,13 @@ def main():
             return [str(ENGINE), "--headless", *project, "--script", str(DRIVER),
                     "--", f"--role={role}", f"--port={port}"]
 
+        # Launch host, guest1, guest2 (2v1), then launch late joiner once Round 1 is live!
         run_clients(output / "match", duel_command, [
             ("host", "DUEL_LISTENING", "DUEL_NETWORK_CHECK PASS"),
-            ("guest", "DUEL_JOINED", "DUEL_NETWORK_CHECK PASS"),
-            ("extra", None, "DUEL_CAPACITY_CHECK PASS"),
-        ], 75)
+            ("guest1", None, "DUEL_NETWORK_CHECK PASS"),
+            ("guest2", "DUEL_JOINED", "DUEL_NETWORK_CHECK PASS"),
+            ("late", None, "DUEL_NETWORK_CHECK PASS"),
+        ], 90)
 
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock2:
             sock2.bind(("127.0.0.1", 0))
@@ -136,8 +138,9 @@ def main():
 
         run_clients(output / "dust2-match", dust2_command, [
             ("host", "DUST2_NET_LISTENING", "DUST2_NETWORK_CHECK PASS"),
-            ("guest", "DUST2_NET_JOINED", "DUST2_NETWORK_CHECK PASS"),
-        ], 30)
+            ("guest1", None, "DUST2_NETWORK_CHECK PASS"),
+            ("guest2", "DUST2_NET_JOINED", "DUST2_NETWORK_CHECK PASS"),
+        ], 45)
 
 
 if __name__ == "__main__":

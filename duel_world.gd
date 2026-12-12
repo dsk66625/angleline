@@ -15,6 +15,23 @@ const MAP_ID := "D01"
 const MAP_NAME := "FOLD"
 const SPAWNS := [Vector3(0, 0.02, 14.5), Vector3(0, 0.02, -14.5)]
 const SPAWN_YAW := [0.0, PI]
+const TEAM_NAMES := ["A 阵营", "B 阵营"]
+const TEAM_SPAWNS := [
+	[
+		Vector3(0.0, 0.02, 14.5), Vector3(-1.6, 0.02, 14.5), Vector3(1.6, 0.02, 14.5), Vector3(-3.2, 0.02, 14.5),
+		Vector3(3.2, 0.02, 14.5), Vector3(-4.8, 0.02, 14.5), Vector3(4.8, 0.02, 14.5), Vector3(-6.4, 0.02, 14.5),
+		Vector3(0.8, 0.02, 15.65), Vector3(-0.8, 0.02, 15.65), Vector3(2.4, 0.02, 15.65), Vector3(-2.4, 0.02, 15.65),
+		Vector3(4.0, 0.02, 15.65), Vector3(-4.0, 0.02, 15.65), Vector3(5.6, 0.02, 15.65), Vector3(-5.6, 0.02, 15.65),
+	],
+	[
+		Vector3(0.0, 0.02, -14.5), Vector3(1.6, 0.02, -14.5), Vector3(-1.6, 0.02, -14.5), Vector3(3.2, 0.02, -14.5),
+		Vector3(-3.2, 0.02, -14.5), Vector3(4.8, 0.02, -14.5), Vector3(-4.8, 0.02, -14.5), Vector3(6.4, 0.02, -14.5),
+		Vector3(-0.8, 0.02, -15.65), Vector3(0.8, 0.02, -15.65), Vector3(-2.4, 0.02, -15.65), Vector3(2.4, 0.02, -15.65),
+		Vector3(-4.0, 0.02, -15.65), Vector3(4.0, 0.02, -15.65), Vector3(-5.6, 0.02, -15.65), Vector3(5.6, 0.02, -15.65),
+	],
+]
+const TEAM_SPAWN_YAW := [0.0, PI]
+const SPEC_VIEW := {"pos": Vector3(-7.5, 3.8, 11.5), "yaw": -0.58, "pitch": -0.26}
 ## Interior play space: x ±12.7, z ±16.7, wall height 4.5.
 const BOUNDS := AABB(Vector3(-13.3, -0.5, -17.3), Vector3(26.6, 5.0, 34.6))
 
