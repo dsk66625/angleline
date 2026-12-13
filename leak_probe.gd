@@ -116,6 +116,11 @@ func _run() -> void:
 				game._play_awp_sound("zoom")
 				game._play_awp_sound("fire")
 				game._play_awp_sound("bolt")
+				game._play_knife_sound("deploy")
+				game._play_knife_sound("slash_1")
+				game._play_knife_sound("stab")
+				game._play_knife_sound("spin")
+				game._play_knife_sound("hit_backstab")
 				game.hud.set_scope_state(2, 1.5)
 				await process_frame
 				game.hud.set_scope_state(0, 0.0)

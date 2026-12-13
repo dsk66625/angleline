@@ -115,6 +115,11 @@ var _awp_sounds: Dictionary = {}
 var _awp_audio: Array[AudioStreamPlayer] = []
 var _awp_audio_next := 0
 var _awp_fire_next := 0
+var _knife_sounds: Dictionary = {}
+var _knife_audio: Array[AudioStreamPlayer] = []
+var _knife_audio_next := 0
+var _knife_slash_next := 0
+var _last_vm_weapon := -1
 var _last_util_info := ""
 # Index 0 follows the local fighter, index 1 the host's simulation of the single bot/legacy guest.
 var _step_distance: Array[float] = [0.0, 0.0]
@@ -435,8 +440,16 @@ func _input(event: InputEvent) -> void:
 				KEY_Q: _quick_switch_last_weapon()
 				KEY_G: _drop_c4_pressed = true
 				KEY_SPACE: _jump_pressed = true
-				KEY_R: _reload_pressed = true
-				KEY_F: _viewmodel.inspect()
+				KEY_R:
+					if local_player.weapon == Fighter.KNIFE:
+						if _viewmodel.knife_fr_flick():
+							_play_knife_sound("spin")
+					else:
+						_reload_pressed = true
+				KEY_F:
+					_viewmodel.inspect()
+					if local_player.weapon == Fighter.KNIFE:
+						_play_knife_sound("spin")
 				KEY_F2: _reset_player()
 				KEY_F3: _cycle_dust2_spot()
 	if not active_play or hud.is_team_modal_open() or hud.is_weapon_modal_open():
@@ -563,6 +576,8 @@ func _apply_options() -> void:
 	_local_motion.volume_db = volume + LOCAL_MOTION_DB
 	_utility_audio.volume_db = volume
 	for voice in _awp_audio:
+		voice.volume_db = volume
+	for voice in _knife_audio:
 		voice.volume_db = volume
 
 
@@ -1591,7 +1606,7 @@ func _physics_process(_dt: float) -> void:
 		else:
 			_test_fires += 1
 			local_impact = _cast(local_shot, local_player)
-			_viewmodel.notify_attack(local_shot["weapon"])
+			_viewmodel.notify_attack(local_shot["weapon"], bool(local_impact.get("alt", false)), bool(local_impact.get("backstab", false)))
 			if local_shot["weapon"] == Fighter.AWP and local_player.rounds[Fighter.AWP] > 0:
 				_awp_bolt_timer = 0.28
 			_feedback(local_impact, true)
@@ -1652,7 +1667,7 @@ func _physics_team(command: Dictionary) -> void:
 			else:
 				_test_fires += 1
 				var guest_impact := _cast(guest_shot, local_player)
-				_viewmodel.notify_attack(guest_shot["weapon"])
+				_viewmodel.notify_attack(guest_shot["weapon"], bool(guest_impact.get("alt", false)), bool(guest_impact.get("backstab", false)))
 				if guest_shot["weapon"] == Fighter.AWP and local_player.rounds[Fighter.AWP] > 0:
 					_awp_bolt_timer = 0.28
 				_feedback(guest_impact, true)
@@ -1791,7 +1806,7 @@ func _physics_team(command: Dictionary) -> void:
 		impact["epoch"] = duel.epoch
 		if pid == Link.HOST_ID:
 			_test_fires += 1
-			_viewmodel.notify_attack(shot["weapon"])
+			_viewmodel.notify_attack(shot["weapon"], bool(impact.get("alt", false)), bool(impact.get("backstab", false)))
 			if shot["weapon"] == Fighter.AWP and local_player.rounds[Fighter.AWP] > 0:
 				_awp_bolt_timer = 0.28
 			_feedback(impact, true)
@@ -2106,6 +2121,7 @@ func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 	var dist_m := origin.distance_to(end)
 	return {"origin": origin, "end": end, "normal": normal, "target": target,
 		"victim_id": victim_id, "hitgroup": hitgroup,
+		"alt": is_alt, "backstab": backstab,
 		"damage": DuelMatch.damage_for(shot["weapon"], hitgroup, dist_m, is_alt, backstab, is_rapid),
 		"weapon": shot["weapon"], "shots": shot["shots"]}
 
@@ -2184,6 +2200,16 @@ func _play_awp_sound(kind: String) -> void:
 	var voice := _awp_audio[_awp_audio_next]
 	_awp_audio_next = (_awp_audio_next + 1) % _awp_audio.size()
 	voice.stream = stream
+	if DisplayServer.get_name() != "headless":
+		voice.play()
+
+
+func _play_knife_sound(kind: String) -> void:
+	if _knife_audio.is_empty() or not _knife_sounds.has(kind):
+		return
+	var voice := _knife_audio[_knife_audio_next]
+	_knife_audio_next = (_knife_audio_next + 1) % _knife_audio.size()
+	voice.stream = _knife_sounds[kind]
 	if DisplayServer.get_name() != "headless":
 		voice.play()
 
@@ -2301,7 +2327,19 @@ func _play_spatial_sound(stream: AudioStream, origin: Vector3) -> void:
 
 func _feedback(event: Dictionary, own: bool) -> void:
 	if own:
-		_play_weapon_sound(event["weapon"])
+		if int(event["weapon"]) == Fighter.KNIFE:
+			if bool(event.get("alt", false)):
+				_play_knife_sound("stab")
+			else:
+				_play_knife_sound("slash_1" if _knife_slash_next % 2 == 0 else "slash_2")
+				_knife_slash_next += 1
+			var tgt := int(event.get("target", 0))
+			if tgt == 99:
+				_play_knife_sound("hit_backstab" if bool(event.get("backstab", false)) else "hit_flesh")
+			elif tgt > 0 or (event.get("normal", Vector3.ZERO) as Vector3).length_squared() > 0.5:
+				_play_knife_sound("hit_wall")
+		else:
+			_play_weapon_sound(event["weapon"])
 		if (not link.in_room and not link.remote_ready) or link.is_host:
 			_show_hit(event)
 	elif not _opponent_audio.is_empty():
@@ -2310,6 +2348,9 @@ func _feedback(event: Dictionary, own: bool) -> void:
 		if event["weapon"] == Fighter.AWP:
 			var abank: Array = _awp_sounds["fire"]
 			_play_spatial_sound(abank[(int(event["shots"]) - 1) % abank.size()], event["origin"])
+		elif event["weapon"] == Fighter.KNIFE:
+			var kkey := "stab" if bool(event.get("alt", false)) else "slash_1"
+			_play_spatial_sound(_knife_sounds[kkey], event["origin"])
 		elif int(event["weapon"]) < _sounds.size():
 			var bank: Array = _sounds[event["weapon"]]
 			_play_spatial_sound(bank[(int(event["shots"]) - 1) % bank.size()], event["origin"])
@@ -2754,6 +2795,13 @@ func _process(dt: float) -> void:
 		camera.rotation = Vector3(aim.y + deg_to_rad(recoil.y), aim.x + deg_to_rad(recoil.x), 0.0)
 		var look_delta := aim - _aim_prior
 		_aim_prior = aim
+		if local_player.weapon != _last_vm_weapon:
+			var prev_vm := _last_vm_weapon
+			_last_vm_weapon = local_player.weapon
+			if prev_vm >= 0 and local_player.weapon == Fighter.KNIFE:
+				_play_knife_sound("deploy")
+		_viewmodel.set_inspect_held(active_play and not hud.is_team_modal_open() and not hud.is_weapon_modal_open() and Input.is_physical_key_pressed(KEY_F))
+		_update_knife_backstab_ready()
 		_viewmodel.tick(dt, local_player, look_delta)
 	if _awp_bolt_timer > 0.0:
 		if local_player.weapon != Fighter.AWP or not local_player.alive or local_player.reloading > 0.0:
@@ -2895,6 +2943,11 @@ func _build_presentation() -> void:
 		var awp_voice := AudioStreamPlayer.new()
 		add_child(awp_voice)
 		_awp_audio.append(awp_voice)
+	_build_knife_sounds()
+	for index in 3:
+		var knife_voice := AudioStreamPlayer.new()
+		add_child(knife_voice)
+		_knife_audio.append(knife_voice)
 	_viewmodel = VmRig.new()
 	camera.add_child(_viewmodel)
 	var glow := _material(Color("#f9d38d"), true)
@@ -3113,6 +3166,194 @@ func _synth_awp_bolt() -> AudioStreamWAV:
 	return wav
 
 
+func _update_knife_backstab_ready() -> void:
+	if local_player.weapon != Fighter.KNIFE or not local_player.alive or not is_inside_tree():
+		_viewmodel.set_knife_backstab_ready(false)
+		return
+	var origin := local_player.eye_position()
+	var dir := Fighter.look_direction(aim.x, aim.y)
+	var exclude: Array[RID] = [local_player.get_rid()]
+	var ray := PhysicsRayQueryParameters3D.create(origin, origin + dir * (Fighter.KNIFE_STAB_REACH + 0.42), 3, exclude)
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	var ready := false
+	if not hit.is_empty() and hit["collider"] is TrialFighter:
+		var victim := hit["collider"] as TrialFighter
+		if victim.alive and (duel.mode != "team" or victim.team != local_player.team):
+			var atk_h := Vector2(dir.x, dir.z)
+			var vic_h := Vector2(-sin(victim.yaw), -cos(victim.yaw))
+			if atk_h.length_squared() > 0.0001 and atk_h.normalized().dot(vic_h) > 0.475:
+				ready = true
+	_viewmodel.set_knife_backstab_ready(ready)
+
+
+func _build_knife_sounds() -> void:
+	_knife_sounds = {
+		"deploy": _synth_knife_deploy(),
+		"slash_1": _synth_knife_whoosh(9101, 0.22, 1.0, 2900.0),
+		"slash_2": _synth_knife_whoosh(9107, 0.22, 0.92, 3400.0),
+		"stab": _synth_knife_whoosh(9203, 0.30, 1.15, 1650.0),
+		"spin": _synth_knife_spin(),
+		"hit_wall": _synth_knife_wall(),
+		"hit_flesh": _synth_knife_flesh(false),
+		"hit_backstab": _synth_knife_flesh(true),
+	}
+
+
+func _synth_knife_deploy() -> AudioStreamWAV:
+	var rate := 48000
+	var count := int(rate * 0.42)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9301
+	var lp := 0.0
+	for i in count:
+		var t := float(i) / float(rate)
+		var fade := clampf(float(count - 1 - i) / 360.0, 0.0, 1.0)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.22)
+		var hp := n - lp
+		# Metallic blade unsheath shing (0.01..0.24s) + crisp finger-ring catch click (0.29s).
+		var shing_env := exp(-t * 14.0) * smoothstep(0.0, 0.018, t)
+		var shing := (sin(TAU * (3100.0 + t * 2400.0) * t) * 0.30 + sin(TAU * 5420.0 * t) * 0.16 + hp * 0.45) * shing_env
+		var spin_whoosh := exp(-pow((t - 0.14) / 0.055, 2.0)) * lp * 0.38
+		var catch_t := maxf(0.0, t - 0.285)
+		var catch_env := exp(-catch_t * 130.0) * (1.0 if t >= 0.285 else 0.0)
+		var catch_click := (sin(TAU * 2650.0 * catch_t) * 0.42 + hp * 0.35) * catch_env
+		var v := clampf((shing + spin_whoosh + catch_click) * 0.72 * fade, -0.88, 0.88)
+		if i >= count - 2:
+			v = 0.0
+		var s := roundi(v * 27000.0)
+		samples.encode_s16(i * 4, s)
+		samples.encode_s16(i * 4 + 2, s)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
+func _synth_knife_whoosh(seed_val: int, dur: float, gain: float, whistle_hz: float) -> AudioStreamWAV:
+	var rate := 48000
+	var count := int(rate * dur)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in count:
+		var t := float(i) / float(rate)
+		var u := t / dur
+		var fade := clampf(float(count - 1 - i) / 280.0, 0.0, 1.0)
+		var env := pow(sin(PI * u), 1.65)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.10 + 0.18 * env)
+		lp2 = lerpf(lp2, lp, 0.16)
+		var bp := lp - lp2
+		var edge := sin(TAU * lerpf(whistle_hz, whistle_hz * 0.62, u) * t) * 0.12 * env
+		var v := clampf((bp * 1.15 + edge) * 0.72 * gain * fade, -0.88, 0.88)
+		if i >= count - 2:
+			v = 0.0
+		var s := roundi(v * 26000.0)
+		samples.encode_s16(i * 4, s)
+		samples.encode_s16(i * 4 + 2, s)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
+func _synth_knife_spin() -> AudioStreamWAV:
+	var rate := 48000
+	var count := int(rate * 0.18)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9409
+	var lp := 0.0
+	for i in count:
+		var t := float(i) / float(rate)
+		var fade := clampf(float(count - 1 - i) / 240.0, 0.0, 1.0)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.22)
+		var click := exp(-t * 140.0) * (sin(TAU * 3650.0 * t) * 0.35 + (n - lp) * 0.28)
+		var whirr := exp(-pow((t - 0.075) / 0.042, 2.0)) * (lp * 0.35 + sin(TAU * 2200.0 * t) * 0.10)
+		var v := clampf((click + whirr) * 0.60 * fade, -0.85, 0.85)
+		if i >= count - 2:
+			v = 0.0
+		var s := roundi(v * 23000.0)
+		samples.encode_s16(i * 4, s)
+		samples.encode_s16(i * 4 + 2, s)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
+func _synth_knife_wall() -> AudioStreamWAV:
+	var rate := 48000
+	var count := int(rate * 0.20)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9511
+	for i in count:
+		var t := float(i) / float(rate)
+		var fade := clampf(float(count - 1 - i) / 240.0, 0.0, 1.0)
+		var env := exp(-t * 28.0) * minf(t / 0.001, 1.0)
+		var ring := (sin(TAU * 3420.0 * t) * 0.38 + sin(TAU * 5180.0 * t) * 0.26 + sin(TAU * 7610.0 * t) * 0.14) * env
+		var scrape := rng.randf_range(-1.0, 1.0) * 0.42 * exp(-t * 65.0)
+		var v := clampf((ring + scrape) * 0.72 * fade, -0.88, 0.88)
+		if i >= count - 2:
+			v = 0.0
+		var s := roundi(v * 27000.0)
+		samples.encode_s16(i * 4, s)
+		samples.encode_s16(i * 4 + 2, s)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
+func _synth_knife_flesh(is_backstab: bool) -> AudioStreamWAV:
+	var rate := 48000
+	var dur := 0.28 if is_backstab else 0.22
+	var count := int(rate * dur)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9623 if is_backstab else 9613
+	var lp := 0.0
+	for i in count:
+		var t := float(i) / float(rate)
+		var fade := clampf(float(count - 1 - i) / 260.0, 0.0, 1.0)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.16)
+		var thud_f := 95.0 if is_backstab else 135.0
+		var thud := sin(TAU * lerpf(thud_f, 42.0, minf(t * 14.0, 1.0)) * t) * exp(-t * 24.0) * (0.72 if is_backstab else 0.46)
+		var rip := (n - lp) * exp(-t * (18.0 if is_backstab else 26.0)) * (0.62 if is_backstab else 0.48)
+		var v := clampf((thud + rip) * 0.82 * fade, -0.90, 0.90)
+		if i >= count - 2:
+			v = 0.0
+		var s := roundi(v * 29000.0)
+		samples.encode_s16(i * 4, s)
+		samples.encode_s16(i * 4 + 2, s)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
 func _print_engine_licenses() -> void:
 	print(Engine.get_license_text())
 	var licenses := Engine.get_license_info()
@@ -3228,6 +3469,8 @@ func _exit_tree() -> void:
 	_local_motion.stop()
 	_utility_audio.stop()
 	for voice in _awp_audio:
+		voice.stop()
+	for voice in _knife_audio:
 		voice.stop()
 	# stop() marks playbacks for deletion by the next mix. During tree teardown
 	# there is no next game frame; observe one completed mix on the Master bus.

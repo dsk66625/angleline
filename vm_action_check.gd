@@ -40,7 +40,7 @@ func _equip(weapon: int) -> void:
 	actor.weapon = weapon
 	actor.reloading = 0.0
 	_tick()
-	_tick(VmRig.DEPLOY)
+	_tick(rig.deploy_duration(weapon))
 
 
 func _reload_phase(u: float) -> void:
@@ -150,13 +150,29 @@ func _check_slash() -> void:
 	_equip(TrialFighter.KNIFE)
 	var knife := rig.weapons[TrialFighter.KNIFE]
 	var blade: Node3D = knife.get_node("Knife")
+	var support_rig: Dictionary = knife.get_meta("handsupport_rig")
+	_expect(int(support_rig["side"]) == VmHands.LEFT, "Karambit left guard hand must be built with VmHands.LEFT")
+	# Check CS2 Karambit deploy spin reaches idle cleanly without stale spin.
+	actor.weapon = TrialFighter.PISTOL
+	_tick()
+	actor.weapon = TrialFighter.KNIFE
+	_tick()
+	var mid_spin := 0.0
+	for _df in ceili(VmRig.KNIFE_DEPLOY / DT) + 2:
+		_tick()
+		mid_spin = maxf(mid_spin, blade.quaternion.angle_to(Quaternion.IDENTITY))
+	_expect(mid_spin > 1.0, "Karambit deploy did not spin around the finger ring")
+	_expect(blade.basis.is_equal_approx(Basis.IDENTITY), "Karambit deploy left stale blade spin")
+
 	var thumb: Node3D = knife.get_node("HandFire/ThumbMCP/ThumbPIP")
 	var closed_thumb := thumb.rotation.x
 	var previous := knife.quaternion
 	var largest := 0.0
 	var reach := 0.0
 	var start := knife.position
+	# LMB Slash 1 (forehand diagonal) & Slash 2 (alternating backhand).
 	rig.notify_attack(TrialFighter.KNIFE)
+	_expect(rig._knife_atk_kind == VmRig.KnifeAttack.SLASH_FOREHAND, "First LMB must play forehand slash")
 	for frame in ceili(VmRig.SWING / DT) + 2:
 		if frame == 2:
 			rig.inspect()
@@ -167,6 +183,37 @@ func _check_slash() -> void:
 		if frame == 2:
 			_expect(rig._state == "idle", "Inspect interrupted an active slash")
 	_expect(largest < deg_to_rad(10.0) and reach > 0.15, "Slash had a single-frame rotation jump or no reach")
+	rig.notify_attack(TrialFighter.KNIFE)
+	_expect(rig._knife_atk_kind == VmRig.KnifeAttack.SLASH_BACKHAND, "Rapid second LMB did not alternate to backhand slash")
+	for _f in ceili(VmRig.SWING / DT) + 2:
+		_tick()
+	# RMB Front Heavy Stab & Backstab Ready Stance + Backstab Execution!
+	rig.set_knife_backstab_ready(true)
+	for _f in 40:
+		_tick()
+	_expect(rig._knife_backstab_blend > 0.85, "Backstab-ready stance did not raise Karambit")
+	rig.notify_attack(TrialFighter.KNIFE, true, true)
+	_expect(rig._knife_atk_kind == VmRig.KnifeAttack.STAB_BACK, "RMB backstab did not trigger STAB_BACK")
+	for _f in ceili(VmRig.STAB_SWING / DT) + 2:
+		_tick()
+	rig.set_knife_backstab_ready(false)
+	rig.notify_attack(TrialFighter.KNIFE, true, false)
+	_expect(rig._knife_atk_kind == VmRig.KnifeAttack.STAB_FRONT, "RMB front stab did not trigger STAB_FRONT")
+	for _f in ceili(VmRig.STAB_SWING / DT) + 2:
+		_tick()
+	# F Inspect + Hold-F Endless Finger-Ring Spin + F-R FR-Spin Flick!
+	rig.inspect()
+	rig.set_inspect_held(true)
+	for _f in 180:
+		_tick()
+	_expect(rig._inspect_looping and absf(thumb.rotation.x - closed_thumb) > 0.5,
+		"Holding F did not enter continuous CS2 Karambit finger-ring spin")
+	rig.set_inspect_held(false)
+	_expect(rig.knife_fr_flick(), "R during Karambit inspect did not trigger classic F-R reverse flick")
+	for _f in ceili(VmRig.FR_FLICK_DUR / DT) + 4:
+		_tick()
+	_expect(blade.basis.is_equal_approx(Basis.IDENTITY), "F-R flick left stale blade spin")
+	# Re-inspect and test smooth attack interrupt (no wrist snap!).
 	rig.inspect()
 	for frame in 100:
 		_tick()
@@ -176,11 +223,11 @@ func _check_slash() -> void:
 	_tick()
 	_expect(rig._state == "idle" and knife.position.distance_to(inspected) < 0.025,
 		"Interrupting inspect snapped the wrist or delayed the attack")
-	for frame in ceili(VmRig.SWING / DT):
+	for frame in ceili(VmRig.SWING / DT) + 2:
 		_tick()
 	_expect(blade.basis.is_equal_approx(Basis.IDENTITY), "Slash left a stale inspect spin")
 	_expect(is_equal_approx(thumb.rotation.x, closed_thumb), "Knife inspection left the thumb open")
-	print("VM_SLASH max_deg_per_tick=", snappedf(rad_to_deg(largest), 0.001))
+	print("VM_SLASH max_deg_per_tick=", snappedf(rad_to_deg(largest), 0.001), " karambit_cs2=deploy+dual_slash+stab+backstab+hold_F+FR")
 
 
 func _check_pistol_inspect() -> void:

@@ -10,6 +10,7 @@ extends RefCounted
 
 const MATTE := "matte"
 const METAL := "metal"
+const BLADE_METAL := "blade_metal"
 const CLOTH := "cloth"
 
 
@@ -30,13 +31,23 @@ static func mats() -> Dictionary:
 	metal.roughness = 0.50
 	metal.metallic = 0.25
 	metal.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var blade_metal := StandardMaterial3D.new()
+	blade_metal.vertex_color_use_as_albedo = true
+	blade_metal.albedo_color = Color.WHITE
+	blade_metal.roughness = 0.22
+	blade_metal.metallic = 0.82
+	blade_metal.metallic_specular = 0.92
+	blade_metal.clearcoat_enabled = true
+	blade_metal.clearcoat = 0.35
+	blade_metal.clearcoat_roughness = 0.18
+	blade_metal.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var flash := StandardMaterial3D.new()
 	flash.albedo_color = Color("#ffd9a0")
 	flash.emission_enabled = true
 	flash.emission = Color("#ffb45e")
 	flash.emission_energy_multiplier = 3.0
 	flash.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	return {MATTE: matte, METAL: metal, CLOTH: cloth, "flash": flash}
+	return {MATTE: matte, METAL: metal, BLADE_METAL: blade_metal, CLOTH: cloth, "flash": flash}
 
 
 static func _add(parts: Dictionary, key: String, mesh: Mesh, pos: Vector3, rot: Vector3, col: Color) -> void:
@@ -129,12 +140,12 @@ static func sph(parts: Dictionary, key: String, col: Color, radius: float, pos: 
 	_add(parts, key, mesh, pos, Vector3.ZERO, col)
 
 
-static func torus(parts: Dictionary, key: String, col: Color, radius: float, tube: float, pos: Vector3, rot := Vector3.ZERO) -> void:
+static func torus(parts: Dictionary, key: String, col: Color, radius: float, tube: float, pos: Vector3, rot := Vector3.ZERO, rings := 12, ring_segments := 8) -> void:
 	var mesh := TorusMesh.new()
 	mesh.inner_radius = radius - tube
 	mesh.outer_radius = radius + tube
-	mesh.rings = 12
-	mesh.ring_segments = 8
+	mesh.rings = rings
+	mesh.ring_segments = ring_segments
 	_add(parts, key, mesh, pos, rot, col)
 
 

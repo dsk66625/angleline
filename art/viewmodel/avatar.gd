@@ -205,13 +205,13 @@ func _build_weapons() -> void:
 	_pad(rifle, ARMOUR, Vector3(0.047, 0.089, 0.075), Vector3(0, -0.111, -0.123), Vector3(0.48, 0, 0))
 	_weapons.append(_mesh(_aim, "Rifle", rifle))
 	var knife := {}
-	_pad(knife, RUBBER, Vector3(0.037, 0.046, 0.139), Vector3(0, 0, -0.01), Vector3(0.23, 0, 0))
-	VmGeo.torus(knife, VmGeo.MATTE, EDGE, 0.026, 0.007, Vector3(0, -0.010, 0.069), Vector3(0, 0, PI * 0.5))
-	# Reverse-curved blade, modelled in the XY plane then turned broadside.
-	VmGeo.extrude_z(knife, VmGeo.MATTE, Color("#72878b"), PackedVector2Array([
-		Vector2(0, -0.015), Vector2(0.07, -0.031), Vector2(0.118, -0.061),
-		Vector2(0.146, -0.106), Vector2(0.143, -0.055), Vector2(0.117, -0.015),
-		Vector2(0.068, 0.018), Vector2(0, 0.025)]), 0.013, Vector3(0, 0.016, -0.066), Vector3(0, PI * 0.5, 0))
+	_pad(knife, RUBBER, Vector3(0.036, 0.044, 0.140), Vector3(0, 0, -0.01), Vector3(0.23, 0, 0))
+	VmGeo.torus(knife, VmGeo.MATTE, EDGE, 0.027, 0.007, Vector3(0, -0.010, 0.072), Vector3(0, 0, PI * 0.5), 16, 10)
+	# Sweeping reverse-curved CS2 Karambit talon blade, broadside profile.
+	VmGeo.extrude_z(knife, VmGeo.MATTE, Color("#98b0b8"), PackedVector2Array([
+		Vector2(0.0, -0.016), Vector2(0.048, -0.026), Vector2(0.095, -0.048),
+		Vector2(0.132, -0.082), Vector2(0.158, -0.128), Vector2(0.156, -0.074),
+		Vector2(0.130, -0.028), Vector2(0.082, 0.010), Vector2(0.0, 0.024)]), 0.012, Vector3(0, 0.016, -0.068), Vector3(0, PI * 0.5, 0))
 	_weapons.append(_mesh(_aim, "Knife", knife))
 	var awp := {}
 	_pad(awp, Color("#465a3c"), Vector3(0.056, 0.072, 0.460), Vector3(0, 0.064, -0.080))

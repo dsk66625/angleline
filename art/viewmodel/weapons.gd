@@ -15,8 +15,13 @@ const STEEL := Color("#4a555e")
 const STEEL_DARK := Color("#333c44")
 const PARKER := Color("#363e45")
 const POLYMER := Color("#22282b")
-const BLADE := Color("#394850")
-const BLADE_EDGE := Color("#87999e")
+const BLADE := Color("#4c5d68")
+const BLADE_FULLER := Color("#36454f")
+const BLADE_BEVEL := Color("#a8bcc6")
+const BLADE_EDGE := Color("#ddebf2")
+const BLADE_SWEDGE := Color("#7d939e")
+const HANDLE_G10 := Color("#1e2327")
+const HANDLE_LINER := Color("#748690")
 const SUPPORT_JOINTS := {"index": 2, "middle": 2, "ring": 2, "pinky": 2, "thumb": 2}
 
 
@@ -263,108 +268,107 @@ static func _attach_spare(support: Dictionary, seated: Node3D) -> void:
 static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	var root := Node3D.new()
 	root.name = "KnifeKarambit"
-	# CS2 reverse grip, solved with the same cylinder wrap as the guns: the fist
-	# closes around the slim handle, palm / thumb side faces the camera, the
-	# index loops the pommel ring, and the blade hook leaves the fist below the
-	# pinky in the screen plane so its broad face always reads.
-	# Confirmed default hold (idle-video-2.png, Hotspawn karambit video 6.0s):
-	# handle across the palm pointing RIGHT, ring at the left/index end, claw
-	# on the OUTER right side of the fist, concave edge down-left, tip
-	# forward-right-down.
-	var fwd := Vector3(0.82, -0.30, -0.55).normalized()
+	# CS2 Karambit reverse (icepick) grip:
+	# Handle sweeps gently right-forward-down through the closed fist; index finger
+	# hooks the beveled steel pommel ring; sculpted G-10 curved handle with 3 finger
+	# choils exits the pinky side into the broad gleaming tiger-claw crescent blade
+	# whose concave hollow-grind edge faces up-left and gleams toward the camera.
+	var fwd := Vector3(0.84, -0.26, -0.48).normalized()
 	var side := fwd.cross(Vector3.UP).normalized()
-	var solved := VmHands.wrap_pose(Vector3.ZERO, -fwd, -(Vector3.UP + side), -side, 0.0115, 0.15)
+	var solved := VmHands.wrap_pose(Vector3.ZERO, -fwd, -(Vector3.UP * 0.92 + side * 0.86), -side, 0.0125, 0.16)
 	var kpose: Dictionary = solved["pose"].duplicate()
-	kpose["index"] = Vector2(kpose["index"].x, kpose["index"].y + 0.10)
-	kpose["thumb"] = Vector2(-0.24, 1.65)
+	kpose["index"] = Vector2(kpose["index"].x, kpose["index"].y + 0.12)
+	kpose["thumb"] = Vector2(-0.22, 1.62)
 	if hands:
-		# Opposition rotates the thumb across the grip and then folds the tip
-		# onto the fingers. Keep the first joint live for the inspect release.
 		var thumb_basis := Basis(Vector3.BACK, 1.44) * Basis(Vector3.UP, 0.10)
 		var thumb_mount := Transform3D(thumb_basis, Vector3(0.031, -0.002, -0.023))
 		var dip: Dictionary = solved["dip"].duplicate()
 		dip["thumb"] = 0.48
 		var rig := VmHands.build(mats, VmHands.RIGHT, kpose, {"middle": 2, "ring": 2, "pinky": 2, "thumb": 2},
-			true, dip, 1.10, 0.34, false, thumb_mount)
+			true, dip, 1.06, 0.36, false, thumb_mount)
 		VmHands.place(rig, solved)
 		VmHands.curl_all(rig, kpose)
 		rig["root"].name = "HandFire"
 		rig["rest_pose"] = kpose
 		root.add_child(rig["root"])
 		root.set_meta("handfire_rig", rig)
-		# Left guard hand matching idle-video-2.png: enters from bottom-left at an
-		# upward diagonal with gently arched fingers and thumb tucked forward-right.
-		var lfinger := Vector3(0.68, 0.24, -0.69).normalized()
+		# True LEFT tactical guard hand (VmHands.LEFT — thumb properly on the inner-right side!):
+		# enters smoothly from bottom-left with naturally staggered martial-arts guard fingers.
+		var lfinger := Vector3(0.64, 0.18, -0.75).normalized()
 		var lz := -lfinger
-		var lback := Vector3(-0.28, 0.88, 0.39).normalized()
+		var lback := Vector3(-0.34, 0.86, 0.38).normalized()
 		var ly := (lback - lz * lback.dot(lz)).normalized()
 		var lx := ly.cross(lz).normalized()
 		var lsolved := {
 			"basis": Basis(lx, ly, lz),
-			"origin": Vector3(-0.255, -0.022, -0.062),
+			"origin": Vector3(-0.265, -0.034, -0.028),
 			"pose": {
-				"index": Vector2(0.22, 0.26),
+				"index": Vector2(0.20, 0.24),
 				"middle": Vector2(0.28, 0.34),
-				"ring": Vector2(0.36, 0.44),
-				"pinky": Vector2(0.46, 0.54),
-				"thumb": Vector2(0.18, 0.20),
+				"ring": Vector2(0.38, 0.46),
+				"pinky": Vector2(0.48, 0.56),
+				"thumb": Vector2(0.20, 0.24),
 			},
-			"dip": {"index": 0.22, "middle": 0.26, "ring": 0.32, "pinky": 0.38, "thumb": 0.16},
+			"dip": {"index": 0.22, "middle": 0.28, "ring": 0.34, "pinky": 0.40, "thumb": 0.18},
 		}
 		var lthumb_mount := Transform3D(
-			Basis(Vector3.UP, -0.22) * Basis(Vector3.RIGHT, 0.08),
-			Vector3(0.032, -0.007, -0.026)
+			Basis(Vector3.UP, 0.28) * Basis(Vector3.RIGHT, 0.10) * Basis(Vector3.BACK, -0.18),
+			Vector3(-0.030, -0.006, -0.026)
 		)
-		var lrig := VmHands.build(mats, VmHands.RIGHT, lsolved["pose"], {}, false,
+		var lrig := VmHands.build(mats, VmHands.LEFT, lsolved["pose"], {}, false,
 			lsolved["dip"], 1.04, 0.36, false, lthumb_mount)
 		VmHands.place(lrig, lsolved)
 		lrig["root"].name = "HandSupport"
 		lrig["rest_pose"] = lsolved["pose"]
 		root.add_child(lrig["root"])
 		root.set_meta("handsupport_rig", lrig)
-	# Ring loops the index proximal phalanx; the handle runs through the fist
-	# and shows only a stub below the pinky, joined to the ring by a pommel neck.
+
+	# Pommel finger ring loops the index proximal phalanx (pivot for all CS2 Karambit spins!).
 	var mcp: Vector3 = solved["origin"] + solved["basis"] * Vector3(0.026, 0.002, VmHands.KNUCKLE_Z)
 	var prox: Vector3 = solved["basis"] * (Basis.from_euler(Vector3(-kpose["index"].x, 0, 0)) * Vector3(0, 0, -1))
 	var finger_axis := prox.normalized()
-	# Cant the rim around the handle, leaving the spin pivot on the index.
-	var ring_axis := finger_axis.rotated(fwd, deg_to_rad(-13.0))
-	var rim_side := (-fwd + Vector3.DOWN * 0.8).slide(finger_axis).normalized()
-	# The index passes through one side of the opening, leaving a crescent of
-	# daylight. Join the handle to the adjacent rim without crossing the hole.
-	var ring_center := mcp + finger_axis * 0.020 + rim_side * 0.0030
-	var ring_radius := 0.0145
-	var knife := {}
+	var ring_axis := finger_axis.rotated(fwd, deg_to_rad(-11.0))
+	var rim_side := (-fwd + Vector3.DOWN * 0.72).slide(finger_axis).normalized()
+	var ring_center := mcp + finger_axis * 0.020 + rim_side * 0.0032
+	var ring_radius := 0.0155
+
+	# Local Karambit plane: +X along handle->blade, +Y toward concave/inner finger-choil & cutting edge, +Z blade normal.
 	var ycol := (Vector3.UP - fwd * fwd.dot(Vector3.UP)).normalized()
-	var hb := Basis(ycol.cross(fwd), ycol, fwd)
-	VmGeo.loft(knife, VmGeo.MATTE, POLYMER, [
-		Vector4(-0.023, 0.000, 0.004, 0.005), Vector4(-0.014, 0.000, 0.008, 0.009),
-		Vector4(0.005, 0.001, 0.009, 0.011), Vector4(0.034, 0.001, 0.010, 0.012),
-		Vector4(0.066, 0.000, 0.009, 0.010), Vector4(0.106, 0.001, 0.008, 0.012),
-		Vector4(0.140, 0.002, 0.008, 0.011)], Vector3.ZERO, hb.get_euler(), 12, 0.77)
-	var top := -fwd * 0.018
-	var rim := ring_center + (top - ring_center).slide(ring_axis).normalized() * ring_radius
-	var neck := rim - top
+	var zcol := fwd.cross(ycol).normalized()
+	var kbasis := Basis(fwd, ycol, zcol)
+	var knife := {}
+
+	# 1. Ergonomic CS2 curved handle: full-tang steel liner + sculpted 3-groove G-10 polymer scales + Torx pins!
+	var handle_geo := {}
+	_karambit_handle_faces(handle_geo)
+	VmHands._bake_parts(knife, handle_geo, Transform3D(kbasis, Vector3.ZERO))
+
+	# 2. Tapered full-tang steel neck joining the upper handle cleanly into the pommel finger ring.
+	var neck_start := -fwd * 0.016 - ycol * 0.002
+	var neck_rim := ring_center + (neck_start - ring_center).slide(ring_axis).normalized() * (ring_radius - 0.001)
+	var neck := neck_rim - neck_start
 	var sb := Basis(Quaternion(Vector3.BACK, neck.normalized()))
-	VmGeo.loft(knife, VmGeo.MATTE, POLYMER, [
-		Vector4(0.0, 0.0, 0.0068, 0.0065), Vector4(neck.length() * 0.65, 0.0, 0.0048, 0.0055),
-		Vector4(neck.length(), 0.0, 0.0036, 0.0040)], top, sb.get_euler(), 10)
+	VmGeo.loft(knife, VmGeo.BLADE_METAL, HANDLE_LINER, [
+		Vector4(0.0, 0.0, 0.0072, 0.0064),
+		Vector4(neck.length() * 0.55, 0.0, 0.0056, 0.0054),
+		Vector4(neck.length(), 0.0, 0.0044, 0.0044)], neck_start, sb.get_euler(), 12)
+
+	# 3. High-res beveled steel pommel finger ring + subtle inner chamfer band.
 	var ry := ring_axis
 	var rx := ry.cross(Vector3(0, 0, 1))
 	if rx.length() < 0.1:
 		rx = ry.cross(Vector3(1, 0, 0))
 	rx = rx.normalized()
 	var rb := Basis(rx, ry, rx.cross(ry))
-	VmGeo.torus(knife, VmGeo.METAL, STEEL, ring_radius, 0.0028, ring_center, rb.get_euler())
-	# Claw as a crescent off the front-top of the handle: root steep, leveling
-	# to a forward-up tip, concave edge down-left toward the ring (matches
-	# idle-video-2.png: blade on the outer right of the fist).
-	# Claw drawn in the screen plane off the handle's right end: a shallow
-	# crescent up-right with the concave edge down toward the fist, so it reads
-	# exactly like idle-video-2.png instead of vanishing behind the hand.
+	VmGeo.torus(knife, VmGeo.BLADE_METAL, BLADE_BEVEL, ring_radius, 0.0033, ring_center, rb.get_euler(), 24, 14)
+	VmGeo.torus(knife, VmGeo.BLADE_METAL, BLADE_FULLER, ring_radius + 0.0022, 0.0011, ring_center, rb.get_euler(), 24, 10)
+
+	# 4. Iconic CS2 sweeping tiger-claw crescent blade emerging cleanly from the curved handle heel!
 	var blade := {}
 	_blade_faces(blade)
-	VmHands._bake_parts(knife, blade, Transform3D(Basis.IDENTITY, fwd * 0.14 + ycol * 0.004))
+	# Bolster meets the handle end at x = 0.126, y = -0.004 in kbasis space.
+	VmHands._bake_parts(knife, blade, Transform3D(kbasis, fwd * 0.124 - ycol * 0.004))
+
 	var knife_node := VmGeo.pivot_node(knife, mats, ring_center, "Knife")
 	knife_node.set_meta("spin_axis", finger_axis)
 	root.add_child(knife_node)
@@ -372,24 +376,67 @@ static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	return root
 
 
-## Three rails on each face let the dark spine and the brighter cutting bevel
-## follow the same crescent. Section ends and both long edges are closed.
-static func _blade_faces(parts: Dictionary) -> void:
-	# (x, upper Y, lower Y, thickness at ridge)
-	var sections: Array[Vector4] = [
-		Vector4(0.000, 0.005, -0.013, 0.0038), Vector4(0.014, 0.008, -0.016, 0.0038),
-		Vector4(0.029, 0.009, -0.015, 0.0036), Vector4(0.044, 0.011, -0.010, 0.0034),
-		Vector4(0.058, 0.014, -0.003, 0.0029), Vector4(0.069, 0.019, 0.006, 0.0022),
-		Vector4(0.077, 0.026, 0.016, 0.0013), Vector4(0.081, 0.032, 0.030, 0.00045)]
+## Sculpted CS2 Karambit ergonomic curved handle:
+## Full-tang brushed steel liner + 3 finger grooves (choils) + contoured G-10 polymer scales
+## with subtle grip ribbing, recessed steel Torx screws, and spine jimping notches.
+static func _karambit_handle_faces(parts: Dictionary) -> void:
+	# Stations along handle X (-0.022 pommel neck -> 0.128 blade bolster):
+	# Subtle continuous CS2 C-curve arch (convex palm-spine dips smoothly in the middle,
+	# concave finger-groove side carries 3 sculpted choils flowing straight into the talon).
+	var h_sec: Array[Vector4] = [
+		Vector4(-0.022,  0.0065, -0.0065, 0.0048),
+		Vector4(-0.006,  0.0110, -0.0102, 0.0072),
+		Vector4( 0.010,  0.0068, -0.0145, 0.0080), # Groove 1 dip
+		Vector4( 0.026,  0.0118, -0.0180, 0.0084), # Ridge 1
+		Vector4( 0.044,  0.0068, -0.0205, 0.0086), # Groove 2 dip (C-arch belly)
+		Vector4( 0.062,  0.0112, -0.0212, 0.0086), # Ridge 2
+		Vector4( 0.080,  0.0055, -0.0205, 0.0084), # Groove 3 dip
+		Vector4( 0.098,  0.0105, -0.0188, 0.0082), # Front finger guard lip
+		Vector4( 0.114,  0.0088, -0.0162, 0.0074), # Steel bolster transition
+		Vector4( 0.128,  0.0072, -0.0135, 0.0062), # Heel junction into blade
+	]
+	# Inner exposed brushed-steel full-tang spine liner (slightly taller along spine & grooves, thinner in Z).
+	_extrude_contoured_strip(parts, VmGeo.BLADE_METAL, HANDLE_LINER, BLADE_FULLER, h_sec, 0.0012, 0.62)
+	# Sculpted dark matte G-10 polymer grip scales wrapped over the tang (leaving steel liner glinting along edges!).
+	var scale_sec: Array[Vector4] = []
+	for i in range(1, h_sec.size() - 1):
+		var s := h_sec[i]
+		scale_sec.append(Vector4(s.x, s.y - 0.0018, s.z + 0.0018, s.w + 0.0014))
+	_extrude_contoured_strip(parts, VmGeo.MATTE, HANDLE_G10, Color("#15191c"), scale_sec, 0.0, 1.0)
+	# Subtle textured grip ridges & recessed steel Torx screws following the C-curve arch!
+	for side: float in [-1.0, 1.0]:
+		for screw: Vector2 in [Vector2(0.016, -0.0038), Vector2(0.056, -0.0055), Vector2(0.094, -0.0044)]:
+			VmGeo.cyl(parts, VmGeo.BLADE_METAL, BLADE_BEVEL, 0.0029, 0.0016,
+				Vector3(screw.x, screw.y, side * 0.0094), Vector3(PI * 0.5, 0.0, 0.0), 10)
+			VmGeo.cyl(parts, VmGeo.MATTE, Color("#121518"), 0.0013, 0.0019,
+				Vector3(screw.x, screw.y, side * 0.0096), Vector3(PI * 0.5, 0.0, 0.0), 6)
+		for gx: float in [0.028, 0.036, 0.044, 0.066, 0.074, 0.082]:
+			VmGeo.box(parts, VmGeo.MATTE, Color("#293035"), Vector3(0.0032, 0.011, 0.0012),
+				Vector3(gx, -0.0052, side * 0.0096), Vector3(0.0, 0.0, -0.18))
+	# Steel bolster collar & spine thumb-jimping serrations right before the blade.
+	for jx: float in [0.106, 0.111, 0.116, 0.121]:
+		VmGeo.box(parts, VmGeo.BLADE_METAL, BLADE_BEVEL, Vector3(0.0026, 0.0022, 0.0068),
+			Vector3(jx, -0.0164, 0.0))
+
+
+## Build a closed 6-rail contoured bar (used for the Karambit steel tang & G-10 grip scales).
+static func _extrude_contoured_strip(parts: Dictionary, mat_key: String, col_face: Color, col_edge: Color, sections: Array[Vector4], expand_y: float, z_scale: float) -> void:
 	var rails: Array[PackedVector3Array] = []
 	for s in sections:
-		var ridge := lerpf(s.z, s.y, 0.38)
-		rails.append(PackedVector3Array([Vector3(s.x, s.y, -s.w * 0.56), Vector3(s.x, ridge, -s.w),
-			Vector3(s.x, s.z, -s.w * 0.08), Vector3(s.x, s.z, s.w * 0.08),
-			Vector3(s.x, ridge, s.w), Vector3(s.x, s.y, s.w * 0.56)]))
-	# Cross section travels from the back face to the edge, then back up the front.
-	for side in 6:
-		var next := (side + 1) % 6
+		var y_top := s.y + expand_y
+		var y_bot := s.z - expand_y
+		var z_full := s.w * z_scale
+		var z_cham := z_full * 0.62
+		var y_mid_t := lerpf(y_bot, y_top, 0.80)
+		var y_mid_b := lerpf(y_bot, y_top, 0.20)
+		rails.append(PackedVector3Array([
+			Vector3(s.x, y_top, -z_cham), Vector3(s.x, y_mid_t, -z_full),
+			Vector3(s.x, y_mid_b, -z_full), Vector3(s.x, y_bot, -z_cham),
+			Vector3(s.x, y_bot,  z_cham), Vector3(s.x, y_mid_b,  z_full),
+			Vector3(s.x, y_mid_t,  z_full), Vector3(s.x, y_top,  z_cham)]))
+	var n := 8
+	for side in n:
+		var next := (side + 1) % n
 		var strip := SurfaceTool.new()
 		strip.begin(Mesh.PRIMITIVE_TRIANGLES)
 		for i in sections.size() - 1:
@@ -399,14 +446,86 @@ static func _blade_faces(parts: Dictionary) -> void:
 			var d := rails[i + 1][side]
 			_blade_triangle(strip, a, c, b)
 			_blade_triangle(strip, a, d, c)
-		var col := BLADE_EDGE if side in [1, 2, 3] else BLADE
-		VmGeo._add(parts, VmGeo.METAL, strip.commit(), Vector3.ZERO, Vector3.ZERO, col)
+		var col := col_face if side in [1, 5] else col_edge
+		VmGeo._add(parts, mat_key, strip.commit(), Vector3.ZERO, Vector3.ZERO, col)
 	var caps := SurfaceTool.new()
 	caps.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for j in range(1, 5):
+	for j in range(1, n - 1):
 		_blade_triangle(caps, rails[0][0], rails[0][j], rails[0][j + 1])
 		_blade_triangle(caps, rails[-1][0], rails[-1][j + 1], rails[-1][j])
-	VmGeo._add(parts, VmGeo.METAL, caps.commit(), Vector3.ZERO, Vector3.ZERO, BLADE)
+	VmGeo._add(parts, mat_key, caps.commit(), Vector3.ZERO, Vector3.ZERO, col_edge)
+
+
+## High-definition 16-station CS2 Karambit tiger-claw crescent blade:
+## Sweeps cleanly outward-upward with broad heel, distinct hollow-grind bevel ridge,
+## acid-toned flat/fuller, upper swedge chamfer, and razor-sharp curved needle tip.
+static func _blade_faces(parts: Dictionary) -> void:
+	# Each station: Vector4(x, upper_concave_edge_Y, lower_convex_spine_Y, half_thickness_at_ridge)
+	# Authentic CS2 stout sweeping tiger-claw crescent: broad heel, full-bodied curve,
+	# and a solid menacing talon tip (never hair-thin!).
+	var sections: Array[Vector4] = [
+		Vector4(0.000,  0.0092, -0.0148, 0.0044),
+		Vector4(0.012,  0.0114, -0.0185, 0.0044), # Sharpening choil heel swell
+		Vector4(0.026,  0.0120, -0.0196, 0.0043),
+		Vector4(0.041,  0.0135, -0.0182, 0.0041),
+		Vector4(0.056,  0.0165, -0.0148, 0.0038),
+		Vector4(0.070,  0.0212, -0.0095, 0.0034),
+		Vector4(0.083,  0.0278, -0.0022, 0.0029),
+		Vector4(0.095,  0.0362,  0.0072, 0.0024),
+		Vector4(0.105,  0.0462,  0.0188, 0.0019),
+		Vector4(0.112,  0.0570,  0.0322, 0.0015),
+		Vector4(0.116,  0.0672,  0.0468, 0.0011),
+		Vector4(0.118,  0.0756,  0.0612, 0.00080),
+		Vector4(0.1175, 0.0812,  0.0730, 0.00048),
+		Vector4(0.1155, 0.0844,  0.0836, 0.00018), # Crisp solid curved CS2 talon point
+	]
+	# 8-rail faceted hollow-grind profile:
+	# 0: -Z spine top -> 1: -Z flat/ridge -> 2: -Z hollow bevel -> 3: razor edge (-0.05w)
+	# -> 4: razor edge (+0.05w) -> 5: +Z hollow bevel -> 6: +Z flat/ridge -> 7: +Z spine top
+	var rails: Array[PackedVector3Array] = []
+	for s in sections:
+		var spine := s.z
+		var edge := s.y
+		var swedge := lerpf(spine, edge, 0.16)
+		var grind_ridge := lerpf(spine, edge, 0.56)
+		var micro_bevel := lerpf(spine, edge, 0.90)
+		rails.append(PackedVector3Array([
+			Vector3(s.x, spine,       -s.w * 0.52),
+			Vector3(s.x, swedge,      -s.w * 0.92),
+			Vector3(s.x, grind_ridge, -s.w * 1.00),
+			Vector3(s.x, micro_bevel, -s.w * 0.24),
+			Vector3(s.x, edge,         0.0),
+			Vector3(s.x, micro_bevel,  s.w * 0.24),
+			Vector3(s.x, grind_ridge,  s.w * 1.00),
+			Vector3(s.x, swedge,       s.w * 0.92),
+			Vector3(s.x, spine,        s.w * 0.52),
+		]))
+	var rail_count := 9
+	# Side colors craft unmistakable CS2 brushed-steel hollow-grind contrast:
+	# [0] -Z swedge, [1] -Z dark flat, [2] -Z gleaming hollow grind, [3] -Z razor micro-edge,
+	# [4] +Z razor micro-edge, [5] +Z gleaming hollow grind, [6] +Z dark flat, [7] +Z swedge, [8] spine back
+	var side_colors := [
+		BLADE_SWEDGE, BLADE, BLADE_BEVEL, BLADE_EDGE,
+		BLADE_EDGE, BLADE_BEVEL, BLADE, BLADE_SWEDGE, BLADE_FULLER,
+	]
+	for side in rail_count:
+		var next := (side + 1) % rail_count
+		var strip := SurfaceTool.new()
+		strip.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in sections.size() - 1:
+			var a := rails[i][side]
+			var b := rails[i][next]
+			var c := rails[i + 1][next]
+			var d := rails[i + 1][side]
+			_blade_triangle(strip, a, c, b)
+			_blade_triangle(strip, a, d, c)
+		VmGeo._add(parts, VmGeo.BLADE_METAL, strip.commit(), Vector3.ZERO, Vector3.ZERO, side_colors[side])
+	var caps := SurfaceTool.new()
+	caps.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for j in range(1, rail_count - 1):
+		_blade_triangle(caps, rails[0][0], rails[0][j], rails[0][j + 1])
+		_blade_triangle(caps, rails[-1][0], rails[-1][j + 1], rails[-1][j])
+	VmGeo._add(parts, VmGeo.BLADE_METAL, caps.commit(), Vector3.ZERO, Vector3.ZERO, BLADE_FULLER)
 
 
 static func _blade_triangle(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:

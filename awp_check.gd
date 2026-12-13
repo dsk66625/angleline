@@ -370,4 +370,23 @@ func _check_awp_models_and_audio() -> void:
 			digests[h.finish().hex_encode()] = true
 	_expect(digests.size() == 5, "AWP SFX bank must contain 5 distinct audio streams")
 	_expect(game._awp_audio.size() == 4, "Expected 4 dedicated local AWP audio voices")
-	print("AWP_ASSETS vm_parts=4 avatar_3p=ok sfx_48khz_stereo=5")
+	# 48 kHz stereo PCM16 CS2 Karambit SFX bank (8 distinct streams + 3 voices).
+	var knife_keys := ["deploy", "slash_1", "slash_2", "stab", "spin", "hit_wall", "hit_flesh", "hit_backstab"]
+	var k_digests := {}
+	for k in knife_keys:
+		var kwav: AudioStreamWAV = game._knife_sounds.get(k)
+		_expect(kwav != null and kwav.stereo and kwav.format == AudioStreamWAV.FORMAT_16_BITS and kwav.mix_rate == 48000,
+			"Karambit SFX '%s' must be 48 kHz stereo PCM16" % k)
+		if kwav != null:
+			var kpeak := 0
+			for off in range(0, kwav.data.size(), 2):
+				kpeak = maxi(kpeak, absi(kwav.data.decode_s16(off)))
+			_expect(kpeak > 1500 and kpeak < 32500, "Karambit SFX '%s' peak out of range: %d" % [k, kpeak])
+			_expect(kwav.data.decode_u32(kwav.data.size() - 4) == 0, "Karambit SFX '%s' tail must finish at zero" % k)
+			var kh := HashingContext.new()
+			kh.start(HashingContext.HASH_SHA256)
+			kh.update(kwav.data)
+			k_digests[kh.finish().hex_encode()] = true
+	_expect(k_digests.size() == 8, "Karambit SFX bank must contain 8 distinct audio streams")
+	_expect(game._knife_audio.size() == 3, "Expected 3 dedicated local Karambit audio voices")
+	print("AWP_ASSETS vm_parts=4 avatar_3p=ok sfx_48khz_stereo=5 karambit_sfx_48khz_stereo=8")
