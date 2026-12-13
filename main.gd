@@ -66,6 +66,7 @@ var aim := Vector2.ZERO
 var requested_weapon := Fighter.RIFLE
 var _last_weapon := Fighter.PISTOL
 var _pending_primary := -1
+var _applied_default_primary := -1
 var _live_ticks := 0
 var _awp_bolt_timer := 0.0
 var _jump_pressed := false
@@ -115,6 +116,10 @@ var _awp_sounds: Dictionary = {}
 var _awp_audio: Array[AudioStreamPlayer] = []
 var _awp_audio_next := 0
 var _awp_fire_next := 0
+var _m4_sounds: Dictionary = {}
+var _m4_audio: Array[AudioStreamPlayer] = []
+var _m4_audio_next := 0
+var _m4_fire_next := 0
 var _knife_sounds: Dictionary = {}
 var _knife_audio: Array[AudioStreamPlayer] = []
 var _knife_audio_next := 0
@@ -307,7 +312,7 @@ func _can_instant_swap_primary() -> bool:
 
 func _select_weapon_slot(slot: int) -> void:
 	if slot != requested_weapon:
-		if requested_weapon in [Fighter.PISTOL, Fighter.RIFLE, Fighter.KNIFE, Fighter.AWP]:
+		if requested_weapon in [Fighter.PISTOL, Fighter.RIFLE, Fighter.KNIFE, Fighter.AWP, Fighter.M4A1S]:
 			_last_weapon = requested_weapon
 		requested_weapon = slot
 		_awp_bolt_timer = 0.0
@@ -326,13 +331,13 @@ func _quick_switch_last_weapon() -> void:
 
 
 func _select_primary_weapon(slot: int, equip_now: bool) -> void:
-	if slot not in [Fighter.RIFLE, Fighter.AWP]:
+	if not Fighter.is_primary(slot):
 		return
-	var weapon_label := "AWP 狙击步枪" if slot == Fighter.AWP else "AK-47 突击步枪"
+	var weapon_label := "M4A1-S 消音步枪" if slot == Fighter.M4A1S else ("AWP 狙击步枪" if slot == Fighter.AWP else "AK-47 突击步枪")
 	if _can_instant_swap_primary():
 		_pending_primary = -1
 		local_player.primary_weapon = slot
-		if equip_now or local_player.weapon in [Fighter.RIFLE, Fighter.AWP]:
+		if equip_now or Fighter.is_primary(local_player.weapon):
 			_select_weapon_slot(slot)
 		hud.set_primary_weapon_state(local_player.primary_weapon, -1)
 		hud.connection_status("主武器已切换：" + weapon_label)
@@ -344,7 +349,7 @@ func _select_primary_weapon(slot: int, equip_now: bool) -> void:
 
 
 func _apply_pending_primary() -> void:
-	if _pending_primary in [Fighter.RIFLE, Fighter.AWP]:
+	if Fighter.is_primary(_pending_primary):
 		local_player.primary_weapon = _pending_primary
 		_pending_primary = -1
 	hud.set_primary_weapon_state(local_player.primary_weapon, -1)
@@ -387,6 +392,10 @@ func _input(event: InputEvent) -> void:
 						get_viewport().set_input_as_handled()
 					KEY_2:
 						_select_primary_weapon(Fighter.AWP, true)
+						_set_weapon_modal(false)
+						get_viewport().set_input_as_handled()
+					KEY_3:
+						_select_primary_weapon(Fighter.M4A1S, true)
 						_set_weapon_modal(false)
 						get_viewport().set_input_as_handled()
 				return
@@ -437,6 +446,7 @@ func _input(event: InputEvent) -> void:
 					if local_player.has_c4:
 						_select_weapon_slot(Fighter.C4)
 				KEY_7: _select_primary_weapon(Fighter.AWP, true)
+				KEY_8: _select_primary_weapon(Fighter.M4A1S, true)
 				KEY_Q: _quick_switch_last_weapon()
 				KEY_G: _drop_c4_pressed = true
 				KEY_SPACE: _jump_pressed = true
@@ -523,7 +533,7 @@ func _load_options() -> void:
 	options["cap"] = clampi(options["cap"], 0, 2000)
 	options["volume"] = clampi(options["volume"], 0, 100)
 	options["radar"] = clampi(int(options.get("radar", 0)), 0, 2)
-	options["primary"] = clampi(int(options.get("primary", 0)), 0, 1)
+	options["primary"] = clampi(int(options.get("primary", 0)), 0, 2)
 	options["crosshair"] = Reticle.normalize(options["crosshair"])
 
 
@@ -540,8 +550,10 @@ func _save_options(values: Dictionary) -> void:
 func _apply_options() -> void:
 	hud.crosshair.apply_style(options["crosshair"])
 	hud.set_radar_mode(int(options.get("radar", 0)))
-	var default_primary := Fighter.AWP if int(options.get("primary", 0)) == 1 else Fighter.RIFLE
-	if local_player != null:
+	var primary_idx := int(options.get("primary", 0))
+	var default_primary := Fighter.M4A1S if primary_idx == 2 else (Fighter.AWP if primary_idx == 1 else Fighter.RIFLE)
+	if local_player != null and default_primary != _applied_default_primary:
+		_applied_default_primary = default_primary
 		if _can_instant_swap_primary():
 			if local_player.primary_weapon != default_primary:
 				var holding_primary := local_player.weapon == local_player.primary_weapon
@@ -576,6 +588,8 @@ func _apply_options() -> void:
 	_local_motion.volume_db = volume + LOCAL_MOTION_DB
 	_utility_audio.volume_db = volume
 	for voice in _awp_audio:
+		voice.volume_db = volume
+	for voice in _m4_audio:
 		voice.volume_db = volume
 	for voice in _knife_audio:
 		voice.volume_db = volume
@@ -1176,7 +1190,7 @@ func _sync_c4_possession() -> void:
 	var carried := duel.is_bomb_mode() and str(duel.bomb.get("state", "none")) == "carried"
 	var carrier_id := int(duel.bomb.get("carrier_id", 0)) if carried else 0
 	local_player.has_c4 = carried and local_player.peer_id == carrier_id
-	var local_fallback := local_player.primary_weapon if local_player.primary_weapon in [Fighter.RIFLE, Fighter.AWP] else Fighter.RIFLE
+	var local_fallback := local_player.primary_weapon if Fighter.is_primary(local_player.primary_weapon) else Fighter.RIFLE
 	if not local_player.has_c4:
 		if local_player.weapon == Fighter.C4:
 			local_player.weapon = local_fallback
@@ -1191,7 +1205,7 @@ func _sync_c4_possession() -> void:
 		if is_instance_valid(f):
 			f.has_c4 = carried and pid == carrier_id
 			if not f.has_c4 and f.weapon == Fighter.C4:
-				f.weapon = f.primary_weapon if f.primary_weapon in [Fighter.RIFLE, Fighter.AWP] else Fighter.RIFLE
+				f.weapon = f.primary_weapon if Fighter.is_primary(f.primary_weapon) else Fighter.RIFLE
 
 
 func _load_world(next: TrialWorld) -> void:
@@ -1599,6 +1613,12 @@ func _physics_process(_dt: float) -> void:
 			_play_awp_sound("zoom")
 			if hosting:
 				link.send_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID, "awp_zoom": true, "origin": local_shot["origin"]})
+		elif local_shot.has("silencer_toggle"):
+			var attach := bool(local_shot["silencer_toggle"])
+			_play_m4_sound("silencer_attach" if attach else "silencer_detach")
+			_stats_elapsed = 0.05
+			if hosting:
+				link.send_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID, "m4_silencer": attach, "origin": local_shot["origin"]})
 		elif local_shot.has("throw"):
 			requested_weapon = local_player.weapon
 			_viewmodel.notify_attack(local_shot["weapon"])
@@ -1618,6 +1638,9 @@ func _physics_process(_dt: float) -> void:
 	if not other_shot.is_empty():
 		if other_shot.has("zoom_changed"):
 			_play_spatial_sound(_awp_sounds["zoom"], other_shot["origin"])
+		elif other_shot.has("silencer_toggle"):
+			var s_key := "silencer_attach" if bool(other_shot["silencer_toggle"]) else "silencer_detach"
+			_play_spatial_sound(_m4_sounds[s_key], other_shot["origin"])
 		else:
 			_test_received += 1
 			other_impact = _cast(other_shot, remote_player)
@@ -1661,6 +1684,9 @@ func _physics_team(command: Dictionary) -> void:
 		if not guest_shot.is_empty():
 			if guest_shot.has("zoom_changed"):
 				_play_awp_sound("zoom")
+			elif guest_shot.has("silencer_toggle"):
+				_play_m4_sound("silencer_attach" if bool(guest_shot["silencer_toggle"]) else "silencer_detach")
+				_stats_elapsed = 0.05
 			elif guest_shot.has("throw"):
 				requested_weapon = local_player.weapon
 				_viewmodel.notify_attack(guest_shot["weapon"])
@@ -1715,6 +1741,11 @@ func _physics_team(command: Dictionary) -> void:
 			if host_shot.has("zoom_changed"):
 				_play_awp_sound("zoom")
 				link.broadcast_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID, "awp_zoom": true, "origin": host_shot["origin"]})
+			elif host_shot.has("silencer_toggle"):
+				var h_attach := bool(host_shot["silencer_toggle"])
+				_play_m4_sound("silencer_attach" if h_attach else "silencer_detach")
+				_stats_elapsed = 0.05
+				link.broadcast_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID, "m4_silencer": h_attach, "origin": host_shot["origin"]})
 			else:
 				if host_shot.has("throw"):
 					requested_weapon = local_player.weapon
@@ -1744,6 +1775,10 @@ func _physics_team(command: Dictionary) -> void:
 			if peer_shot.has("zoom_changed"):
 				_play_spatial_sound(_awp_sounds["zoom"], peer_shot["origin"])
 				link.broadcast_shot({"epoch": duel.epoch, "peer_id": pid, "awp_zoom": true, "origin": peer_shot["origin"]}, pid)
+			elif peer_shot.has("silencer_toggle"):
+				var p_attach := bool(peer_shot["silencer_toggle"])
+				_play_spatial_sound(_m4_sounds["silencer_attach" if p_attach else "silencer_detach"], peer_shot["origin"])
+				link.broadcast_shot({"epoch": duel.epoch, "peer_id": pid, "m4_silencer": p_attach, "origin": peer_shot["origin"]}, pid)
 			else:
 				pending_shots.append({"peer_id": pid, "fighter": fighter, "shot": peer_shot})
 
@@ -2121,7 +2156,7 @@ func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 	var dist_m := origin.distance_to(end)
 	return {"origin": origin, "end": end, "normal": normal, "target": target,
 		"victim_id": victim_id, "hitgroup": hitgroup,
-		"alt": is_alt, "backstab": backstab,
+		"alt": is_alt, "backstab": backstab, "silenced": bool(shot.get("silenced", false)),
 		"damage": DuelMatch.damage_for(shot["weapon"], hitgroup, dist_m, is_alt, backstab, is_rapid),
 		"weapon": shot["weapon"], "shots": shot["shots"]}
 
@@ -2136,6 +2171,11 @@ func _receive_shot(event: Dictionary) -> void:
 	if event.has("awp_zoom"):
 		if int(event.get("peer_id", -1)) != link.local_id:
 			_play_spatial_sound(_awp_sounds["zoom"], event["origin"])
+		return
+	if event.has("m4_silencer"):
+		if int(event.get("peer_id", -1)) != link.local_id:
+			var mkey := "silencer_attach" if bool(event["m4_silencer"]) else "silencer_detach"
+			_play_spatial_sound(_m4_sounds[mkey], event["origin"])
 		return
 	if event.has("utility_event"):
 		var uev: String = event["utility_event"]
@@ -2174,15 +2214,35 @@ func _receive_shot(event: Dictionary) -> void:
 		_show_hit(event)
 
 
-func _play_weapon_sound(which: int) -> void:
+func _play_weapon_sound(which: int, silenced: bool = true) -> void:
 	if which == Fighter.AWP:
 		_play_awp_sound("fire")
+		return
+	if which == Fighter.M4A1S:
+		_play_m4_sound("fire_silenced" if silenced else "fire_unsilenced")
 		return
 	var variants: Array = _sounds[which]
 	var voice := _audio[_audio_next]
 	_audio_next = (_audio_next + 1) % _audio.size()
 	voice.stream = variants[_sound_next[which] % variants.size()]
 	_sound_next[which] += 1
+	if DisplayServer.get_name() != "headless":
+		voice.play()
+
+
+func _play_m4_sound(kind: String) -> void:
+	if _m4_audio.is_empty() or not _m4_sounds.has(kind):
+		return
+	var stream: AudioStreamWAV
+	if kind == "fire_silenced" or kind == "fire_unsilenced":
+		var bank: Array = _m4_sounds[kind]
+		stream = bank[_m4_fire_next % bank.size()]
+		_m4_fire_next += 1
+	else:
+		stream = _m4_sounds[kind]
+	var voice := _m4_audio[_m4_audio_next]
+	_m4_audio_next = (_m4_audio_next + 1) % _m4_audio.size()
+	voice.stream = stream
 	if DisplayServer.get_name() != "headless":
 		voice.play()
 
@@ -2339,7 +2399,7 @@ func _feedback(event: Dictionary, own: bool) -> void:
 			elif tgt > 0 or (event.get("normal", Vector3.ZERO) as Vector3).length_squared() > 0.5:
 				_play_knife_sound("hit_wall")
 		else:
-			_play_weapon_sound(event["weapon"])
+			_play_weapon_sound(event["weapon"], bool(event.get("silenced", true)))
 		if (not link.in_room and not link.remote_ready) or link.is_host:
 			_show_hit(event)
 	elif not _opponent_audio.is_empty():
@@ -2348,6 +2408,10 @@ func _feedback(event: Dictionary, own: bool) -> void:
 		if event["weapon"] == Fighter.AWP:
 			var abank: Array = _awp_sounds["fire"]
 			_play_spatial_sound(abank[(int(event["shots"]) - 1) % abank.size()], event["origin"])
+		elif event["weapon"] == Fighter.M4A1S:
+			var mkey := "fire_silenced" if bool(event.get("silenced", true)) else "fire_unsilenced"
+			var mbank: Array = _m4_sounds[mkey]
+			_play_spatial_sound(mbank[(int(event["shots"]) - 1) % mbank.size()], event["origin"])
 		elif event["weapon"] == Fighter.KNIFE:
 			var kkey := "stab" if bool(event.get("alt", false)) else "slash_1"
 			_play_spatial_sound(_knife_sounds[kkey], event["origin"])
@@ -2365,6 +2429,9 @@ func _feedback(event: Dictionary, own: bool) -> void:
 		mark.global_transform = Transform3D(Basis.looking_at(-normal, plane_up), end + normal * 0.003)
 		mark.show()
 		_mark_next = (_mark_next + 1) % _marks.size()
+	# CS2 authentic M4A1-S stealth: silenced shots leave NO visible bullet tracer!
+	if int(event["weapon"]) == Fighter.M4A1S and bool(event.get("silenced", true)):
+		return
 	var direction := origin.direction_to(end)
 	var tracer := _tracer_pool[_tracer_next]
 	var is_awp := int(event["weapon"]) == Fighter.AWP
@@ -2883,6 +2950,8 @@ func _update_player_stats(spread: float) -> void:
 			accuracy_state = "开镜散布"
 		else:
 			accuracy_state = "开镜精准"
+	elif local_player.weapon == Fighter.M4A1S and not local_player.m4_silenced and speed <= float(Fighter.RUN_SPEED[Fighter.M4A1S]) * Fighter.ACCURATE_SPEED_RATIO + 0.05:
+		accuracy_state = "无消音散布"
 	elif spread > 0.0:
 		accuracy_state = "移动散布"
 	hud.rig_label.text = "%05.1f u/s   /   %s   /   %.1f°" % [speed, accuracy_state, spread]
@@ -2905,6 +2974,13 @@ func _update_ammo(actor: TrialFighter = local_player) -> void:
 			var scope_tag := "" if actor.zoom_level == 0 else ("  2×镜" if actor.zoom_level >= 2 else "  1×镜")
 			info = "1  AWP 狙击枪    %02d / %02d%s" % [actor.rounds[Fighter.AWP], Fighter.CAPACITY[Fighter.AWP], scope_tag]
 			if actor.reloading > 0.0:
+				info += "  换弹"
+		elif actor.weapon == Fighter.M4A1S:
+			var sil_tag := "消音" if actor.m4_silenced else "无消音"
+			info = "1  M4A1-S（%s）    %02d / %02d" % [sil_tag, actor.rounds[Fighter.M4A1S], Fighter.CAPACITY[Fighter.M4A1S]]
+			if actor.silencer_timer > 0.0:
+				info += "  装消音" if actor.silencer_target_attached() else "  拆消音"
+			elif actor.reloading > 0.0:
 				info += "  换弹"
 		else:
 			var label := "1  AK-47" if actor.weapon == Fighter.RIFLE else "2  USP-S"
@@ -2943,6 +3019,11 @@ func _build_presentation() -> void:
 		var awp_voice := AudioStreamPlayer.new()
 		add_child(awp_voice)
 		_awp_audio.append(awp_voice)
+	_build_m4_sounds()
+	for index in 6:
+		var m4_voice := AudioStreamPlayer.new()
+		add_child(m4_voice)
+		_m4_audio.append(m4_voice)
 	_build_knife_sounds()
 	for index in 3:
 		var knife_voice := AudioStreamPlayer.new()
@@ -3156,6 +3237,156 @@ func _synth_awp_bolt() -> AudioStreamWAV:
 		if i >= count - 2:
 			v = 0.0
 		var s := roundi(v * 26000.0)
+		samples.encode_s16(i * 4, s)
+		samples.encode_s16(i * 4 + 2, s)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
+func _build_m4_sounds() -> void:
+	_m4_sounds = {
+		"fire_silenced": [
+			_synth_m4_fire_silenced(9101),
+			_synth_m4_fire_silenced(9209),
+			_synth_m4_fire_silenced(9319),
+		],
+		"fire_unsilenced": [
+			_synth_m4_fire_unsilenced(9403),
+			_synth_m4_fire_unsilenced(9511),
+			_synth_m4_fire_unsilenced(9619),
+		],
+		"silencer_detach": _synth_m4_silencer(false),
+		"silencer_attach": _synth_m4_silencer(true),
+	}
+
+
+func _synth_m4_fire_silenced(seed_val: int) -> AudioStreamWAV:
+	# Authentic CS2 M4A1-S silenced shot: crisp pneumatic baffle "thwip", tight low-mid
+	# suppressed thump, crisp metallic AR bolt-carrier snap, short restrained tail.
+	var rate := 48000
+	var count := int(rate * 0.44)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var lp_l := 0.0
+	var lp_r := 0.0
+	var bp_l := 0.0
+	var bp_r := 0.0
+	var phase := 0.0
+	var base_f := 185.0 + float(seed_val % 13) * 2.2
+	for i in count:
+		var t := float(i) / float(rate)
+		var env_puff := exp(-t * 42.0) * minf(t / 0.0012, 1.0)
+		var env_body := exp(-t * 28.0) * minf(t / 0.0020, 1.0)
+		var env_bolt := exp(-absf(t - 0.022) * 185.0)
+		var env_tail := exp(-t * 11.5) * smoothstep(0.005, 0.032, t)
+		var fade_out := clampf(float(count - 1 - i) / 480.0, 0.0, 1.0)
+		var f_now := lerpf(base_f, 74.0, minf(t * 24.0, 1.0))
+		phase += TAU * f_now / float(rate)
+		var thump := sin(phase) * 0.34 * env_body
+		var bolt := (sin(TAU * 3150.0 * t) * 0.16 + sin(TAU * 4850.0 * t) * 0.10) * env_bolt
+		var nl := rng.randf_range(-1.0, 1.0)
+		var nr := rng.randf_range(-1.0, 1.0)
+		lp_l = lerpf(lp_l, nl, 0.22)
+		lp_r = lerpf(lp_r, nr, 0.22)
+		bp_l = lerpf(bp_l, lp_l, 0.09)
+		bp_r = lerpf(bp_r, lp_r, 0.09)
+		var puff_l := (lp_l - bp_l) * 0.78 * env_puff + bp_l * 0.28 * env_tail
+		var puff_r := (lp_r - bp_r) * 0.78 * env_puff + bp_r * 0.28 * env_tail
+		var out_l := clampf((thump + bolt + puff_l) * 0.72 * fade_out, -0.88, 0.88)
+		var out_r := clampf((thump + bolt + puff_r) * 0.72 * fade_out, -0.88, 0.88)
+		if i >= count - 2:
+			out_l = 0.0
+			out_r = 0.0
+		samples.encode_s16(i * 4, roundi(out_l * 24000.0))
+		samples.encode_s16(i * 4 + 2, roundi(out_r * 24000.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
+func _synth_m4_fire_unsilenced(seed_val: int) -> AudioStreamWAV:
+	# Authentic 5.56mm NATO unsilenced carbine crack: sharper/brighter than 7.62mm AK-47,
+	# strong supersonic snap, crisp bark and longer room decay.
+	var rate := 48000
+	var count := int(rate * 0.78)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var lp_l := 0.0
+	var lp_r := 0.0
+	var phase := 0.0
+	var base_f := 165.0 + float(seed_val % 11) * 2.0
+	for i in count:
+		var t := float(i) / float(rate)
+		var env_crack := exp(-t * 62.0) * minf(t / 0.0009, 1.0)
+		var env_bark := exp(-t * 17.0) * minf(t / 0.0022, 1.0)
+		var env_tail := exp(-t * 5.6) * smoothstep(0.008, 0.048, t)
+		var fade_out := clampf(float(count - 1 - i) / 720.0, 0.0, 1.0)
+		var f_now := lerpf(base_f, 58.0, minf(t * 14.0, 1.0))
+		phase += TAU * f_now / float(rate)
+		var body := sin(phase) * 0.48 * env_bark + sin(phase * 2.6) * 0.28 * env_crack
+		var nl := rng.randf_range(-1.0, 1.0)
+		var nr := rng.randf_range(-1.0, 1.0)
+		lp_l = lerpf(lp_l, nl, 0.26 if t < 0.06 else 0.09)
+		lp_r = lerpf(lp_r, nr, 0.26 if t < 0.06 else 0.09)
+		var crack_l := nl * 0.72 * env_crack + lp_l * 0.42 * env_tail
+		var crack_r := nr * 0.72 * env_crack + lp_r * 0.42 * env_tail
+		var out_l := clampf((body + crack_l) * 0.86 * fade_out, -0.92, 0.92)
+		var out_r := clampf((body + crack_r) * 0.86 * fade_out, -0.92, 0.92)
+		if i >= count - 2:
+			out_l = 0.0
+			out_r = 0.0
+		samples.encode_s16(i * 4, roundi(out_l * 30000.0))
+		samples.encode_s16(i * 4 + 2, roundi(out_r * 30000.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = true
+	wav.data = samples
+	return wav
+
+
+func _synth_m4_silencer(attaching: bool) -> AudioStreamWAV:
+	# Multi-turn threaded metallic screw-on / screw-off + detent locking click.
+	var rate := 48000
+	var count := int(rate * 1.90)
+	var samples := PackedByteArray()
+	samples.resize(count * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9733 if attaching else 9719
+	var lp := 0.0
+	for i in count:
+		var t := float(i) / float(rate)
+		var fade := clampf(float(count - 1 - i) / 480.0, 0.0, 1.0)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.26)
+		var hp := n - lp
+		var v := 0.0
+		# Three threaded screw-turns at 0.38s, 0.88s, 1.38s.
+		for k in 3:
+			var center := 0.38 + float(k) * 0.48
+			var env := exp(-pow((t - center) / 0.12, 2.0))
+			var freq := (1650.0 + float(k) * 220.0) if attaching else (2150.0 - float(k) * 200.0)
+			var thread_scrape := (sin(TAU * freq * t) * 0.24 + sin(TAU * (freq * 1.72) * t) * 0.14 + hp * 0.45) * env
+			v += thread_scrape
+		# Crisp mechanical lock/release detent click (start on detach, end on attach).
+		var click_t := 1.72 if attaching else 0.14
+		var click_env := exp(-absf(t - click_t) * 140.0)
+		v += (sin(TAU * 2950.0 * t) * 0.48 + sin(TAU * 1420.0 * t) * 0.28 + hp * 0.35) * click_env
+		v = clampf(v * 0.56 * fade, -0.86, 0.86)
+		if i >= count - 2:
+			v = 0.0
+		var s := roundi(v * 24000.0)
 		samples.encode_s16(i * 4, s)
 		samples.encode_s16(i * 4 + 2, s)
 	var wav := AudioStreamWAV.new()
@@ -3469,6 +3700,8 @@ func _exit_tree() -> void:
 	_local_motion.stop()
 	_utility_audio.stop()
 	for voice in _awp_audio:
+		voice.stop()
+	for voice in _m4_audio:
 		voice.stop()
 	for voice in _knife_audio:
 		voice.stop()

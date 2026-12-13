@@ -15,8 +15,8 @@ signal team_requested(peer_id: int, team: int)
 signal room_notice(message: String)
 
 const HOST_ID := 1
-# Version 6 introduces CS2-accurate AWP sniper rifle, dual-stage scope zoom, and primary weapon loadout.
-const DUEL_PROTOCOL := "Angleline/MP/6"
+# Version 7 introduces CS2-accurate M4A1-S rifle with detachable silencer state sync.
+const DUEL_PROTOCOL := "Angleline/MP/7"
 const VALID_MAPS := ["D01", "DUST2"]
 const VALID_MODES := ["elim", "bomb"]
 const MAX_PLAYERS := 16
@@ -324,7 +324,7 @@ func send_input(command: Dictionary) -> void:
 		if command.get(BUTTONS[i], false):
 			buttons |= 1 << i
 	encoded.encode_u16(20, buttons)
-	encoded.encode_s16(22, clampi(int(command.get("weapon", -1)), -1, TrialFighter.AWP))
+	encoded.encode_s16(22, clampi(int(command.get("weapon", -1)), -1, TrialFighter.M4A1S))
 	encoded.encode_u32(24, command.get("epoch", 0))
 	_last_sent = seq
 	_sent_inputs.append(encoded)
@@ -362,7 +362,7 @@ func _receive_inputs(batch: PackedByteArray) -> void:
 			continue
 		if not is_finite(yaw) or absf(yaw) > 100000.0 or not is_finite(pitch) or absf(pitch) > PI * 0.5 + 0.001:
 			continue
-		if weapon < -1 or weapon > TrialFighter.AWP:
+		if weapon < -1 or weapon > TrialFighter.M4A1S:
 			continue
 		var command := {"seq": seq, "move": move.limit_length(1.0), "yaw": wrapf(yaw, -PI, PI), "pitch": pitch}
 		command["epoch"] = batch.decode_u32(offset + 24)

@@ -10,10 +10,12 @@ const WIN_SCORE := 5
 const VALID_WIN_SCORES := [5, 8, 13]
 const VALID_GAME_MODES := ["elim", "bomb"]
 # Official CS2 weapon ballistics (Kevlar + Helmet, legs unarmored):
-# Slots: [0=USP-S, 1=AK-47, 2=Knife, 3=Flash, 4=Smoke, 5=C4, 6=AWP]
-const WEAPON_BASE_DAMAGE := [35.0, 36.0, 40.0, 0.0, 0.0, 0.0, 115.0]
-const WEAPON_ARMOR_PEN := [0.505, 0.775, 0.85, 0.0, 0.0, 0.0, 0.975]
-const WEAPON_RANGE_MOD := [0.91, 0.98, 1.0, 1.0, 1.0, 1.0, 0.99]
+# Slots: [0=USP-S, 1=AK-47, 2=Knife, 3=Flash, 4=Smoke, 5=C4, 6=AWP, 7=M4A1-S]
+const WEAPON_BASE_DAMAGE := [35.0, 36.0, 40.0, 0.0, 0.0, 0.0, 115.0, 38.0]
+const WEAPON_ARMOR_PEN := [0.505, 0.775, 0.85, 0.0, 0.0, 0.0, 0.975, 0.70]
+const WEAPON_RANGE_MOD := [0.91, 0.98, 1.0, 1.0, 1.0, 1.0, 0.99, 0.94]
+# CS2 M4A1-S uses a dedicated 3.475x headshot multiplier (92 armored headshot, non-1-tap helmet).
+const WEAPON_HEAD_MULT := [4.0, 4.0, 1.0, 0.0, 0.0, 0.0, 4.0, 3.475]
 const HITGROUP_MULT := {
 	TrialFighter.HIT_HEAD: 4.0,
 	TrialFighter.HIT_BODY: 1.0,
@@ -21,10 +23,10 @@ const HITGROUP_MULT := {
 	TrialFighter.HIT_LEG: 0.75,
 }
 const DAMAGE_BY_GROUP := {
-	TrialFighter.HIT_BODY: [17, 27, 34, 0, 0, 0, 112],
-	TrialFighter.HIT_STOMACH: [22, 34, 34, 0, 0, 0, 140],
-	TrialFighter.HIT_HEAD: [70, 111, 34, 0, 0, 0, 448],
-	TrialFighter.HIT_LEG: [26, 27, 34, 0, 0, 0, 86],
+	TrialFighter.HIT_BODY: [17, 27, 34, 0, 0, 0, 112, 26],
+	TrialFighter.HIT_STOMACH: [22, 34, 34, 0, 0, 0, 140, 33],
+	TrialFighter.HIT_HEAD: [70, 111, 34, 0, 0, 0, 448, 92],
+	TrialFighter.HIT_LEG: [26, 27, 34, 0, 0, 0, 86, 28],
 }
 const FREEZE_TICKS := 192
 const INTERMISSION_TICKS := 256
@@ -82,7 +84,7 @@ static func damage_for(weapon: int, hitgroup: int, distance_m: float = 0.0,
 		if alt_attack:
 			return 153 if backstab else 55
 		return 21 if rapid_slash else 34
-	var mult := float(HITGROUP_MULT.get(hitgroup, 0.0))
+	var mult := float(WEAPON_HEAD_MULT[weapon]) if hitgroup == TrialFighter.HIT_HEAD else float(HITGROUP_MULT.get(hitgroup, 0.0))
 	var base := float(WEAPON_BASE_DAMAGE[weapon])
 	if mult <= 0.0 or base <= 0.0:
 		return 0

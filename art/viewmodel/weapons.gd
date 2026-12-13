@@ -716,6 +716,158 @@ static func build_awp(mats: Dictionary, hands := true, moving_sleeves := false) 
 	return root
 
 
+static func build_m4a1s(mats: Dictionary, hands := true, moving_sleeves := false) -> Node3D:
+	var root := Node3D.new()
+	root.name = "RifleM4A1S"
+	var parts := {}
+	var m4_upper := Color("#23292f")
+	var m4_lower := Color("#1d2228")
+	var m4_poly := Color("#161a1e")
+	var m4_rib := Color("#252c33")
+	var m4_dark := Color("#0f1215")
+	var m4_bolt := Color("#65727e")
+
+	# Upper & lower anodized matte-charcoal AR-15 receivers + flared magwell + steel pins.
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_upper, Vector3(0.038, 0.033, 0.262), Vector3(0.0, 0.028, -0.008), Vector3.ZERO, 0.005)
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_lower, Vector3(0.036, 0.042, 0.230), Vector3(0.0, -0.007, -0.002), Vector3.ZERO, 0.004)
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_lower, Vector3(0.040, 0.038, 0.078), Vector3(0.0, -0.036, -0.058), Vector3.ZERO, 0.004)
+	for pz: float in [-0.104, 0.094]:
+		VmGeo.cyl(parts, VmGeo.METAL, STEEL, 0.0040, 0.040, Vector3(0.0, 0.004, pz), Vector3(0.0, 0.0, PI * 0.5), 8)
+	# Right side: ejection port recess, gleaming steel bolt carrier, open dust cover, brass deflector, forward assist.
+	VmGeo.box(parts, VmGeo.MATTE, m4_dark, Vector3(0.004, 0.015, 0.068), Vector3(0.0185, 0.028, -0.032))
+	VmGeo.box(parts, VmGeo.METAL, m4_bolt, Vector3(0.0026, 0.011, 0.054), Vector3(0.0193, 0.028, -0.034))
+	VmGeo.bevel(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.004, 0.011, 0.066), Vector3(0.0215, 0.014, -0.032), Vector3(0.0, 0.0, -0.35), 0.001)
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_upper, Vector3(0.012, 0.017, 0.020), Vector3(0.022, 0.027, 0.020), Vector3(0.0, -0.30, 0.0), 0.002)
+	VmGeo.cyl(parts, VmGeo.MATTE, m4_upper, 0.0066, 0.044, Vector3(0.023, 0.020, 0.064), Vector3(PI * 0.5, 0.16, 0.0), 10)
+	VmGeo.cyl(parts, VmGeo.METAL, STEEL, 0.0074, 0.008, Vector3(0.0265, 0.020, 0.088), Vector3(PI * 0.5, 0.16, 0.0), 10)
+	VmGeo.bevel(parts, VmGeo.METAL, STEEL, Vector3(0.004, 0.010, 0.016), Vector3(0.0195, -0.022, -0.022), Vector3.ZERO, 0.001)
+	# Left side: fire selector lever, ping-pong bolt catch paddle & magwell fence ribs.
+	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.0062, 0.005, Vector3(-0.019, -0.010, 0.056), Vector3(0.0, 0.0, PI * 0.5), 8)
+	VmGeo.bevel(parts, VmGeo.METAL, STEEL, Vector3(0.004, 0.0055, 0.022), Vector3(-0.021, -0.010, 0.048), Vector3(0.18, 0.0, 0.0), 0.001)
+	VmGeo.bevel(parts, VmGeo.METAL, STEEL, Vector3(0.005, 0.022, 0.012), Vector3(-0.020, 0.006, -0.022), Vector3.ZERO, 0.0015)
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_rib, Vector3(0.003, 0.005, 0.068), Vector3(-0.0195, -0.024, -0.058), Vector3.ZERO, 0.001)
+
+	# Iconic CS2 M4A1-S fixed A2 carry handle (sleek anodized matte charcoal with crisp open tunnel & low-profile rear aperture).
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_upper, Vector3(0.022, 0.040, 0.028), Vector3(0.0, 0.062, -0.106), Vector3(0.28, 0.0, 0.0), 0.003)
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_upper, Vector3(0.024, 0.040, 0.032), Vector3(0.0, 0.062, 0.098), Vector3(-0.18, 0.0, 0.0), 0.003)
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_upper, Vector3(0.022, 0.012, 0.232), Vector3(0.0, 0.081, -0.005), Vector3.ZERO, 0.0025)
+	for side: float in [-1.0, 1.0]:
+		VmGeo.bevel(parts, VmGeo.MATTE, m4_lower, Vector3(0.004, 0.013, 0.018), Vector3(side * 0.0105, 0.086, 0.100), Vector3.ZERO, 0.001)
+	VmGeo.torus(parts, VmGeo.METAL, STEEL, 0.0040, 0.0013, Vector3(0.0, 0.087, 0.102), Vector3(PI * 0.5, 0.0, 0.0), 10, 6)
+	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.0062, 0.006, Vector3(0.0155, 0.081, 0.100), Vector3(0.0, 0.0, PI * 0.5), 10)
+	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.0095, 0.005, Vector3(0.0, 0.068, 0.106), Vector3.ZERO, 10)
+
+	# Conical delta ring + classic cylindrical ribbed carbine handguard + cooling vent dimples.
+	VmGeo.loft(parts, VmGeo.METAL, STEEL_DARK, [
+		Vector4(-0.160, 0.022, 0.023, 0.023), Vector4(-0.146, 0.022, 0.0255, 0.0255),
+		Vector4(-0.136, 0.022, 0.022, 0.022)], Vector3.ZERO, Vector3.ZERO, 14)
+	VmGeo.loft(parts, VmGeo.MATTE, m4_poly, [
+		Vector4(-0.350, 0.022, 0.0215, 0.0215), Vector4(-0.338, 0.022, 0.0240, 0.0240),
+		Vector4(-0.172, 0.022, 0.0248, 0.0248), Vector4(-0.160, 0.022, 0.0232, 0.0232)],
+		Vector3.ZERO, Vector3.ZERO, 16)
+	for i in 7:
+		var rz := -0.180 - float(i) * 0.0245
+		VmGeo.torus(parts, VmGeo.MATTE, m4_rib, 0.0240, 0.0022, Vector3(0.0, 0.022, rz), Vector3(PI * 0.5, 0.0, 0.0), 16, 6)
+		if i < 6:
+			VmGeo.cyl(parts, VmGeo.MATTE, m4_dark, 0.0032, 0.003, Vector3(0.0, 0.0462, rz - 0.012), Vector3.ZERO, 6)
+			VmGeo.cyl(parts, VmGeo.MATTE, m4_dark, 0.0032, 0.003, Vector3(0.0, -0.0022, rz - 0.012), Vector3.ZERO, 6)
+	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.0222, 0.010, Vector3(0.0, 0.022, -0.354), Vector3(PI * 0.5, 0.0, 0.0), 14)
+
+	# Classic A-frame triangular front sight tower, bayonet lug, front sling swivel, barrel & A2 birdcage flash hider.
+	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.012, 0.048, Vector3(0.0, 0.024, -0.388), Vector3(PI * 0.5, 0.0, 0.0), 10)
+	VmGeo.bevel(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.012, 0.056, 0.013), Vector3(0.0, 0.056, -0.376), Vector3(-0.22, 0.0, 0.0), 0.002)
+	VmGeo.bevel(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.012, 0.056, 0.013), Vector3(0.0, 0.056, -0.402), Vector3(0.18, 0.0, 0.0), 0.002)
+	VmGeo.bevel(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.018, 0.010, 0.024), Vector3(0.0, 0.082, -0.390), Vector3.ZERO, 0.002)
+	for side: float in [-1.0, 1.0]:
+		VmGeo.box(parts, VmGeo.METAL, STEEL, Vector3(0.003, 0.018, 0.012), Vector3(side * 0.0085, 0.094, -0.390))
+	VmGeo.cyl(parts, VmGeo.METAL, STEEL, 0.0018, 0.014, Vector3(0.0, 0.092, -0.390), Vector3.ZERO, 6)
+	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.010, 0.016, 0.024), Vector3(0.0, 0.006, -0.392))
+	VmGeo.torus(parts, VmGeo.METAL, STEEL, 0.0085, 0.002, Vector3(0.0, -0.006, -0.390), Vector3(0.0, PI * 0.5, 0.0), 10, 6)
+	# Exposed carbine barrel + slotted A2 birdcage flash hider (clearly visible when suppressor is detached!).
+	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.0085, 0.145, Vector3(0.0, 0.024, -0.422), Vector3(PI * 0.5, 0.0, 0.0), 10)
+	VmGeo.cyl(parts, VmGeo.METAL, PARKER, 0.0112, 0.048, Vector3(0.0, 0.024, -0.514), Vector3(PI * 0.5, 0.0, 0.0), 10)
+	VmGeo.cyl(parts, VmGeo.MATTE, m4_dark, 0.0062, 0.004, Vector3(0.0, 0.024, -0.5385), Vector3(PI * 0.5, 0.0, 0.0), 8)
+	for i in 5:
+		var ang := -0.7 + float(i) * 0.35 * PI
+		VmGeo.box(parts, VmGeo.MATTE, m4_dark, Vector3(0.003, 0.004, 0.022),
+			Vector3(cos(ang) * 0.0105, 0.024 + sin(ang) * 0.0105, -0.516), Vector3(0.0, 0.0, ang))
+
+	# Trigger group, A2 pistol grip with finger ridge, buffer tube & sleek collapsible M4 carbine stock.
+	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.008, 0.005, 0.068), Vector3(0.0, -0.056, 0.022))
+	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.008, 0.026, 0.006), Vector3(0.0, -0.043, -0.010))
+	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.008, 0.026, 0.006), Vector3(0.0, -0.043, 0.054))
+	VmGeo.box(parts, VmGeo.METAL, STEEL, Vector3(0.005, 0.020, 0.007), Vector3(0.0, -0.040, 0.020), Vector3(0.28, 0.0, 0.0))
+	var grip_center := Vector3(0.0, -0.076, 0.080)
+	VmGeo.loft(parts, VmGeo.MATTE, m4_poly, [
+		Vector4(-0.046, 0.002, 0.016, 0.018), Vector4(-0.020, 0.000, 0.018, 0.020),
+		Vector4(0.016, 0.001, 0.018, 0.020), Vector4(0.048, 0.003, 0.019, 0.021)],
+		grip_center, Vector3(PI * 0.5 + 0.34, 0.0, 0.0), 12, 0.76)
+	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.0175, 0.012, Vector3(0.0, 0.020, 0.128), Vector3(PI * 0.5, 0.0, 0.0), 12)
+	VmGeo.cyl(parts, VmGeo.MATTE, m4_upper, 0.0148, 0.215, Vector3(0.0, 0.020, 0.236), Vector3(PI * 0.5, 0.0, 0.0), 12)
+	# Collapsible CAR-15 / M4 buttstock with connected adjustment housing, angled sling strut & ribbed buttpad.
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_poly, Vector3(0.036, 0.044, 0.160), Vector3(0.0, 0.014, 0.282), Vector3(-0.04, 0.0, 0.0), 0.005)
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_poly, Vector3(0.030, 0.078, 0.064), Vector3(0.0, -0.028, 0.330), Vector3(0.04, 0.0, 0.0), 0.004)
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_rib, Vector3(0.024, 0.026, 0.088), Vector3(0.0, -0.012, 0.254), Vector3.ZERO, 0.003)
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_rib, Vector3(0.022, 0.016, 0.094), Vector3(0.0, -0.036, 0.284), Vector3(0.42, 0.0, 0.0), 0.003)
+	VmGeo.bevel(parts, VmGeo.MATTE, m4_dark, Vector3(0.034, 0.108, 0.018), Vector3(0.0, -0.016, 0.365), Vector3.ZERO, 0.003)
+	root.add_child(VmGeo.merge(parts, mats))
+
+	# Signature long matte-black cylindrical suppressor (separate Node3D for RMB unscrew/screw choreography!).
+	var sil := {}
+	var sil_home := Vector3(0.0, 0.024, -0.502)
+	VmGeo.cyl(sil, VmGeo.METAL, STEEL_DARK, 0.0190, 0.024, sil_home + Vector3(0.0, 0.0, -0.012), Vector3(PI * 0.5, 0.0, 0.0), 14)
+	VmGeo.cyl(sil, VmGeo.MATTE, Color("#1a1f24"), 0.0172, 0.204, sil_home + Vector3(0.0, 0.0, -0.124), Vector3(PI * 0.5, 0.0, 0.0), 16)
+	for sz: float in [-0.026, -0.078, -0.168, -0.222]:
+		VmGeo.torus(sil, VmGeo.METAL, Color("#343e47"), 0.0173, 0.0014, sil_home + Vector3(0.0, 0.0, sz), Vector3(PI * 0.5, 0.0, 0.0), 16, 6)
+	VmGeo.cyl(sil, VmGeo.METAL, PARKER, 0.0160, 0.006, sil_home + Vector3(0.0, 0.0, -0.227), Vector3(PI * 0.5, 0.0, 0.0), 16)
+	VmGeo.cyl(sil, VmGeo.MATTE, Color("#0d1013"), 0.0065, 0.004, sil_home + Vector3(0.0, 0.0, -0.230), Vector3(PI * 0.5, 0.0, 0.0), 10)
+	var sil_node := VmGeo.pivot_node(sil, mats, sil_home, "Silencer")
+	sil_node.set_meta("home", sil_node.position)
+	root.add_child(sil_node)
+
+	# Iconic straight 20-round aluminum STANAG box magazine.
+	var mag := {}
+	var well := Vector3(0.0, -0.044, -0.058)
+	VmGeo.bevel(mag, VmGeo.METAL, Color("#2f3740"), Vector3(0.026, 0.118, 0.058), well + Vector3(0.0, -0.056, 0.0), Vector3.ZERO, 0.003)
+	for side: float in [-1.0, 1.0]:
+		for oz: float in [-0.014, 0.012]:
+			VmGeo.box(mag, VmGeo.METAL, Color("#444e59"), Vector3(0.002, 0.092, 0.006), well + Vector3(side * 0.0132, -0.052, oz))
+	VmGeo.bevel(mag, VmGeo.MATTE, Color("#1b2025"), Vector3(0.030, 0.008, 0.064), well + Vector3(0.0, -0.116, 0.0), Vector3.ZERO, 0.002)
+	var mag_node := VmGeo.pivot_node(mag, mats, well + Vector3(0.0, -0.058, 0.0), "Mag")
+	mag_node.set_meta("home", mag_node.position)
+	root.add_child(mag_node)
+
+	# Iconic rear AR-15 T-handle charging handle (trimmed dark parkerized steel; pulled straight back on reload rack).
+	var handle := {}
+	var h_home := Vector3(0.0, 0.040, 0.129)
+	VmGeo.bevel(handle, VmGeo.MATTE, Color("#262d34"), Vector3(0.044, 0.009, 0.014), h_home, Vector3.ZERO, 0.002)
+	VmGeo.box(handle, VmGeo.METAL, STEEL_DARK, Vector3(0.009, 0.008, 0.024), h_home + Vector3(0.0, 0.0, -0.013))
+	VmGeo.bevel(handle, VmGeo.METAL, STEEL_DARK, Vector3(0.007, 0.011, 0.016), h_home + Vector3(-0.022, 0.0, -0.003), Vector3(0.0, 0.20, 0.0), 0.0015)
+	var handle_node := VmGeo.pivot_node(handle, mats, h_home, "Handle")
+	handle_node.set_meta("home", handle_node.position)
+	root.add_child(handle_node)
+
+	if hands:
+		var fire_solve := _right_grip(grip_center, 0.34, 0.019)
+		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
+		var sup_solve := VmHands.wrap_pose(Vector3(0.0, 0.018, -0.252), Vector3(0, 0, 1), Vector3(0.85, -0.5, 0), Vector3(0.5, 0.85, 0), 0.0245)
+		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS,
+			sup_solve, true, {}, moving_sleeves, Vector2(-0.034, -0.042))
+		_attach_spare(support, mag_node)
+
+	var muzzle_sil := Vector3(0.0, 0.024, -0.742)
+	var muzzle_raw := Vector3(0.0, 0.024, -0.552)
+	var flash_sil := VmGeo.flash(mats, muzzle_sil, 0.36)
+	flash_sil.name = "Flash"
+	root.add_child(flash_sil)
+	var flash_raw := VmGeo.flash(mats, muzzle_raw, 1.05)
+	flash_raw.name = "FlashUnsilenced"
+	root.add_child(flash_raw)
+	root.set_meta("muzzle", muzzle_sil)
+	root.set_meta("muzzle_unsilenced", muzzle_raw)
+	return root
+
+
 static func build_all() -> Array[Node3D]:
 	var mats := materials()
 	var out: Array[Node3D] = [
@@ -726,5 +878,6 @@ static func build_all() -> Array[Node3D]:
 		build_grenade(mats, true),
 		build_c4(mats),
 		build_awp(mats, true, true),
+		build_m4a1s(mats, true, true),
 	]
 	return out

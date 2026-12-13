@@ -3,22 +3,27 @@ extends CharacterBody3D
 
 const UNIT := 0.0254
 const RifleRecoil = preload("res://rifle_recoil.gd")
-enum { PISTOL, RIFLE, KNIFE, FLASH, SMOKE, C4, AWP }
+enum { PISTOL, RIFLE, KNIFE, FLASH, SMOKE, C4, AWP, M4A1S }
 enum { HIT_NONE, HIT_BODY, HIT_HEAD, HIT_LEG, HIT_STOMACH }
-const RUN_SPEED := [240.0, 215.0, 250.0, 245.0, 245.0, 250.0, 200.0]
+const RUN_SPEED := [240.0, 215.0, 250.0, 245.0, 245.0, 250.0, 200.0, 225.0]
 const AWP_SCOPED_SPEED := 100.0
 const AWP_ZOOM_FOV_43 := [90.0, 40.0, 10.0]
 const AWP_SCOPE_SETTLE := 0.22
 const AWP_RESCOPE_SETTLE := 0.14
+const M4_SILENCER_DURATION := 2.70
+const M4_UNSILENCED_RECOIL_SCALE := 1.32
+const M4_UNSILENCED_STAND_SPREAD := 0.35
+const M4_MOVEMENT_SPREAD := 0.135
+const M4_SINGLE_RECOVERY := 0.3389
 const GRENADE_CAPACITY := [1, 1] # [flash, smoke]
 const THROW_OVERHAND_SPEED := 19.2
 const THROW_UNDERHAND_SPEED := 8.4
 const THROW_CYCLE := 0.35
-# CS2 official weapon specs: [USP-S, AK-47, Knife, Flash, Smoke, C4, AWP]
-const CAPACITY := [12, 30, 0, 0, 0, 0, 5]
-const FIRE_CYCLE := [0.17, RifleRecoil.CYCLE, 0.40, 0.35, 0.35, 0.0, 1.455]
-const RELOAD_DURATION := [2.20, 2.43, 0.0, 0.0, 0.0, 0.0, 3.67]
-const DEPLOY_TIME := [1.00, 1.00, 1.00, 0.50, 0.50, 0.50, 1.25]
+# CS2 official weapon specs: [USP-S, AK-47, Knife, Flash, Smoke, C4, AWP, M4A1-S]
+const CAPACITY := [12, 30, 0, 0, 0, 0, 5, 20]
+const FIRE_CYCLE := [0.17, RifleRecoil.CYCLE, 0.40, 0.35, 0.35, 0.0, 1.455, RifleRecoil.CYCLE]
+const RELOAD_DURATION := [2.20, 2.43, 0.0, 0.0, 0.0, 0.0, 3.67, 3.07]
+const DEPLOY_TIME := [1.00, 1.00, 1.00, 0.50, 0.50, 0.50, 1.25, 1.13]
 const KNIFE_REACH := 48.0 * UNIT
 const KNIFE_STAB_REACH := 32.0 * UNIT
 const KNIFE_CYCLE := 0.40
@@ -40,8 +45,8 @@ const FRICTION := 5.2
 const STOP_SPEED := 80.0 * UNIT
 const GROUND_STOP_EPSILON := 3.5 * UNIT
 const GROUND_REFERENCE_HZ := 64.0
-const BASE_SPREAD := [0.38, 0.40165, 0.0, 0.0, 0.0, 0.0, 0.12]
-const SHOT_PENALTY := [0.32, 0.4469, 0.0, 0.0, 0.0, 0.0, 4.50]
+const BASE_SPREAD := [0.38, 0.40165, 0.0, 0.0, 0.0, 0.0, 0.12, 0.28]
+const SHOT_PENALTY := [0.32, 0.4469, 0.0, 0.0, 0.0, 0.0, 4.50, 0.30]
 const RIFLE_SINGLE_RECOVERY := 0.368
 const RIFLE_MOVEMENT_SPREAD := 0.17506
 const RIFLE_MOVEMENT_CURVE := 0.25
@@ -60,6 +65,9 @@ var primary_weapon: int = RIFLE
 var zoom_level := 0
 var scope_settle := 0.0
 var _bolt_rescope := 0
+var m4_silenced := true
+var silencer_timer := 0.0
+var _silencer_target := true
 var rounds := PackedInt32Array(CAPACITY)
 var grenades := PackedInt32Array(GRENADE_CAPACITY)
 var has_c4 := false
@@ -89,6 +97,7 @@ var _fire_held := false
 var _fire_alt_held := false
 var _knife_rapid := 0.0
 var _rifle_recoil := RifleRecoil.new()
+var _m4_recoil := RifleRecoil.new(RifleRecoil.M4_IMPULSES)
 
 func _ready() -> void:
 	collision_layer = 2
@@ -139,7 +148,7 @@ func _piece(size: Vector3, location: Vector3, material: Material, parent: Node3D
 
 func _show_avatar_weapon() -> void:
 	if is_instance_valid(_avatar):
-		(_avatar as VmAvatar).sync_pose(yaw, pitch, _stance, weapon)
+		(_avatar as VmAvatar).sync_pose(yaw, pitch, _stance, weapon, m4_silenced)
 
 func _swing_avatar_knife() -> void:
 	if is_instance_valid(_avatar):
@@ -151,7 +160,7 @@ func _apply_stance() -> void:
 	_shape.size = Vector3(HULL_WIDTH, height, HULL_WIDTH)
 	_collider.position.y = height * 0.5
 	if is_instance_valid(_avatar):
-		(_avatar as VmAvatar).sync_pose(yaw, pitch, _stance, weapon)
+		(_avatar as VmAvatar).sync_pose(yaw, pitch, _stance, weapon, m4_silenced)
 
 func eye_position() -> Vector3:
 	return global_position + Vector3.UP * eye
@@ -171,7 +180,21 @@ func hitgroup_at(world_y: float) -> int:
 	return HIT_LEG
 
 static func is_gun(slot: int) -> bool:
-	return slot == PISTOL or slot == RIFLE or slot == AWP
+	return slot == PISTOL or slot == RIFLE or slot == AWP or slot == M4A1S
+
+
+static func is_primary(slot: int) -> bool:
+	return slot == RIFLE or slot == AWP or slot == M4A1S
+
+
+func silencer_progress() -> float:
+	if silencer_timer <= 0.0:
+		return 0.0
+	return clampf(1.0 - silencer_timer / M4_SILENCER_DURATION, 0.0, 1.0)
+
+
+func silencer_target_attached() -> bool:
+	return _silencer_target
 
 
 static func vertical_fov_for_zoom(level: int) -> float:
@@ -204,9 +227,13 @@ func reset_equipment() -> void:
 	zoom_level = 0
 	scope_settle = 0.0
 	_bolt_rescope = 0
+	m4_silenced = true
+	silencer_timer = 0.0
+	_silencer_target = true
 	streak = 0
 	recoil = Vector2.ZERO
 	_rifle_recoil.reset()
+	_m4_recoil.reset()
 	_fire_held = false
 	_fire_alt_held = false
 	_knife_rapid = 0.0
@@ -218,7 +245,7 @@ func respawn(at: Vector3, facing: float) -> void:
 	yaw = facing
 	pitch = 0.0
 	_stance = 0.0
-	weapon = primary_weapon if primary_weapon in [RIFLE, AWP] else RIFLE
+	weapon = primary_weapon if is_primary(primary_weapon) else RIFLE
 	shots = 0
 	last_fire = 0.0
 	accuracy_speed = 0.0
@@ -239,7 +266,7 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 	pitch = command.get("pitch", pitch)
 	var next_weapon: int = command.get("weapon", weapon)
 	if next_weapon != weapon and _can_equip(next_weapon):
-		if weapon == RIFLE:
+		if weapon == RIFLE or weapon == M4A1S:
 			recoil = Vector2.ZERO
 		weapon = next_weapon
 		_show_avatar_weapon()
@@ -248,14 +275,18 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		zoom_level = 0
 		scope_settle = 0.0
 		_bolt_rescope = 0
+		silencer_timer = 0.0
+		_silencer_target = m4_silenced
 		fire_inaccuracy = 0.0
 		accuracy_recovery_shots = 0
 		streak = 0
 	if not _can_equip(weapon):
-		weapon = primary_weapon if primary_weapon in [RIFLE, AWP] else RIFLE
+		weapon = primary_weapon if is_primary(primary_weapon) else RIFLE
 		zoom_level = 0
 		scope_settle = 0.0
 		_bolt_rescope = 0
+		silencer_timer = 0.0
+		_silencer_target = m4_silenced
 		_show_avatar_weapon()
 
 	var direction: Vector2 = command.get("move", Vector2.ZERO)
@@ -280,8 +311,11 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 	if is_gun(weapon):
 		_recover_accuracy(dt)
 	_rifle_recoil.advance(dt)
+	_m4_recoil.advance(dt)
 	if weapon == RIFLE:
 		recoil = _rifle_recoil.aim_offset(_rifle_recoil.elapsed)
+	elif weapon == M4A1S:
+		recoil = _m4_recoil.aim_offset(_m4_recoil.elapsed)
 	else:
 		recoil = recoil.move_toward(Vector2.ZERO, dt * (18.0 if streak > 0 else 25.0))
 	var held: bool = command.get("fire", false)
@@ -293,6 +327,7 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 	var wants_attack := pressed or (held and (weapon != PISTOL or not _fire_held))
 	_fire_held = held
 	var zoom_event := -1
+	var silencer_event := -1
 	if weapon == AWP:
 		# CS2 post-shot auto-rescope when bolt finishes (unless player cancelled or started reload).
 		if _bolt_rescope > 0 and cooldown <= 0.00001 and reloading == 0.0 and rounds[AWP] > 0:
@@ -312,6 +347,19 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		zoom_level = 0
 		scope_settle = 0.0
 		_bolt_rescope = 0
+	if weapon == M4A1S:
+		if silencer_timer > 0.0:
+			silencer_timer = maxf(0.0, silencer_timer - dt)
+			if silencer_timer == 0.0:
+				m4_silenced = _silencer_target
+				_show_avatar_weapon()
+		elif alt_pressed and reloading == 0.0 and cooldown <= 0.00001:
+			_silencer_target = not m4_silenced
+			silencer_timer = M4_SILENCER_DURATION
+			silencer_event = 1 if _silencer_target else 0
+	else:
+		silencer_timer = 0.0
+		_silencer_target = m4_silenced
 	if weapon == KNIFE:
 		var wants_stab := alt_pressed or (alt_held and not wants_attack)
 		if (not wants_attack and not wants_stab) or cooldown > 0.00001:
@@ -343,7 +391,7 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		var throw_origin := eye_position() + throw_dir * 0.36
 		var throw_vel := throw_dir * speed + velocity * 0.35
 		var thrown_weapon := weapon
-		weapon = primary_weapon if primary_weapon in [RIFLE, AWP] else RIFLE
+		weapon = primary_weapon if is_primary(primary_weapon) else RIFLE
 		_show_avatar_weapon()
 		return {"throw": g_idx, "weapon": thrown_weapon, "origin": throw_origin,
 			"velocity": throw_vel, "underhand": underhand, "shots": shots}
@@ -355,27 +403,32 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		if reloading == 0.0:
 			rounds[weapon] = CAPACITY[weapon]
 	var manual_reload: bool = bool(command.get("reload", false)) and rounds[weapon] < CAPACITY[weapon]
-	if reloading == 0.0 and (manual_reload or rounds[weapon] <= 0):
+	if reloading == 0.0 and silencer_timer == 0.0 and (manual_reload or rounds[weapon] <= 0):
 		reloading = RELOAD_DURATION[weapon]
 		zoom_level = 0
 		scope_settle = 0.0
 		_bolt_rescope = 0
 
-	if not wants_attack or cooldown > 0.00001 or reloading > 0.0 or rounds[weapon] <= 0:
+	if not wants_attack or cooldown > 0.00001 or reloading > 0.0 or silencer_timer > 0.0 or rounds[weapon] <= 0:
 		if zoom_event >= 0:
 			return {"zoom_changed": zoom_event, "origin": eye_position()}
+		if silencer_event >= 0:
+			return {"silencer_toggle": silencer_event == 1, "origin": eye_position()}
 		return {}
 
 	var fire_interval: float = FIRE_CYCLE[weapon]
 	# Carry the fraction of a physics step between automatic shots at 600 RPM.
 	var lateness := 0.0
-	if weapon == RIFLE and continued_fire and previous_cooldown > 0.0 and streak > 0:
+	if (weapon == RIFLE or weapon == M4A1S) and continued_fire and previous_cooldown > 0.0 and streak > 0:
 		lateness = maxf(0.0, -cooldown)
 	cooldown = fire_interval - lateness
 	rounds[weapon] -= 1
 	shots += 1
 	last_fire = spread_degrees()
-	fire_inaccuracy += SHOT_PENALTY[weapon]
+	var penalty := float(SHOT_PENALTY[weapon])
+	if weapon == M4A1S and not m4_silenced:
+		penalty *= 1.5
+	fire_inaccuracy += penalty
 	streak += 1
 	accuracy_recovery_shots = streak
 	var offset := Vector2.ZERO
@@ -387,6 +440,10 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 	if weapon == RIFLE:
 		shot_recoil = _rifle_recoil.fire(lateness)
 		recoil = _rifle_recoil.aim_offset(_rifle_recoil.elapsed)
+	elif weapon == M4A1S:
+		var rscale := 1.0 if m4_silenced else M4_UNSILENCED_RECOIL_SCALE
+		shot_recoil = _m4_recoil.fire(lateness, rscale)
+		recoil = _m4_recoil.aim_offset(_m4_recoil.elapsed)
 	elif weapon == AWP:
 		shot_recoil = recoil
 		recoil += Vector2(0.0, 3.2)
@@ -401,7 +458,8 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		pitch + deg_to_rad(shot_recoil.y + offset.y))
 	if rounds[weapon] == 0:
 		reloading = RELOAD_DURATION[weapon]
-	return {"origin": eye_position(), "direction": direction_of_shot, "weapon": weapon, "shots": shots}
+	return {"origin": eye_position(), "direction": direction_of_shot, "weapon": weapon, "shots": shots,
+		"silenced": (weapon == M4A1S and m4_silenced) or weapon == PISTOL}
 
 func _recover_accuracy(dt: float) -> void:
 	if fire_inaccuracy == 0.0:
@@ -411,6 +469,11 @@ func _recover_accuracy(dt: float) -> void:
 		var burst_weight := clampf((accuracy_recovery_shots - 2) / 3.0, 0.0, 1.0)
 		var standing := lerpf(RIFLE_SINGLE_RECOVERY, 0.506, burst_weight)
 		var crouching := lerpf(0.305, 0.420, burst_weight)
+		recovery_time = lerpf(standing, crouching, _stance)
+	elif weapon == M4A1S:
+		var burst_weight := clampf((accuracy_recovery_shots - 2) / 3.0, 0.0, 1.0)
+		var standing := lerpf(M4_SINGLE_RECOVERY, 0.455, burst_weight)
+		var crouching := lerpf(0.280, 0.380, burst_weight)
 		recovery_time = lerpf(standing, crouching, _stance)
 	fire_inaccuracy *= pow(FIRE_RECOVERY_FRACTION, dt / recovery_time)
 	if fire_inaccuracy <= SHOT_PENALTY[weapon] * FIRE_RECOVERY_FRACTION:
@@ -505,7 +568,7 @@ static func ground_friction_step(speed: float, dt: float) -> float:
 	return (1.0 - pow(reference_retained, dt * GROUND_REFERENCE_HZ)) / FRICTION
 
 func _can_equip(slot: int) -> bool:
-	if (slot >= PISTOL and slot <= KNIFE) or slot == AWP:
+	if (slot >= PISTOL and slot <= KNIFE) or slot == AWP or slot == M4A1S:
 		return true
 	if slot == FLASH:
 		return grenades[0] > 0
@@ -534,8 +597,25 @@ func spread_degrees() -> float:
 		var move_unscoped := minf(excess_awp / (1.0 - ACCURATE_SPEED_RATIO), 1.0) * 4.8
 		var air_unscoped := 7.5 if not grounded else 0.0
 		return base_noscope + move_unscoped + air_unscoped + fire_inaccuracy * 0.4
+	if not is_gun(weapon):
+		return 0.0
 	var run_speed := float(RUN_SPEED[weapon]) * UNIT
-	if weapon >= KNIFE or (grounded and accuracy_speed <= run_speed * ACCURATE_SPEED_RATIO + SPEED_ROUNDOFF):
+	if weapon == M4A1S:
+		var stationary_m4 := grounded and accuracy_speed <= run_speed * ACCURATE_SPEED_RATIO + SPEED_ROUNDOFF
+		if m4_silenced and stationary_m4:
+			return 0.0
+		if not m4_silenced and stationary_m4:
+			return M4_UNSILENCED_STAND_SPREAD + fire_inaccuracy * 0.45
+		var ratio_m4 := accuracy_speed / run_speed
+		var excess_m4 := maxf(ratio_m4 - ACCURATE_SPEED_RATIO, 0.0)
+		var moving_m4 := minf(excess_m4 / (RIFLE_MAX_SPREAD_SPEED_RATIO - ACCURATE_SPEED_RATIO), 1.0)
+		var airborne_m4 := (4.2 if m4_silenced else 6.0) if not grounded else 0.0
+		var base_m4 := float(BASE_SPREAD[M4A1S]) * (1.0 if m4_silenced else 1.55)
+		var move_scale := M4_MOVEMENT_SPREAD * (1.0 if m4_silenced else 1.45)
+		var stationary_cone_m4 := tan(deg_to_rad(base_m4 + fire_inaccuracy))
+		var movement_cone_m4 := pow(moving_m4, RIFLE_MOVEMENT_CURVE) * move_scale
+		return rad_to_deg(atan(stationary_cone_m4 + movement_cone_m4)) + airborne_m4
+	if grounded and accuracy_speed <= run_speed * ACCURATE_SPEED_RATIO + SPEED_ROUNDOFF:
 		return 0.0
 	var ratio := accuracy_speed / run_speed
 	var excess_speed := maxf(ratio - ACCURATE_SPEED_RATIO, 0.0)
@@ -552,16 +632,17 @@ func state() -> Dictionary:
 	return {"position": global_position, "velocity": velocity, "yaw": yaw, "pitch": pitch,
 		"stance": _stance, "grounded": grounded, "weapon": weapon, "primary_weapon": primary_weapon,
 		"zoom_level": zoom_level, "scope_settle": scope_settle, "bolt_rescope": _bolt_rescope,
+		"m4_silenced": m4_silenced, "silencer_timer": silencer_timer, "silencer_target": _silencer_target,
 		"rounds": rounds.duplicate(), "grenades": grenades.duplicate(), "has_c4": has_c4,
 		"fire_inaccuracy": fire_inaccuracy, "accuracy_recovery_shots": accuracy_recovery_shots,
 		"cooldown": cooldown, "reloading": reloading, "streak": streak,
-		"shots": shots, "recoil": recoil, "rifle_recoil": _rifle_recoil.state(),
+		"shots": shots, "recoil": recoil, "rifle_recoil": _rifle_recoil.state(), "m4_recoil": _m4_recoil.state(),
 		"fire_held": _fire_held, "fire_alt_held": _fire_alt_held, "knife_rapid": _knife_rapid}
 
 func proxy_state() -> Array:
 	return [global_position, yaw, pitch, _stance, weapon, shots, alive, team,
 		rounds[weapon] if is_gun(weapon) else 0, reloading > 0.0,
-		grenades[0], grenades[1], has_c4, zoom_level]
+		grenades[0], grenades[1], has_c4, zoom_level, m4_silenced]
 
 func restore_proxy(data: Array) -> void:
 	if data.size() < 8:
@@ -583,6 +664,7 @@ func restore_proxy(data: Array) -> void:
 		grenades[1] = int(data[11])
 		has_c4 = bool(data[12])
 	zoom_level = int(data[13]) if data.size() >= 14 else 0
+	m4_silenced = bool(data[14]) if data.size() >= 15 else true
 	_apply_stance()
 	_show_avatar_weapon()
 	if alive and weapon == KNIFE and shots > old_shots:
@@ -601,6 +683,9 @@ func restore(data: Dictionary) -> void:
 	zoom_level = int(data.get("zoom_level", 0))
 	scope_settle = float(data.get("scope_settle", 0.0))
 	_bolt_rescope = int(data.get("bolt_rescope", 0))
+	m4_silenced = bool(data.get("m4_silenced", true))
+	silencer_timer = float(data.get("silencer_timer", 0.0))
+	_silencer_target = bool(data.get("silencer_target", m4_silenced))
 	rounds = data["rounds"].duplicate()
 	if data.has("grenades"):
 		grenades = PackedInt32Array(data["grenades"])
@@ -613,6 +698,7 @@ func restore(data: Dictionary) -> void:
 	shots = data["shots"]
 	recoil = data["recoil"]
 	_rifle_recoil.restore(data.get("rifle_recoil", {}), recoil if weapon == RIFLE else Vector2.ZERO)
+	_m4_recoil.restore(data.get("m4_recoil", {}), recoil if weapon == M4A1S else Vector2.ZERO)
 	_fire_held = data["fire_held"]
 	_fire_alt_held = bool(data.get("fire_alt_held", false))
 	_knife_rapid = float(data.get("knife_rapid", 0.0))

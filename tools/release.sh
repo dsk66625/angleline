@@ -107,6 +107,7 @@ shared_gates() {
   queue_gate "${prefix}utility-bomb" '^UTILITY_BOMB_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}utility_bomb_check.gd"
   queue_gate "${prefix}radar" '^RADAR_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}radar_check.gd"
   queue_gate "${prefix}awp" '^AWP_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}awp_check.gd"
+  queue_gate "${prefix}m4" '^M4_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}m4_check.gd"
   queue_gate "${prefix}fov" '^FOV_CHECK errors=0[[:space:]]*$' "$@" --resolution 2560x1440 --script "${driver}fov_check.gd"
   queue_gate "${prefix}weapon" '^WEAPON_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}weapon_check.gd"
   queue_gate "${prefix}kz" '^KZ_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}kz_check.gd"

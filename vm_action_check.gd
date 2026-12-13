@@ -21,6 +21,7 @@ func _run() -> void:
 	for gun in [TrialFighter.PISTOL, TrialFighter.RIFLE]:
 		_check_reload(gun)
 		_check_fire(gun)
+	_check_reload(TrialFighter.M4A1S)
 	_check_pistol_inspect()
 	_check_slash()
 	await _check_framing()
@@ -54,8 +55,9 @@ func _check_reload(gun: int) -> void:
 	var mag: Node3D = weapon.get_node("Mag")
 	var spare: Node3D = weapon.get_node("HandSupport/MagSpare")
 	var support: Node3D = spare.get_parent()
-	var fetch := 0.46 if gun == TrialFighter.RIFLE else 0.44
-	var seat := 0.72 if gun == TrialFighter.RIFLE else 0.74
+	var is_rifle := gun == TrialFighter.RIFLE or gun == TrialFighter.M4A1S
+	var fetch := 0.46 if is_rifle else 0.44
+	var seat := 0.72 if is_rifle else 0.74
 	var rest := mag.transform
 	var grip := spare.transform
 	_reload_phase(0.10)
@@ -87,8 +89,8 @@ func _check_reload(gun: int) -> void:
 	for i in carry_points.size():
 		gap = maxf(gap, carry_points[i].distance_to(mounted_points[i]))
 	_expect(gap < 0.0005, "Magazine jumped on seating for slot %s: %s m" % [gun, gap])
-	var rack := 0.84 if gun == TrialFighter.RIFLE else 0.86
-	var part: Node3D = weapon.get_node("Handle" if gun == TrialFighter.RIFLE else "Slide")
+	var rack := 0.84 if is_rifle else 0.86
+	var part: Node3D = weapon.get_node("Handle" if is_rifle else "Slide")
 	var moving_mesh: MeshInstance3D = part.get_child(0)
 	_reload_phase(rack)
 	var index: Node3D = support.get_node("IndexMCP/IndexPIP")

@@ -243,8 +243,10 @@ var _weapon_modal: CenterContainer
 var _weapon_modal_note: Label
 var _weapon_ak_card: PanelContainer
 var _weapon_awp_card: PanelContainer
+var _weapon_m4_card: PanelContainer
 var _weapon_ak_btn: Button
 var _weapon_awp_btn: Button
+var _weapon_m4_btn: Button
 var _scoreboard: CenterContainer
 var _sb_header: Label
 var _sb_score: Label
@@ -664,7 +666,7 @@ func _build_weapon_modal() -> void:
 	_weapon_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var panel := _panel(_weapon_modal, DARK, Color("#617775"), 24, 18)
 	var box := VBoxContainer.new()
-	box.custom_minimum_size.x = 580
+	box.custom_minimum_size.x = 840
 	box.add_theme_constant_override("separation", 10)
 	panel.add_child(box)
 
@@ -673,7 +675,7 @@ func _build_weapon_modal() -> void:
 	head.add_child(_label("主武器配置  ·  CS2 标准属性", 23, PAPER))
 	_spacer(head)
 	_button(head, "关闭 (B)", func() -> void: set_weapon_modal_open(false))
-	_weapon_modal_note = _label("按 1 / 2 快速切换主武器 · 键 7 可直接切 AWP · Esc / B 关闭", 13, MUTED)
+	_weapon_modal_note = _label("按 1 / 2 / 3 快速切换主武器 · 键 7 切 AWP · 键 8 切 M4A1-S · Esc / B 关闭", 13, MUTED)
 	box.add_child(_weapon_modal_note)
 
 	var cards := HBoxContainer.new()
@@ -699,6 +701,16 @@ func _build_weapon_modal() -> void:
 	col_awp.add_child(_label("弹匣 5 发 · 栓动 1.455 s · 换弹 3.67 s\n跑速 200 / 开镜 100 u/s · 切枪 1.25 s · 穿甲 97.5%", 13, MUTED))
 	col_awp.add_child(_label("有甲伤害：头 448 / 腹 140 / 胸 112 / 腿 86 · 双倍镜 40°/10°", 13, TEAM_B_COLOR))
 	_weapon_awp_btn = _button(col_awp, "2 · 装备 AWP", func() -> void: _pick_primary_weapon(TrialFighter.AWP))
+
+	_weapon_m4_card = _panel(cards, Color("#1a272b"), Color("#4f6668"), 14, 12)
+	_weapon_m4_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var col_m4 := VBoxContainer.new()
+	col_m4.add_theme_constant_override("separation", 5)
+	_weapon_m4_card.add_child(col_m4)
+	col_m4.add_child(_label("M4A1-S   消音步枪", 18, PAPER))
+	col_m4.add_child(_label("弹匣 20 发 · 600 RPM · 换弹 3.07 s\n跑速 225 u/s · 切枪 1.13 s · 穿甲 70%", 13, MUTED))
+	col_m4.add_child(_label("有甲伤害：头 92 / 腹 33 / 胸 26 / 腿 28 · 右键拆装消音器", 13, GREEN))
+	_weapon_m4_btn = _button(col_m4, "3 · 装备 M4A1-S", func() -> void: _pick_primary_weapon(TrialFighter.M4A1S))
 
 	var footer := _label("提示：USP-S（12 发 / 353 RPM / 换弹 2.20 s / 头 70 胸 17）与匕首（左划 34 / 右捅 55 / 背刺 153）已同步 CS2 数值", 12, MUTED)
 	footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -728,16 +740,17 @@ func set_weapon_modal_open(open: bool) -> void:
 
 
 func set_primary_weapon_state(active_primary: int, pending_primary: int = -1, note: String = "") -> void:
-	var shown := pending_primary if pending_primary in [TrialFighter.RIFLE, TrialFighter.AWP] else active_primary
-	var is_awp := shown == TrialFighter.AWP
-	_weapon_ak_card.add_theme_stylebox_override("panel", _box(Color("#1a272b"), GREEN if not is_awp else Color("#4f6668"), 14, 12))
-	_weapon_awp_card.add_theme_stylebox_override("panel", _box(Color("#1a272b"), GREEN if is_awp else Color("#4f6668"), 14, 12))
+	var shown := pending_primary if TrialFighter.is_primary(pending_primary) else active_primary
+	_weapon_ak_card.add_theme_stylebox_override("panel", _box(Color("#1a272b"), GREEN if shown == TrialFighter.RIFLE else Color("#4f6668"), 14, 12))
+	_weapon_awp_card.add_theme_stylebox_override("panel", _box(Color("#1a272b"), GREEN if shown == TrialFighter.AWP else Color("#4f6668"), 14, 12))
+	_weapon_m4_card.add_theme_stylebox_override("panel", _box(Color("#1a272b"), GREEN if shown == TrialFighter.M4A1S else Color("#4f6668"), 14, 12))
 	_weapon_ak_btn.text = "1 · 当前主武器 (AK-47)" if (active_primary == TrialFighter.RIFLE and pending_primary < 0) else "1 · 装备 AK-47"
 	_weapon_awp_btn.text = "2 · 当前主武器 (AWP)" if (active_primary == TrialFighter.AWP and pending_primary < 0) else "2 · 装备 AWP"
+	_weapon_m4_btn.text = "3 · 当前主武器 (M4A1-S)" if (active_primary == TrialFighter.M4A1S and pending_primary < 0) else "3 · 装备 M4A1-S"
 	if not note.is_empty():
 		_weapon_modal_note.text = note
 	else:
-		_weapon_modal_note.text = "按 1 / 2 快速切换主武器 · 键 7 可直接切 AWP · Esc / B 关闭"
+		_weapon_modal_note.text = "按 1 / 2 / 3 快速切换主武器 · 键 7 切 AWP · 键 8 切 M4A1-S · Esc / B 关闭"
 
 
 func _pick_modal_team(team: int) -> void:
@@ -1056,7 +1069,7 @@ func _build_pause() -> void:
 	columns.add_child(_radar_opt)
 	columns.add_child(_label("默认主武器", 15, PAPER))
 	_primary_opt = OptionButton.new()
-	for wlabel in ["AK-47 突击步枪", "AWP 狙击步枪"]:
+	for wlabel in ["AK-47 突击步枪", "AWP 狙击步枪", "M4A1-S 消音步枪"]:
 		_primary_opt.add_item(wlabel)
 	columns.add_child(_primary_opt)
 	_crosshair_page = VBoxContainer.new()
@@ -1815,6 +1828,7 @@ static func _weapon_name(slot: int) -> String:
 		TrialFighter.RIFLE: return "AK-47"
 		TrialFighter.KNIFE: return "刀"
 		TrialFighter.AWP: return "AWP"
+		TrialFighter.M4A1S: return "M4A1-S"
 		_: return "武器"
 
 
@@ -2133,7 +2147,7 @@ func load_values(settings: Dictionary) -> void:
 	if _radar_opt != null:
 		_radar_opt.select(clampi(int(settings.get("radar", 0)), 0, 2))
 	if _primary_opt != null:
-		_primary_opt.select(clampi(int(settings.get("primary", 0)), 0, 1))
+		_primary_opt.select(clampi(int(settings.get("primary", 0)), 0, 2))
 
 
 func _apply_and_resume() -> void:

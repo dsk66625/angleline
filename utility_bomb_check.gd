@@ -66,15 +66,15 @@ func _check_assets_and_audio() -> void:
 		_expect(wav != null and wav.mix_rate == 48000 and wav.stereo and wav.data.size() > 64,
 			"invalid procedural utility WAV: " + key)
 
-	# Verify VmWeapons builds all 7 slots (PISTOL..AWP).
+	# Verify VmWeapons builds all 8 slots (PISTOL..M4A1S).
 	var weapons: Array[Node3D] = VmWeapons.build_all()
-	_expect(weapons.size() == 7, "VmWeapons expected 7 weapon models, got %d" % weapons.size())
-	for slot in [Fighter.FLASH, Fighter.SMOKE, Fighter.C4, Fighter.AWP]:
+	_expect(weapons.size() == 8, "VmWeapons expected 8 weapon models, got %d" % weapons.size())
+	for slot in [Fighter.FLASH, Fighter.SMOKE, Fighter.C4, Fighter.AWP, Fighter.M4A1S]:
 		_expect(weapons[slot] is Node3D and weapons[slot].get_child_count() > 0,
 			"VmWeapons missing geometry for slot %d" % slot)
 	for node in weapons:
 		node.free()
-	print("UTILITY_ASSETS sfx=", expected_sfx.size(), " viewmodel_slots=7")
+	print("UTILITY_ASSETS sfx=", expected_sfx.size(), " viewmodel_slots=8")
 
 
 func _check_grenades_and_occlusion() -> void:

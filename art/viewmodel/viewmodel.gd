@@ -15,7 +15,7 @@ const SWING := 0.36
 const STAB_SWING := 0.72
 const FR_FLICK_DUR := 0.40
 const INSPECT_RELEASE := 0.14
-const INSPECT_TIME := [3.4, 3.0, 3.8, 1.8, 1.8, 2.0, 3.2]
+const INSPECT_TIME := [3.4, 3.0, 3.8, 1.8, 1.8, 2.0, 3.2, 3.2]
 enum KnifeAttack { SLASH_FOREHAND, SLASH_BACKHAND, STAB_FRONT, STAB_BACK }
 const BASE_POS := [
 	Vector3(0.16, -0.075, -0.42),
@@ -25,6 +25,7 @@ const BASE_POS := [
 	Vector3(0.13, -0.095, -0.32),
 	Vector3(0.02, -0.13, -0.33),
 	Vector3(0.168, -0.128, -0.525),
+	Vector3(0.148, -0.106, -0.505),
 ]
 const BASE_ROT := [
 	Vector3(-0.02, 0.10, 0.02),
@@ -34,6 +35,7 @@ const BASE_ROT := [
 	Vector3(0.06, -0.12, 0.04),
 	Vector3(0.46, 0.04, 0.0),
 	Vector3(-0.015, 0.08, 0.015),
+	Vector3(-0.02, 0.095, 0.02),
 ]
 const ELBOW_FIRE := Vector3(0.28, -0.31, -0.065)
 const ELBOW_SUPPORT := Vector3(-0.34, -0.36, -0.30)
@@ -68,6 +70,7 @@ var _fr_flick := 0.0
 var _trigger := 0.0
 var _cycle := 0.0
 var _awp_bolt := 0.0
+var _m4_silenced := true
 var _kick := Vector3.ZERO
 var _kick_rot := Vector3.ZERO
 var _sway := Vector2.ZERO
@@ -122,6 +125,8 @@ func deploy_duration(index: int) -> float:
 		return KNIFE_DEPLOY
 	if index == TrialFighter.AWP:
 		return 0.55
+	if index == TrialFighter.M4A1S:
+		return 0.36
 	return DEPLOY
 
 
@@ -177,7 +182,19 @@ func notify_attack(weapon: int, alt := false, backstab := false) -> void:
 		_kick += Vector3(0.0, 0.024, 0.095)
 		_kick_rot += Vector3(-0.20, 0.02, 0.03)
 		return
-	if weapon >= TrialFighter.FLASH:
+	if weapon == TrialFighter.M4A1S:
+		_flash = 0.036 if _m4_silenced else 0.048
+		_trigger = 0.09
+		_cycle = 0.06
+		_alt = -_alt
+		if _m4_silenced:
+			_kick += Vector3(0.0, 0.008, 0.036)
+			_kick_rot += Vector3(-0.065, 0.012 * _alt, 0.012 * _alt)
+		else:
+			_kick += Vector3(0.0, 0.013, 0.056)
+			_kick_rot += Vector3(-0.11, 0.022 * _alt, 0.022 * _alt)
+		return
+	if weapon == TrialFighter.FLASH or weapon == TrialFighter.SMOKE or weapon == TrialFighter.C4:
 		_kick += Vector3(0.0, 0.03, -0.08)
 		_kick_rot += Vector3(0.35, 0.0, 0.0)
 		return
@@ -218,7 +235,8 @@ func inspect() -> void:
 
 func firing() -> bool:
 	var flash: Node3D = _r.get("flash")
-	return flash != null and flash.visible
+	var flash_raw: Node3D = _r.get("flash_raw")
+	return (flash != null and flash.visible) or (flash_raw != null and flash_raw.visible)
 
 
 func _cancel_inspect() -> void:
@@ -257,6 +275,8 @@ func _deploy(index: int) -> void:
 		"mag": root.get_node_or_null("Mag"),
 		"spare": root.get_node_or_null("HandSupport/MagSpare"),
 		"flash": root.get_node_or_null("Flash"),
+		"flash_raw": root.get_node_or_null("FlashUnsilenced"),
+		"silencer": root.get_node_or_null("Silencer"),
 		"slide": root.get_node_or_null("Slide"),
 		"handle": root.get_node_or_null("Handle"),
 		"knife": root.get_node_or_null("Knife"),
@@ -283,6 +303,14 @@ func _reset_parts() -> void:
 	var flash: Node3D = _r.get("flash")
 	if flash:
 		flash.hide()
+	var flash_raw: Node3D = _r.get("flash_raw")
+	if flash_raw:
+		flash_raw.hide()
+	var silencer: Node3D = _r.get("silencer")
+	if silencer:
+		silencer.position = silencer.get_meta("home", silencer.position)
+		silencer.rotation = Vector3.ZERO
+		silencer.visible = _m4_silenced
 	var knife: Node3D = _r.get("knife")
 	if knife:
 		_spin_knife(0.0)
@@ -308,12 +336,13 @@ func _solve_reload_contacts() -> void:
 	_seat_rotation = (wrist.basis * home.basis.orthonormalized().inverse()).get_euler()
 
 	# Place the index pad on the moving mesh using its actual posed finger chain.
-	var rifle := _weapon == TrialFighter.RIFLE or _weapon == TrialFighter.AWP
+	var rifle := _weapon == TrialFighter.RIFLE or _weapon == TrialFighter.AWP or _weapon == TrialFighter.M4A1S
 	var part: Node3D = _r["handle"] if rifle else _r["slide"]
 	var mesh: MeshInstance3D = part.get_child(0)
 	var bounds := mesh.get_aabb()
 	var grip_point := bounds.get_center()
-	grip_point.x += bounds.size.x * (0.45 if rifle else -0.45)
+	var side_frac := -0.42 if _weapon == TrialFighter.M4A1S else (0.45 if rifle else -0.45)
+	grip_point.x += bounds.size.x * side_frac
 	if not rifle:
 		grip_point.z += bounds.size.z * 0.34
 	var hand: Dictionary = _r["support"]
@@ -321,7 +350,7 @@ func _solve_reload_contacts() -> void:
 	var index: Node3D = hand["nodes"]["index"][1]
 	var pad := support.to_local(index.to_global(Vector3.FORWARD * VmHands.LEN["index"].y * 0.65))
 	VmHands.curl_all(hand, hand["rest_pose"])
-	_rack_rotation = Vector3(-0.5, 0, 0.6) if rifle else Vector3(-0.7, 0, 0.4)
+	_rack_rotation = Vector3(-0.35, 0.15, 0.25) if _weapon == TrialFighter.M4A1S else (Vector3(-0.5, 0, 0.6) if rifle else Vector3(-0.7, 0, 0.4))
 	var basis := Basis.from_euler(_rack_rotation) * home.basis
 	_rack_offset = part.transform * (mesh.transform * grip_point) - basis * pad - home.origin
 
@@ -338,13 +367,21 @@ func _rest_hands() -> void:
 
 func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 	_clock += dt
+	_m4_silenced = player.m4_silenced
 	if player.weapon != _weapon:
 		_deploy(player.weapon)
 	if player.reloading > 0.0 and _state != "reload":
 		_cancel_inspect()
 		_state = "reload"
+	elif player.weapon == TrialFighter.M4A1S and player.silencer_timer > 0.0 and _state != "silencer":
+		_cancel_inspect()
+		_state = "silencer"
 	if _state == "reload":
 		if player.reloading <= 0.0:
+			_state = "idle"
+			_reset_parts()
+	elif _state == "silencer":
+		if player.weapon != TrialFighter.M4A1S or player.silencer_timer <= 0.0:
 			_state = "idle"
 			_reset_parts()
 	elif _state != "idle":
@@ -405,8 +442,20 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 		pos += Vector3(0.02, -0.022, 0.02) * tilt + Vector3(0.0, 0.074, -0.092) * lift
 		rot += Vector3(-0.12 * tilt, 0.30 * tilt, -0.38 * tilt)
 		_reload_hands(u)
+	elif _state == "silencer":
+		var su := player.silencer_progress()
+		var spose := _silencer_pose(su)
+		pos += spose[0]
+		rot += spose[1]
+		_silencer_hands(su, player.silencer_target_attached())
 	elif _state == "inspect":
 		inspect_phase = clampf(_t / _dur, 0.0, 1.0)
+	if _weapon == TrialFighter.M4A1S and _state != "silencer":
+		var sil_node: Node3D = _r.get("silencer")
+		if sil_node != null:
+			sil_node.visible = _m4_silenced
+			sil_node.position = sil_node.get_meta("home", sil_node.position)
+			sil_node.rotation = Vector3.ZERO
 	if _inspect_release > 0.0:
 		_inspect_release = maxf(0.0, _inspect_release - dt)
 		inspect_weight = smoothstep(0.0, INSPECT_RELEASE, _inspect_release)
@@ -453,7 +502,7 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 	rot += Vector3(0.0, 0.0, sin(_clock * 1.1) * 0.006)
 	var fire_live := _trigger > 0.0 or (_weapon == TrialFighter.KNIFE and (_state != "idle" or _inspect_release > 0.0 or _fr_flick > 0.0))
 	var pistol_inspect := _weapon == TrialFighter.PISTOL and inspect_phase >= 0.0
-	var sup_live := _state == "reload" or (pistol_inspect and inspect_weight > 0.0)
+	var sup_live := _state == "reload" or _state == "silencer" or (pistol_inspect and inspect_weight > 0.0)
 	if fire_live != _fire_live:
 		_fire_live = fire_live
 		if _r.get("fire") != null:
@@ -477,8 +526,17 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 		if _r.get("support") != null:
 			VmHands.aim_forearm(_r["support"], to_global(ELBOW_SUPPORT))
 	var flash: Node3D = _r["flash"]
-	if flash:
-		flash.visible = show_flash
+	var flash_raw: Node3D = _r.get("flash_raw")
+	if _weapon == TrialFighter.M4A1S:
+		if flash:
+			flash.visible = show_flash and _m4_silenced
+		if flash_raw:
+			flash_raw.visible = show_flash and not _m4_silenced
+	else:
+		if flash:
+			flash.visible = show_flash
+		if flash_raw:
+			flash_raw.visible = false
 	if animate_fire_parts:
 		_fire_parts()
 
@@ -490,6 +548,8 @@ func _fire_parts() -> void:
 	if fire != null and _weapon != TrialFighter.KNIFE:
 		var rest: Vector2 = fire["rest_pose"]["index"]
 		VmHands.curl(fire, "index", rest.x + 0.10 * pull, rest.y + 0.35 * pull)
+	if _weapon == TrialFighter.M4A1S:
+		return
 	if _weapon == TrialFighter.AWP:
 		var handle_awp: Node3D = _r.get("handle")
 		if handle_awp != null and _state != "reload":
@@ -727,7 +787,7 @@ func _deploy_hands(p: float) -> void:
 
 
 func _reload_hands(u: float) -> void:
-	var rifle := _weapon == TrialFighter.RIFLE or _weapon == TrialFighter.AWP
+	var rifle := _weapon == TrialFighter.RIFLE or _weapon == TrialFighter.AWP or _weapon == TrialFighter.M4A1S
 	var drop_start := 0.18 if rifle else 0.12
 	var dropped := 0.34 if rifle else 0.30
 	var fetch := 0.46 if rifle else 0.44
@@ -742,9 +802,9 @@ func _reload_hands(u: float) -> void:
 	mag.rotation = Vector3(0.45, 0.0, 0.18) * drop
 	spare.visible = u >= fetch and u < seat
 
-	var release_pos := Vector3(0, -0.020, 0.280) if rifle else Vector3(-0.020, -0.08, 0.06)
+	var release_pos := Vector3(0, -0.045, 0.195) if _weapon == TrialFighter.M4A1S else (Vector3(0, -0.020, 0.280) if rifle else Vector3(-0.020, -0.08, 0.06))
 	var pocket := Vector3(-0.06, -0.34, 0.18) if rifle else Vector3(-0.05, -0.33, 0.04)
-	var travel := 0.07 if rifle else 0.055
+	var travel := 0.065 if _weapon == TrialFighter.M4A1S else (0.07 if rifle else 0.055)
 	var stroke := sin(PI * clampf((u - rack) / 0.08, 0.0, 1.0)) ** 2
 	var rack_travel := Vector3(0, 0, travel * stroke)
 	var move := _keys(u, [
@@ -771,6 +831,60 @@ func _reload_hands(u: float) -> void:
 		VmHands.blend(support, _rack_grip, rest, smoothstep(rack + 0.08, 1.0, u))
 	var part: Node3D = _r["handle"] if rifle else _r["slide"]
 	part.position = (part.get_meta("home") as Vector3) + rack_travel
+
+
+func _silencer_pose(u: float) -> Array:
+	var lift := smoothstep(0.0, 0.16, u) * (1.0 - smoothstep(0.84, 1.0, u))
+	var settle := sin(PI * clampf((u - 0.18) / 0.64, 0.0, 1.0)) * 0.008
+	return [
+		Vector3(-0.042, 0.046 + settle, 0.095) * lift,
+		Vector3(0.06, 0.36, -0.22) * lift,
+	]
+
+
+func _silencer_hands(u: float, attaching: bool) -> void:
+	var sil: Node3D = _r.get("silencer")
+	var support = _r.get("support")
+	if sil == null or support == null:
+		return
+	var sil_home: Vector3 = sil.get_meta("home")
+	# Detach plays forward 0 -> 1; Attach plays the exact reverse choreography 1 -> 0!
+	var p := (1.0 - u) if attaching else u
+	var dir := 1.0 if attaching else -1.0
+	var twist_u := clampf((p - 0.18) / 0.50, 0.0, 1.0)
+	var turns := 3.0
+	var step_idx := floorf(twist_u * turns)
+	var step_frac := clampf(twist_u * turns - step_idx, 0.0, 1.0)
+	var turn_angle := (step_idx + _ease(step_frac)) * PI * dir
+	var wrist_twist := sin(PI * step_frac) * 0.65 * dir if (p > 0.18 and p < 0.68) else 0.0
+	var slide_z := -0.078 * _ease(twist_u)
+	var stow_u := clampf((p - 0.68) / 0.18, 0.0, 1.0)
+	var stow_e := _ease(stow_u)
+	sil.visible = p < 0.82
+	sil.position = sil_home + Vector3(0.0, 0.0, slide_z) + Vector3(-0.065, -0.26, 0.12) * stow_e
+	sil.rotation = Vector3(-0.35 * stow_e, 0.25 * stow_e, turn_angle)
+
+	var reach_off := Vector3(-0.006, 0.006, -0.345 + slide_z)
+	var stow_off := Vector3(-0.075, -0.29, -0.14)
+	var move := _keys(p, [
+		[0.00, Vector3.ZERO, Vector3.ZERO],
+		[0.18, Vector3(-0.006, 0.006, -0.345), Vector3(0.08, -0.12, 0.15)],
+		[0.68, reach_off, Vector3(0.08, -0.12, 0.15)],
+		[0.82, stow_off, Vector3(0.45, 0.25, -0.35)],
+		[1.00, Vector3.ZERO, Vector3.ZERO]])
+	var carry := smoothstep(0.08, 0.18, p) * (1.0 - smoothstep(0.84, 0.96, p))
+	_place_hand(support, move[0], move[1] + Vector3(0.0, 0.0, wrist_twist), carry)
+	var rest: Dictionary = support["rest_pose"]
+	if p < 0.16:
+		VmHands.blend(support, rest, _open_hand, smoothstep(0.0, 0.16, p))
+	elif p < 0.68:
+		# Grip tightly during each half-turn twist, relax slightly between re-grips!
+		var regrip := 1.0 - 0.35 * sin(PI * clampf((step_frac - 0.72) / 0.28, 0.0, 1.0)) if step_frac > 0.72 else 1.0
+		VmHands.blend(support, _open_hand, _mag_grip, regrip)
+	elif p < 0.84:
+		VmHands.blend(support, _mag_grip, _open_hand, smoothstep(0.76, 0.84, p))
+	else:
+		VmHands.blend(support, _open_hand, rest, smoothstep(0.84, 1.0, p))
 
 
 func _place_hand(rig: Dictionary, off: Vector3, rot: Vector3, carrying: float) -> void:
@@ -926,7 +1040,7 @@ func _inspect_pose(weapon: int, u: float) -> Array:
 			[0.72, Vector3(-0.068, 0.052, -0.052), Vector3(0.14, -0.44, 0.26)],
 			[0.86, Vector3(-0.048, 0.044, -0.044), Vector3(0.10, -0.18, 0.14)],
 			[1.00, Vector3.ZERO, Vector3.ZERO]])
-	if weapon == TrialFighter.RIFLE:
+	if weapon == TrialFighter.RIFLE or weapon == TrialFighter.M4A1S:
 		return _keys(u, [
 			[0.0, Vector3.ZERO, Vector3.ZERO],
 			[0.22, Vector3(0.02, 0.06, -0.06), Vector3(-0.15, 0.55, -0.60)],

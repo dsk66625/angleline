@@ -13,6 +13,16 @@ const IMPULSES := [
 	Vector2(6.481427, 29.291483), Vector2(-5.478941, 29.495443), Vector2(-12.813542, 27.125881),
 	Vector2(-21.770970, 20.640367), Vector2(-11.027329, 27.899784), Vector2(3.922194, 29.742499),
 ]
+# CS2 M4A1-S 20-shot silenced angular impulses (X is yaw left, Y is pitch up, deg/s).
+# Straight vertical climb (1-7) -> gentle left pull (8-13) -> smooth right hook (14-20).
+# Noticeably tighter & lower vertical climb (~5.6 deg) than AK-47 (~8.3 deg); unsilenced scales x1.32.
+const M4_IMPULSES := [
+	Vector2(-1.4, 15.8), Vector2(0.9, 16.8), Vector2(-0.7, 18.2), Vector2(1.4, 19.4),
+	Vector2(2.6, 20.2), Vector2(4.8, 20.5), Vector2(6.5, 20.1), Vector2(5.2, 19.6),
+	Vector2(9.2, 18.8), Vector2(10.8, 18.2), Vector2(8.1, 18.6), Vector2(3.8, 19.1),
+	Vector2(-2.6, 19.5), Vector2(-7.0, 19.2), Vector2(-10.5, 18.6), Vector2(-11.8, 18.2),
+	Vector2(-9.2, 18.5), Vector2(-4.8, 18.9), Vector2(1.8, 19.0), Vector2(4.2, 18.8),
+]
 const STEP := 1.0 / 128.0
 const CYCLE := 0.1
 const SERVER_HZ := 64.0
@@ -21,6 +31,7 @@ const VELOCITY_DECAY := 4.5
 const VELOCITY_RETAINED := exp(-VELOCITY_DECAY * STEP)
 const CENTER_EPSILON_DEG := 0.0625
 
+var _impulses: Array = IMPULSES
 # State immediately after the last shot, anchored to its scheduled time.
 var base_angle := Vector2.ZERO
 var base_velocity := Vector2.ZERO
@@ -30,6 +41,10 @@ var index_after_shot := 0.0
 var elapsed: float:
 	get:
 		return simulation_time - last_shot_time if index_after_shot > 0.0 else 0.0
+
+
+func _init(impulses: Array = IMPULSES) -> void:
+	_impulses = impulses
 
 func reset() -> void:
 	base_angle = Vector2.ZERO
@@ -64,7 +79,7 @@ func aim_offset(seconds: float) -> Vector2:
 	var offset := 2.0 * _angle_at(maxf(0.0, seconds - STEP))
 	return Vector2.ZERO if offset.length_squared() < CENTER_EPSILON_DEG * CENTER_EPSILON_DEG else offset
 
-func fire(lateness: float) -> Vector2:
+func fire(lateness: float, scale: float = 1.0) -> Vector2:
 	var interval := maxf(0.0, elapsed - lateness)
 	var shot_offset := aim_offset(interval)
 	var shot_time := simulation_time - lateness
@@ -74,7 +89,7 @@ func fire(lateness: float) -> Vector2:
 	var index := index_after_shot * pow(10.0, -decay_ticks / 32.0)
 	if index < 0.1:
 		index = 0.0
-	var impulse: Vector2 = IMPULSES[clampi(floori(index), 0, IMPULSES.size() - 1)]
+	var impulse: Vector2 = _impulses[clampi(floori(index), 0, _impulses.size() - 1)] * scale
 	# The outgoing ray samples the old state one reference step early. CS2 rebases
 	# the next impulse one step late. Both offsets are visible in shot telemetry.
 	base_angle = _angle_at(interval + STEP)

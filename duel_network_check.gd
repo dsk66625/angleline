@@ -372,7 +372,7 @@ func _strafe_to_lane(side_key: Key) -> bool:
 func _check_previous_protocol() -> bool:
 	var api: SceneMultiplayer = game.multiplayer
 	var send_legacy := func(id: int) -> void:
-		api.send_auth(id, "Angleline/MP/5|D01|elim".to_ascii_buffer())
+		api.send_auth(id, "Angleline/MP/6|D01|elim".to_ascii_buffer())
 	var mark_joined := func() -> void: probe_joined = true
 	var real_check := api.auth_callback
 	api.peer_authenticating.disconnect(game.link._send_protocol)
@@ -387,9 +387,9 @@ func _check_previous_protocol() -> bool:
 	api.peer_authenticating.connect(game.link._send_protocol)
 	api.auth_callback = real_check
 	game.link.room_opened.disconnect(mark_joined)
-	if not _check(not probe_joined and _in_range(), "host admitted the v0.17.0 protocol"):
+	if not _check(not probe_joined and _in_range(), "host admitted the v0.18.2 protocol"):
 		return false
-	print("DUEL_PROTOCOL_CHECK PASS incompatible=v0.17.0 game_started=0")
+	print("DUEL_PROTOCOL_CHECK PASS incompatible=v0.18.2 game_started=0")
 	return true
 
 

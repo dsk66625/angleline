@@ -12,7 +12,7 @@ const RUBBER := Color("#293337")
 const GLOVE := Color("#5f594c")
 const OPTIC := Color("#d89c4f")
 const REFLECTIVE := "reflective"
-enum { PISTOL, RIFLE, KNIFE, AWP }
+enum { PISTOL, RIFLE, KNIFE, AWP, M4A1S }
 const THIGH := 0.434
 const SHIN := 0.421
 const UPPER_ARM := 0.293
@@ -24,6 +24,7 @@ var _collar: MeshInstance3D
 var _body: MeshInstance3D
 var _aim := Node3D.new()
 var _weapons: Array[MeshInstance3D] = []
+var _m4_silencer: MeshInstance3D
 var _thighs: Array[MeshInstance3D] = []
 var _shins: Array[MeshInstance3D] = []
 var _sleeves: Array[MeshInstance3D] = []
@@ -222,6 +223,24 @@ func _build_weapons() -> void:
 	_pad(awp, RUBBER, Vector3(0.042, 0.042, 0.290), Vector3(0, 0.128, -0.055))
 	_pad(awp, ARMOUR, Vector3(0.044, 0.095, 0.082), Vector3(0, -0.012, -0.105))
 	_weapons.append(_mesh(_aim, "Awp", awp))
+	var m4 := {}
+	var m4_body := Color("#262d33")
+	var m4_poly := Color("#1c2126")
+	# AR receiver, classic fixed carry handle, collapsible carbine stock, A2 pistol grip,
+	# cylindrical handguard, A-frame front sight, birdcage barrel & straight 20-rd box mag.
+	_pad(m4, m4_body, Vector3(0.054, 0.070, 0.275), Vector3(0, 0.068, -0.040))
+	_pad(m4, m4_body, Vector3(0.030, 0.038, 0.195), Vector3(0, 0.118, -0.032))
+	_pad(m4, m4_poly, Vector3(0.048, 0.088, 0.205), Vector3(0, 0.052, 0.190), Vector3(-0.04, 0, 0))
+	_pad(m4, RUBBER, Vector3(0.048, 0.118, 0.056), Vector3(0, 0.0, 0.0), Vector3(-0.22, 0, 0))
+	_pad(m4, m4_poly, Vector3(0.054, 0.056, 0.200), Vector3(0, 0.066, -0.255))
+	_pad(m4, VmWeapons.STEEL_DARK, Vector3(0.024, 0.026, 0.190), Vector3(0, 0.072, -0.435))
+	_pad(m4, VmWeapons.STEEL_DARK, Vector3(0.030, 0.082, 0.034), Vector3(0, 0.100, -0.390))
+	_pad(m4, VmWeapons.STEEL, Vector3(0.038, 0.130, 0.066), Vector3(0, -0.032, -0.078))
+	var m4_mesh := _mesh(_aim, "M4", m4)
+	var m4_sil := {}
+	_pad(m4_sil, Color("#20252a"), Vector3(0.038, 0.038, 0.235), Vector3(0, 0.072, -0.630))
+	_m4_silencer = _mesh(m4_mesh, "Silencer", m4_sil)
+	_weapons.append(m4_mesh)
 
 
 ## Find the bend in a two-link chain of fixed lengths. The preferred bend
@@ -238,7 +257,7 @@ func _link(node: Node3D, start: Vector3, end: Vector3) -> void:
 	node.transform = Transform3D(Basis(Quaternion(Vector3.DOWN, (end - start).normalized())), start)
 
 
-func sync_pose(yaw: float, pitch: float, stance: float, weapon: int) -> void:
+func sync_pose(yaw: float, pitch: float, stance: float, weapon: int, m4_silenced: bool = true) -> void:
 	rotation.y = yaw
 	_aim.rotation.x = clampf(pitch, -0.65, 0.65)
 	if _stance != stance:
@@ -258,7 +277,8 @@ func sync_pose(yaw: float, pitch: float, stance: float, weapon: int) -> void:
 			var knee := _joint(hip, ankle, THIGH, SHIN, Vector3(side * 0.20, 0.0, -1.0))
 			_link(_thighs[i], hip, knee)
 			_link(_shins[i], knee, ankle)
-	var visual_weapon := weapon if (weapon >= PISTOL and weapon <= KNIFE) else (AWP if weapon == TrialFighter.AWP else KNIFE)
+	var visual_weapon := weapon if (weapon >= PISTOL and weapon <= KNIFE) else (
+		AWP if weapon == TrialFighter.AWP else (M4A1S if weapon == TrialFighter.M4A1S else KNIFE))
 	if _weapon != visual_weapon:
 		_weapon = visual_weapon
 		if _swing:
@@ -267,6 +287,8 @@ func sync_pose(yaw: float, pitch: float, stance: float, weapon: int) -> void:
 		for i in _weapons.size():
 			_weapons[i].visible = i == visual_weapon
 		_pose_grip(0.0)
+	if _m4_silencer != null:
+		_m4_silencer.visible = m4_silenced
 
 
 func _pose_grip(swing_angle: float) -> void:

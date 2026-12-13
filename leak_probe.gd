@@ -111,11 +111,16 @@ func _run() -> void:
 				# Bake all 3 tactical radar textures and verify clean RID disposal on exit.
 				for mid: String in ["RANGE", "D01", "DUST2"]:
 					game.hud.radar.ensure_map_texture(mid)
-				# Exercise AWP primary equip, dual-stage scope overlay, bolt & fire SFX.
+				# Exercise AWP & M4A1-S primary equip, dual-stage scope overlay, silencer & fire SFX.
 				game._select_primary_weapon(Game.Fighter.AWP, true)
 				game._play_awp_sound("zoom")
 				game._play_awp_sound("fire")
 				game._play_awp_sound("bolt")
+				game._select_primary_weapon(Game.Fighter.M4A1S, true)
+				game._play_m4_sound("fire_silenced")
+				game._play_m4_sound("fire_unsilenced")
+				game._play_m4_sound("silencer_detach")
+				game._play_m4_sound("silencer_attach")
 				game._play_knife_sound("deploy")
 				game._play_knife_sound("slash_1")
 				game._play_knife_sound("stab")

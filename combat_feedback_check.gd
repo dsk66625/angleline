@@ -142,7 +142,7 @@ func _check_hitgroups() -> void:
 	var groups := [Fighter.HIT_HEAD, Fighter.HIT_BODY, Fighter.HIT_STOMACH, Fighter.HIT_LEG]
 	var ratios := [0.89, 0.65, 0.46, 0.21]
 	# CS2 armored hitgroup damages at ~0.69 m ray hit distance (actor at x=1.1 -> hull face x=0.4064):
-	# USP-S [70, 17, 21, 26], AK-47 [111, 27, 34, 26], Knife LMB [34, 34, 34, 34], AWP [448, 112, 140, 86].
+	# USP-S [70, 17, 21, 26], AK-47 [111, 27, 34, 26], Knife LMB [34, 34, 34, 34], AWP [448, 112, 140, 86], M4A1-S [92, 26, 33, 28].
 	_expect([Fighter.HIT_NONE, Fighter.HIT_BODY, Fighter.HIT_HEAD, Fighter.HIT_LEG] == [0, 1, 2, 3],
 		"Hitgroup IDs differ from the network contract")
 	var rays := 0
@@ -152,7 +152,7 @@ func _check_hitgroups() -> void:
 			victim.step({"crouch": crouch}, DT)
 		_expect(is_equal_approx(victim.stance_ratio(), 1.0 if crouch else 0.0), "Test stance did not settle")
 		var height: float = Fighter.DUCK_HEIGHT if crouch else Fighter.STAND_HEIGHT
-		for weapon in [Fighter.PISTOL, Fighter.RIFLE, Fighter.KNIFE, Fighter.AWP]:
+		for weapon in [Fighter.PISTOL, Fighter.RIFLE, Fighter.KNIFE, Fighter.AWP, Fighter.M4A1S]:
 			for i in groups.size():
 				var origin := victim.global_position + Vector3(1.1, height * ratios[i], 0)
 				var shot := {"origin": origin, "direction": Vector3.LEFT, "range": Fighter.KNIFE_REACH,
