@@ -115,15 +115,15 @@ static func build(materials: Dictionary, side: int, pose: Dictionary, live: Dict
 		VmGeo.loft(palm, VmGeo.MATTE, GLOVE, [
 			Vector4(-0.027, 0.000, 0.007, 0.007), Vector4(-0.017, 0.003, 0.013, 0.014),
 			Vector4(0.001, 0.004, 0.0145, 0.015), Vector4(0.016, 0.002, 0.011, 0.012),
-			Vector4(0.026, 0.000, 0.006, 0.007)], Vector3(0.028, -0.003, -0.031),
-			Vector3(0.08, -0.13, 0), 16, 0.88)
+			Vector4(0.026, 0.000, 0.006, 0.007)], Vector3(mirror * -0.028, -0.003, -0.031),
+			Vector3(0.08, mirror * 0.13, 0), 16, 0.88)
 		VmGeo.loft(palm, VmGeo.MATTE, CUFF, [
 			Vector4(-0.009, 0.0, 0.032, 0.0195), Vector4(-0.005, 0.0, 0.035, 0.0220),
 			Vector4(0.000, 0.0, 0.035, 0.0222), Vector4(0.005, 0.0, 0.0335, 0.0215),
 			Vector4(0.009, 0.0, 0.031, 0.0195)],
-			Vector3(0.001, 0.0035, 0.006), Vector3(0.07, -0.10, 0), 24, 0.86)
-		VmGeo.cyl(palm, VmGeo.MATTE, Color("#1f2428"), 0.0042, 0.0026, Vector3(-0.021, 0.0185, 0.006),
-			Vector3(0.10, 0.0, 0.68), 14)
+			Vector3(mirror * -0.001, 0.0035, 0.006), Vector3(0.07, mirror * 0.10, 0), 24, 0.86)
+		VmGeo.cyl(palm, VmGeo.MATTE, Color("#1f2428"), 0.0042, 0.0026, Vector3(mirror * 0.021, 0.0185, 0.006),
+			Vector3(0.10, 0.0, mirror * -0.68), 14)
 	var sleeve := {}
 	var wrist := Vector3(0, 0.001, 0.025)
 	# Snug cuff insertion tucked cleanly inside the glove cuff, widening smoothly

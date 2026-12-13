@@ -268,109 +268,120 @@ static func _attach_spare(support: Dictionary, seated: Node3D) -> void:
 static func build_knife(mats: Dictionary, hands := true) -> Node3D:
 	var root := Node3D.new()
 	root.name = "KnifeKarambit"
-	# CS2 Karambit reverse (icepick) grip:
-	# Handle sweeps gently right-forward-down through the closed fist; index finger
-	# hooks the beveled steel pommel ring; sculpted G-10 curved handle with 3 finger
-	# choils exits the pinky side into the broad gleaming tiger-claw crescent blade
-	# whose concave hollow-grind edge faces up-left and gleams toward the camera.
-	var fwd := Vector3(0.84, -0.26, -0.48).normalized()
-	var side := fwd.cross(Vector3.UP).normalized()
-	var solved := VmHands.wrap_pose(Vector3.ZERO, -fwd, -(Vector3.UP * 0.92 + side * 0.86), -side, 0.0125, 0.16)
+	# Authentic CS2 Karambit Silat reverse-grip idle pose (matched to 4K CS2 reference):
+	# - Right fist sits pronated with the 4 dorsal knuckles facing UP & slightly toward camera.
+	# - Forearm enters cleanly at ~42 deg from lower-right; pommel ring peeks on the left edge
+	#   of the index knuckle; sculpted 3-groove G-10 handle exits the pinky side to the right.
+	# - Blade lies coplanar with the full-tang ring & palm plane (concave edge facing the
+	#   curled fingers, flat playside facing dorsal/camera, spin axis = dorsal normal), which
+	#   makes Idle, Draw spin, Upright Playside Inspect, and Open-Palm Backside Inspect all
+	#   emerge from ONE single physically accurate rigid-body grip!
+	var dorsal := Vector3(0.04, 0.82, 0.57).normalized()
+	var forearm := Vector3(0.46, -0.44, 0.77).normalized()
+	forearm = (forearm - dorsal * forearm.dot(dorsal)).normalized()
+	var fwd := dorsal.cross(forearm).normalized()
+	var solved := VmHands.wrap_pose(Vector3.ZERO, -fwd, -dorsal, -forearm, 0.0132, 0.22)
 	var kpose: Dictionary = solved["pose"].duplicate()
-	kpose["index"] = Vector2(kpose["index"].x, kpose["index"].y + 0.12)
-	kpose["thumb"] = Vector2(-0.22, 1.62)
+	kpose["index"] = Vector2(kpose["index"].x * 0.94, kpose["index"].y + 0.10)
+	kpose["thumb"] = Vector2(-0.18, 1.58)
 	if hands:
-		var thumb_basis := Basis(Vector3.BACK, 1.44) * Basis(Vector3.UP, 0.10)
-		var thumb_mount := Transform3D(thumb_basis, Vector3(0.031, -0.002, -0.023))
+		var thumb_basis := Basis(Vector3.BACK, 1.48) * Basis(Vector3.UP, 0.24)
+		var thumb_mount := Transform3D(thumb_basis, Vector3(0.030, -0.001, -0.024))
 		var dip: Dictionary = solved["dip"].duplicate()
-		dip["thumb"] = 0.48
+		dip["thumb"] = 0.54
 		var rig := VmHands.build(mats, VmHands.RIGHT, kpose, {"middle": 2, "ring": 2, "pinky": 2, "thumb": 2},
-			true, dip, 1.06, 0.36, false, thumb_mount)
+			true, dip, 1.12, 0.38, false, thumb_mount)
 		VmHands.place(rig, solved)
 		VmHands.curl_all(rig, kpose)
 		rig["root"].name = "HandFire"
 		rig["rest_pose"] = kpose
 		root.add_child(rig["root"])
 		root.set_meta("handfire_rig", rig)
-		# True LEFT tactical guard hand (VmHands.LEFT — thumb properly on the inner-right side!):
-		# enters smoothly from bottom-left with naturally staggered martial-arts guard fingers.
-		var lfinger := Vector3(0.64, 0.18, -0.75).normalized()
+		# Authentic CS2 LEFT martial-arts guard hand (VmHands.LEFT with det=-1 matching VmHands.LEFT
+		# local -X thumb/index anatomy): enters from bottom-left at ~25 deg, dorsal knuckles tilted
+		# up-left, index & middle extended confidently toward center, thumb splayed down-right in
+		# CS2's unmistakable open-V guard silhouette!
+		var lfinger := Vector3(0.76, 0.24, -0.60).normalized()
 		var lz := -lfinger
-		var lback := Vector3(-0.34, 0.86, 0.38).normalized()
+		var lback := Vector3(-0.28, 0.84, 0.46).normalized()
 		var ly := (lback - lz * lback.dot(lz)).normalized()
-		var lx := ly.cross(lz).normalized()
+		var lx := -ly.cross(lz).normalized() # det=-1 maps VmHands.LEFT (-X index/thumb) to INNER-RIGHT!
 		var lsolved := {
 			"basis": Basis(lx, ly, lz),
-			"origin": Vector3(-0.265, -0.034, -0.028),
+			"origin": Vector3(-0.172, 0.004, 0.016),
 			"pose": {
-				"index": Vector2(0.20, 0.24),
-				"middle": Vector2(0.28, 0.34),
-				"ring": Vector2(0.38, 0.46),
-				"pinky": Vector2(0.48, 0.56),
-				"thumb": Vector2(0.20, 0.24),
+				"index": Vector2(0.08, 0.10),
+				"middle": Vector2(0.14, 0.16),
+				"ring": Vector2(0.28, 0.34),
+				"pinky": Vector2(0.42, 0.48),
+				"thumb": Vector2(0.14, 0.16),
 			},
-			"dip": {"index": 0.22, "middle": 0.28, "ring": 0.34, "pinky": 0.40, "thumb": 0.18},
+			"dip": {"index": 0.10, "middle": 0.14, "ring": 0.24, "pinky": 0.32, "thumb": 0.12},
 		}
+		# Splay left thumb forward & down-right (toward -X inner-right) for CS2's iconic V-gap!
 		var lthumb_mount := Transform3D(
-			Basis(Vector3.UP, 0.28) * Basis(Vector3.RIGHT, 0.10) * Basis(Vector3.BACK, -0.18),
-			Vector3(-0.030, -0.006, -0.026)
+			Basis(Vector3.UP, 0.42) * Basis(Vector3.RIGHT, -0.22) * Basis(Vector3.BACK, 0.22),
+			Vector3(-0.032, -0.008, -0.024)
 		)
 		var lrig := VmHands.build(mats, VmHands.LEFT, lsolved["pose"], {}, false,
-			lsolved["dip"], 1.04, 0.36, false, lthumb_mount)
+			lsolved["dip"], 1.12, 0.38, false, lthumb_mount)
 		VmHands.place(lrig, lsolved)
 		lrig["root"].name = "HandSupport"
 		lrig["rest_pose"] = lsolved["pose"]
 		root.add_child(lrig["root"])
 		root.set_meta("handsupport_rig", lrig)
 
-	# Pommel finger ring loops the index proximal phalanx (pivot for all CS2 Karambit spins!).
+	# Coplanar CS2 full-tang blade/handle/ring plane aligned directly with the right hand:
+	# +X (fwd) along handle from index->pinky, +Y (k_up) toward curled fingers & concave edge,
+	# +Z (k_norm) along dorsal normal (playside normal & index-finger spin axis!).
+	var k_norm: Vector3 = solved["basis"].y.normalized()
+	var k_fwd := (fwd - k_norm * fwd.dot(k_norm)).normalized()
+	var k_up := k_norm.cross(k_fwd).normalized()
+	var kbasis := Basis(k_fwd, k_up, k_norm)
+	root.set_meta("idle_triad", kbasis)
+
+	# Pommel finger ring loops right around the index finger proximal phalanx, coplanar with
+	# the handle & blade so it peeks subtly at the left edge of the index knuckle in idle and
+	# spins cleanly in-plane during Draw & Inspect!
 	var mcp: Vector3 = solved["origin"] + solved["basis"] * Vector3(0.026, 0.002, VmHands.KNUCKLE_Z)
 	var prox: Vector3 = solved["basis"] * (Basis.from_euler(Vector3(-kpose["index"].x, 0, 0)) * Vector3(0, 0, -1))
-	var finger_axis := prox.normalized()
-	var ring_axis := finger_axis.rotated(fwd, deg_to_rad(-11.0))
-	var rim_side := (-fwd + Vector3.DOWN * 0.72).slide(finger_axis).normalized()
-	var ring_center := mcp + finger_axis * 0.020 + rim_side * 0.0032
-	var ring_radius := 0.0155
-
-	# Local Karambit plane: +X along handle->blade, +Y toward concave/inner finger-choil & cutting edge, +Z blade normal.
-	var ycol := (Vector3.UP - fwd * fwd.dot(Vector3.UP)).normalized()
-	var zcol := fwd.cross(ycol).normalized()
-	var kbasis := Basis(fwd, ycol, zcol)
+	var raw_ring := mcp + prox.normalized() * 0.018
+	# Project ring center onto the handle/blade plane (k_norm = 0) so full tang is dead straight.
+	var ring_center := raw_ring - k_norm * raw_ring.dot(k_norm)
+	var ring_axis := k_norm
+	var ring_radius := 0.0138
 	var knife := {}
 
-	# 1. Ergonomic CS2 curved handle: full-tang steel liner + sculpted 3-groove G-10 polymer scales + Torx pins!
+	# 1. Ergonomic CS2 curved handle tucked snugly inside the fist so the 3 finger grooves sit
+	#    directly under the curled fingers and the blade heel emerges cleanly from the pinky side!
+	var handle_shift := -k_fwd * 0.022
 	var handle_geo := {}
 	_karambit_handle_faces(handle_geo)
-	VmHands._bake_parts(knife, handle_geo, Transform3D(kbasis, Vector3.ZERO))
+	VmHands._bake_parts(knife, handle_geo, Transform3D(kbasis, handle_shift))
 
 	# 2. Tapered full-tang steel neck joining the upper handle cleanly into the pommel finger ring.
-	var neck_start := -fwd * 0.016 - ycol * 0.002
+	var neck_start := handle_shift - k_fwd * 0.016 - k_up * 0.002
 	var neck_rim := ring_center + (neck_start - ring_center).slide(ring_axis).normalized() * (ring_radius - 0.001)
 	var neck := neck_rim - neck_start
 	var sb := Basis(Quaternion(Vector3.BACK, neck.normalized()))
 	VmGeo.loft(knife, VmGeo.BLADE_METAL, HANDLE_LINER, [
-		Vector4(0.0, 0.0, 0.0072, 0.0064),
-		Vector4(neck.length() * 0.55, 0.0, 0.0056, 0.0054),
-		Vector4(neck.length(), 0.0, 0.0044, 0.0044)], neck_start, sb.get_euler(), 12)
+		Vector4(0.0, 0.0, 0.0070, 0.0062),
+		Vector4(neck.length() * 0.55, 0.0, 0.0054, 0.0052),
+		Vector4(neck.length(), 0.0, 0.0042, 0.0042)], neck_start, sb.get_euler(), 12)
 
-	# 3. High-res beveled steel pommel finger ring + subtle inner chamfer band.
-	var ry := ring_axis
-	var rx := ry.cross(Vector3(0, 0, 1))
-	if rx.length() < 0.1:
-		rx = ry.cross(Vector3(1, 0, 0))
-	rx = rx.normalized()
-	var rb := Basis(rx, ry, rx.cross(ry))
-	VmGeo.torus(knife, VmGeo.BLADE_METAL, BLADE_BEVEL, ring_radius, 0.0033, ring_center, rb.get_euler(), 24, 14)
-	VmGeo.torus(knife, VmGeo.BLADE_METAL, BLADE_FULLER, ring_radius + 0.0022, 0.0011, ring_center, rb.get_euler(), 24, 10)
+	# 3. High-res beveled steel pommel finger ring + subtle inner chamfer band (coplanar with kbasis!).
+	var rb := Basis(k_fwd, k_norm, -k_up)
+	VmGeo.torus(knife, VmGeo.BLADE_METAL, BLADE_BEVEL, ring_radius, 0.0029, ring_center, rb.get_euler(), 24, 14)
+	VmGeo.torus(knife, VmGeo.BLADE_METAL, BLADE_FULLER, ring_radius + 0.0019, 0.0010, ring_center, rb.get_euler(), 24, 10)
 
 	# 4. Iconic CS2 sweeping tiger-claw crescent blade emerging cleanly from the curved handle heel!
 	var blade := {}
 	_blade_faces(blade)
-	# Bolster meets the handle end at x = 0.126, y = -0.004 in kbasis space.
-	VmHands._bake_parts(knife, blade, Transform3D(kbasis, fwd * 0.124 - ycol * 0.004))
+	# Bolster meets the handle end at x = 0.124, y = -0.004 in kbasis space.
+	VmHands._bake_parts(knife, blade, Transform3D(kbasis, handle_shift + k_fwd * 0.124 - k_up * 0.004))
 
 	var knife_node := VmGeo.pivot_node(knife, mats, ring_center, "Knife")
-	knife_node.set_meta("spin_axis", finger_axis)
+	knife_node.set_meta("spin_axis", ring_axis)
 	root.add_child(knife_node)
 	root.set_meta("muzzle", Vector3.ZERO)
 	return root
@@ -464,20 +475,20 @@ static func _blade_faces(parts: Dictionary) -> void:
 	# Authentic CS2 stout sweeping tiger-claw crescent: broad heel, full-bodied curve,
 	# and a solid menacing talon tip (never hair-thin!).
 	var sections: Array[Vector4] = [
-		Vector4(0.000,  0.0092, -0.0148, 0.0044),
-		Vector4(0.012,  0.0114, -0.0185, 0.0044), # Sharpening choil heel swell
-		Vector4(0.026,  0.0120, -0.0196, 0.0043),
-		Vector4(0.041,  0.0135, -0.0182, 0.0041),
-		Vector4(0.056,  0.0165, -0.0148, 0.0038),
-		Vector4(0.070,  0.0212, -0.0095, 0.0034),
-		Vector4(0.083,  0.0278, -0.0022, 0.0029),
-		Vector4(0.095,  0.0362,  0.0072, 0.0024),
-		Vector4(0.105,  0.0462,  0.0188, 0.0019),
-		Vector4(0.112,  0.0570,  0.0322, 0.0015),
-		Vector4(0.116,  0.0672,  0.0468, 0.0011),
-		Vector4(0.118,  0.0756,  0.0612, 0.00080),
-		Vector4(0.1175, 0.0812,  0.0730, 0.00048),
-		Vector4(0.1155, 0.0844,  0.0836, 0.00018), # Crisp solid curved CS2 talon point
+		Vector4(0.000,  0.0094, -0.0150, 0.0044),
+		Vector4(0.011,  0.0116, -0.0188, 0.0044), # Sharpening choil heel swell
+		Vector4(0.024,  0.0124, -0.0198, 0.0043),
+		Vector4(0.038,  0.0140, -0.0184, 0.0041),
+		Vector4(0.052,  0.0170, -0.0150, 0.0038),
+		Vector4(0.066,  0.0215, -0.0100, 0.0034),
+		Vector4(0.079,  0.0276, -0.0030, 0.0029),
+		Vector4(0.090,  0.0352,  0.0055, 0.0024),
+		Vector4(0.100,  0.0438,  0.0158, 0.0019),
+		Vector4(0.107,  0.0526,  0.0274, 0.0015),
+		Vector4(0.111,  0.0608,  0.0400, 0.0011),
+		Vector4(0.1125, 0.0674,  0.0522, 0.00080),
+		Vector4(0.1118, 0.0718,  0.0626, 0.00048),
+		Vector4(0.1095, 0.0742,  0.0734, 0.00018), # Stout crisp curved CS2 talon point
 	]
 	# 8-rail faceted hollow-grind profile:
 	# 0: -Z spine top -> 1: -Z flat/ridge -> 2: -Z hollow bevel -> 3: razor edge (-0.05w)
