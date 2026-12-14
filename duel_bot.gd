@@ -232,16 +232,24 @@ func command(actor: Fighter, opponent: Fighter, delta: float) -> Dictionary:
 		if wish.length_squared() > 0.0:
 			_point_view(actor, cmd, wish, delta)
 		if behind_cover:
-			cmd.weapon = Fighter.RIFLE
-			cmd.reload = actor.weapon == Fighter.RIFLE and actor.reloading <= 0.0 and actor.rounds[Fighter.RIFLE] <= 12
+			var primary := _bot_primary(actor)
+			cmd.weapon = primary
+			var reload_at := maxi(6, int(Fighter.CAPACITY[primary] * 0.4))
+			cmd.reload = actor.weapon == primary and actor.reloading <= 0.0 and actor.rounds[primary] <= reload_at
 	var local := wish.rotated(Vector3.UP, -float(cmd.yaw))
 	cmd.move = Vector2(local.x, local.z)
 	return cmd
 
+
+static func _bot_primary(actor: Fighter) -> int:
+	return actor.primary_weapon if Fighter.is_primary(actor.primary_weapon) else Fighter.RIFLE
+
+
 func _engage(actor: Fighter, cmd: Dictionary, point: Vector3, dt: float) -> Vector3:
+	var primary := _bot_primary(actor)
 	var aim := point - actor.eye_position()
 	var distance := aim.length()
-	if (actor.weapon == Fighter.RIFLE and actor.rounds[Fighter.RIFLE] == 0
+	if (actor.weapon == primary and actor.rounds[primary] == 0
 			and distance < 5.5 and actor.rounds[Fighter.PISTOL] > 0):
 		cmd.weapon = Fighter.PISTOL
 	# Offset the intended sight angle. The fighter applies recoil to the actual shot.
@@ -266,7 +274,7 @@ func _engage(actor: Fighter, cmd: Dictionary, point: Vector3, dt: float) -> Vect
 			return Vector3.ZERO
 		return -Vector3(actor.velocity.x, 0, actor.velocity.z).normalized()
 	if actor.grounded and actor.spread_degrees() == 0.0 and error.length() < deg_to_rad(1.0):
-		cmd.fire = actor.weapon == Fighter.RIFLE
+		cmd.fire = actor.weapon == primary
 		cmd.fire_pressed = actor.weapon == Fighter.PISTOL and actor.cooldown <= dt
 	return Vector3.ZERO
 
@@ -391,6 +399,7 @@ func command_team(actor: Fighter, enemies: Array, ctx: Dictionary, delta: float)
 
 	# 3. Combat engagement against closest visible enemy!
 	var wish := Vector3.ZERO
+	var team_primary := _bot_primary(actor)
 	if visible and _contact >= float(REACTION[difficulty]):
 		# Occasional tactical smoke/flash throw by Standard/Hard Bots at mid-range!
 		if difficulty >= 1 and _util_cooldown <= 0.0 and best_dist >= 11.0 and best_dist <= 26.0 and not is_carrier:
@@ -407,12 +416,12 @@ func command_team(actor: Fighter, enemies: Array, ctx: Dictionary, delta: float)
 				cmd.weapon = Fighter.SMOKE
 				_util_cooldown = 0.30
 				return cmd
-		if actor.weapon >= Fighter.KNIFE:
-			cmd.weapon = Fighter.RIFLE
+		if not Fighter.is_gun(actor.weapon):
+			cmd.weapon = team_primary
 		wish = _engage(actor, cmd, best_point, delta)
 	else:
-		if actor.weapon >= Fighter.KNIFE:
-			cmd.weapon = Fighter.RIFLE
+		if not Fighter.is_gun(actor.weapon):
+			cmd.weapon = team_primary
 		# 4. Objective navigation in Dust2 Bomb Mode vs regular map patrol.
 		if game_mode == "bomb" and map_id == "DUST2":
 			if _bot_team == 0 and bstate == "dropped":
@@ -441,8 +450,9 @@ func command_team(actor: Fighter, enemies: Array, ctx: Dictionary, delta: float)
 		if wish.length_squared() > 0.0:
 			_point_view(actor, cmd, wish, delta)
 		if not any_exposed:
-			cmd.weapon = Fighter.RIFLE
-			cmd.reload = actor.weapon == Fighter.RIFLE and actor.reloading <= 0.0 and actor.rounds[Fighter.RIFLE] <= 12
+			cmd.weapon = team_primary
+			var team_reload_at := maxi(6, int(Fighter.CAPACITY[team_primary] * 0.4))
+			cmd.reload = actor.weapon == team_primary and actor.reloading <= 0.0 and actor.rounds[team_primary] <= team_reload_at
 
 	var local := wish.rotated(Vector3.UP, -float(cmd.yaw))
 	cmd.move = Vector2(local.x, local.z)

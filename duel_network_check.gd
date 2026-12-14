@@ -104,9 +104,8 @@ func _run_host() -> void:
 	# Round MUST remain live because teammate guest2 is still alive!
 	if not _check(game.duel.phase == "live", "round ended while teammate was still alive"):
 		return
-	await process_frame
-	if not _check(game._is_spectating() and game._spectate_id == g2_id and "橙方A2" in game.hud._spec_label.text,
-			"dead host did not spectate living teammate guest2"):
+	if not await _wait_for(func(): return game._is_spectating() and game._spectate_id == g2_id and "橙方A2" in game.hud._spec_label.text,
+			"dead host did not spectate living teammate guest2", 2000):
 		return
 	print("DUEL_SPECTATE role=host watching=橙方A2 round_still_live=1")
 
@@ -192,7 +191,10 @@ func _run_guest1() -> void:
 		return
 	if not await _wait_for(func(): return game.duel.phase == "live" and game.duel.round_number == 1, "round 1 live"):
 		return
-	print("DUEL_JOINED role=guest1 team=B")
+	if not _check(game.local_player.primary_weapon == game.local_player.M4A1S and game.local_player.weapon == game.local_player.M4A1S,
+			"Team B guest1 did not spawn with default M4A1-S"):
+		return
+	print("DUEL_JOINED role=guest1 team=B weapon=M4A1S")
 
 	# Round 1: strafe into east lane (from B spawn facing +Z, KEY_A moves +X!).
 	if not await _strafe_to_lane(KEY_A):
@@ -256,7 +258,10 @@ func _run_guest2() -> void:
 		return
 	if not await _wait_for(func(): return game.duel.phase == "live" and game.duel.round_number == 1, "round 1 live", 12000):
 		return
-	print("DUEL_JOINED role=guest2 team=A")
+	if not _check(game.local_player.primary_weapon == game.local_player.RIFLE and game.local_player.weapon == game.local_player.RIFLE,
+			"Team A guest2 did not spawn with default AK-47"):
+		return
+	print("DUEL_JOINED role=guest2 team=A weapon=AK47")
 
 	# Wait until host is dead AND late player has joined mid-round into Team A!
 	if not await _wait_for(func():
@@ -294,6 +299,9 @@ func _run_guest2() -> void:
 	if not await _wait_for(func(): return game.duel.phase == "live" and game.duel.round_number == 2, "guest2 round 2 live", 12000):
 		return
 	if not _check(game.local_player.position.z < -10.0, "guest2 did not spawn on Team B side after side switch"):
+		return
+	if not _check(game.local_player.primary_weapon == game.local_player.M4A1S and game.local_player.weapon == game.local_player.M4A1S,
+			"guest2 did not switch default primary to M4A1-S after changing to Team B"):
 		return
 	if not await _wait_for(func(): return game.duel.phase == "finished" and game.duel.score == [1, 5], "guest2 match finish", 30000):
 		return

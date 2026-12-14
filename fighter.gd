@@ -187,6 +187,12 @@ static func is_primary(slot: int) -> bool:
 	return slot == RIFLE or slot == AWP or slot == M4A1S
 
 
+static func default_primary_for_team(side: int) -> int:
+	if side == 1: # TEAM_B / CT
+		return M4A1S
+	return RIFLE # TEAM_A / T
+
+
 func silencer_progress() -> float:
 	if silencer_timer <= 0.0:
 		return 0.0
@@ -269,6 +275,8 @@ func step(command: Dictionary, dt: float) -> Dictionary:
 		if weapon == RIFLE or weapon == M4A1S:
 			recoil = Vector2.ZERO
 		weapon = next_weapon
+		if is_primary(weapon):
+			primary_weapon = weapon
 		_show_avatar_weapon()
 		cooldown = maxf(cooldown, float(DEPLOY_TIME[weapon]))
 		reloading = 0.0

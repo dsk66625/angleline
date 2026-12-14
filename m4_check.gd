@@ -30,6 +30,7 @@ func _run() -> void:
 	await _check_recoil_and_reload()
 	await _check_raycast_and_snapshots()
 	_check_models_and_audio()
+	await _check_faction_weapon_assignment()
 
 	game.queue_free()
 	await process_frame
@@ -434,3 +435,85 @@ func _check_models_and_audio() -> void:
 	_expect(raw_peak > sil_peak, "Unsilenced M4A1-S shot peak (%d) should exceed silenced peak (%d)" % [raw_peak, sil_peak])
 	_expect(game._m4_audio.size() == 6, "Expected 6 dedicated local M4A1-S audio voices")
 	print("M4_ASSETS vm_parts=6 avatar_3p_sil=ok sfx_48khz_stereo=8 peaks=%d/%d" % [sil_peak, raw_peak])
+
+
+func _check_faction_weapon_assignment() -> void:
+	# 1. Solo Bot Duel: Local (Team A / T) defaults to AK-47, AI Bot (Team B / CT) defaults to M4A1-S,
+	#    while local player can still freely override via B menu / hotkeys.
+	game.options["primary"] = 2 # Player's practice preference = M4A1-S
+	game._apply_options()
+	game._start_bot_duel(1)
+	await _ticks(4)
+	_expect(game.local_player.primary_weapon == Fighter.RIFLE and game.local_player.weapon == Fighter.RIFLE,
+		"Solo duel Team A player must default to AK-47 regardless of practice option")
+	_expect(game.remote_player.primary_weapon == Fighter.M4A1S and game.remote_player.weapon == Fighter.M4A1S and game.remote_player.m4_silenced,
+		"Solo duel Team B AI bot must default to silenced M4A1-S")
+	var bot_m4_3p: Node3D = game.remote_player._avatar.get_node_or_null("Aim/M4")
+	var bot_sil_3p: Node3D = game.remote_player._avatar.get_node_or_null("Aim/M4/Silencer")
+	_expect(bot_m4_3p != null and bot_m4_3p.visible and bot_sil_3p != null and bot_sil_3p.visible,
+		"Solo CT bot 3rd-person avatar did not show silenced M4A1-S")
+	# Local player can still freely switch to M4A1-S or AWP during duel!
+	game._select_primary_weapon(Fighter.M4A1S, true)
+	await _ticks(3)
+	_expect(game.local_player.weapon == Fighter.M4A1S, "Solo duel player must remain free to pick M4A1-S")
+	game._stop_bot_duel()
+	await process_frame
+	# Returning to practice restores player's configured default primary (M4A1-S).
+	_expect(game.local_player.primary_weapon == Fighter.M4A1S,
+		"Departing duel did not restore configured practice primary weapon")
+
+	# 2. Multiplayer Team Room: T/CT humans & Room Bots receive faction defaults, side-switch auto-swaps,
+	#    and B-menu overrides persist across rounds on the same team.
+	game.link.is_host = true
+	game.link.in_room = true
+	game.link.local_id = 1
+	game.link.room_map_id = "DUST2"
+	game.link.room_game_mode = "bomb"
+	game.duel_map_id = "DUST2"
+	game.duel_game_mode = "bomb"
+	game._on_room_opened()
+	game._apply_team_choice(1, DuelMatch.TEAM_B) # Join CT -> default M4A1-S
+	_expect(game.local_player.primary_weapon == Fighter.M4A1S and game.local_player.weapon == Fighter.M4A1S,
+		"Joining CT team did not assign default M4A1-S")
+	game._apply_team_choice(1, DuelMatch.TEAM_A) # Switch to T -> auto-switch AK-47
+	_expect(game.local_player.primary_weapon == Fighter.RIFLE and game.local_player.weapon == Fighter.RIFLE,
+		"Switching to T team did not auto-switch default primary to AK-47")
+	game._apply_team_choice(1, DuelMatch.TEAM_B) # Back to CT -> auto-switch M4A1-S
+	_expect(game.local_player.primary_weapon == Fighter.M4A1S and game.local_player.weapon == Fighter.M4A1S,
+		"Switching back to CT team did not auto-switch default primary to M4A1-S")
+	# Free B-menu override on CT (pick AWP) must survive round start on the same team!
+	game._select_primary_weapon(Fighter.AWP, true)
+	# Add 1 T Bot (AK-47) and 1 CT Bot (M4A1-S) and start match.
+	game._handle_bot_fill(DuelMatch.TEAM_A, 1)
+	game._handle_bot_fill(DuelMatch.TEAM_B, 1)
+	game._start_team_match()
+	await _ticks(4)
+	_expect(game.local_player.primary_weapon == Fighter.AWP and game.local_player.weapon == Fighter.AWP,
+		"Free B-menu AWP override on CT did not persist into live match round")
+	var t_bot: TrialFighter = null
+	var ct_bot: TrialFighter = null
+	for bid: int in game._bot_controllers.keys():
+		var bf: TrialFighter = game.remote_fighters.get(bid, null)
+		if bf != null and bf.team == DuelMatch.TEAM_A:
+			t_bot = bf
+		elif bf != null and bf.team == DuelMatch.TEAM_B:
+			ct_bot = bf
+	_expect(t_bot != null and t_bot.primary_weapon == Fighter.RIFLE and t_bot.weapon == Fighter.RIFLE,
+		"T Room Bot did not spawn with AK-47")
+	_expect(ct_bot != null and ct_bot.primary_weapon == Fighter.M4A1S and ct_bot.weapon == Fighter.M4A1S and ct_bot.m4_silenced,
+		"CT Room Bot did not spawn with silenced M4A1-S")
+	# Verify CT Room Bot AI keeps M4A1-S equipped when stepping command_team!
+	if ct_bot != null:
+		var ct_bid := ct_bot.peer_id
+		var cmd: Dictionary = game._bot_controllers[ct_bid].command_team(ct_bot, [], {"team": DuelMatch.TEAM_B, "game_mode": "bomb"}, DT)
+		_expect(int(cmd.get("weapon", -1)) == Fighter.M4A1S,
+			"CT Room Bot AI tried to leave M4A1-S (cmd.weapon=%s)" % str(cmd.get("weapon", -1)))
+
+	# Clean up simulated room cleanly.
+	game._handle_bot_fill(-1, 0)
+	game.link.is_host = false
+	game.link.in_room = false
+	game.link.local_id = 0
+	game._on_room_closed()
+	await process_frame
+	print("M4_FACTIONS solo_ct_bot=M4A1S team_T=AK47 team_CT=M4A1S side_switch=ok free_B_override=ok room_bots=T:AK/CT:M4")

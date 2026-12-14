@@ -712,7 +712,7 @@ func _build_weapon_modal() -> void:
 	col_m4.add_child(_label("有甲伤害：头 92 / 腹 33 / 胸 26 / 腿 28 · 右键拆装消音器", 13, GREEN))
 	_weapon_m4_btn = _button(col_m4, "3 · 装备 M4A1-S", func() -> void: _pick_primary_weapon(TrialFighter.M4A1S))
 
-	var footer := _label("提示：USP-S（12 发 / 353 RPM / 换弹 2.20 s / 头 70 胸 17）与匕首（左划 34 / 右捅 55 / 背刺 153）已同步 CS2 数值", 12, MUTED)
+	var footer := _label("默认按阵营配枪（T/A：AK-47 · CT/B：M4A1-S），换边自动切换，对局内随时可按 B 自由换装 · USP-S / 匕首已同步 CS2 数值", 12, MUTED)
 	footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(footer)
 	_weapon_modal.hide()

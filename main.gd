@@ -547,11 +547,24 @@ func _save_options(values: Dictionary) -> void:
 		push_warning("Could not save angleline.cfg")
 
 
+func _configured_default_primary() -> int:
+	var primary_idx := int(options.get("primary", 0))
+	return Fighter.M4A1S if primary_idx == 2 else (Fighter.AWP if primary_idx == 1 else Fighter.RIFLE)
+
+
+func _assign_team_default_primary(fighter: TrialFighter, team: int) -> void:
+	if fighter == null or team not in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
+		return
+	fighter.primary_weapon = Fighter.default_primary_for_team(team)
+	if fighter == local_player:
+		_pending_primary = -1
+		hud.set_primary_weapon_state(local_player.primary_weapon, -1)
+
+
 func _apply_options() -> void:
 	hud.crosshair.apply_style(options["crosshair"])
 	hud.set_radar_mode(int(options.get("radar", 0)))
-	var primary_idx := int(options.get("primary", 0))
-	var default_primary := Fighter.M4A1S if primary_idx == 2 else (Fighter.AWP if primary_idx == 1 else Fighter.RIFLE)
+	var default_primary := _configured_default_primary()
 	if local_player != null and default_primary != _applied_default_primary:
 		_applied_default_primary = default_primary
 		if _can_instant_swap_primary():
@@ -907,10 +920,12 @@ func _open_duel(local_is_host: bool, map_id: String = "D01") -> void:
 	_load_world(Dust2Arena.new() if resolved_map == "DUST2" else DuelArena.new())
 	local_player.peer_id = 1 if local_is_host else 2
 	local_player.team = 0 if local_is_host else 1
+	_assign_team_default_primary(local_player, local_player.team)
 	local_player.set_alive(true)
 	remote_player = Fighter.new()
 	remote_player.peer_id = 2 if local_is_host else 1
 	remote_player.team = 1 if local_is_host else 0
+	_assign_team_default_primary(remote_player, remote_player.team)
 	add_child(remote_player)
 	remote_player.show_avatar(Color("#67b4c2") if local_is_host else Color("#c7a765"))
 	duel.begin(resolved_map)
@@ -1015,6 +1030,7 @@ func _ensure_remote_fighter(peer_id: int, team: int) -> TrialFighter:
 	var fighter := Fighter.new()
 	fighter.peer_id = peer_id
 	fighter.team = team
+	_assign_team_default_primary(fighter, team)
 	add_child(fighter)
 	fighter.show_avatar(DuelMatch.team_color(team if team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B] else DuelMatch.TEAM_B))
 	fighter.set_alive(false)
@@ -1107,7 +1123,10 @@ func _apply_fighter_from_roster(peer_id: int, do_respawn: bool) -> void:
 	var fighter := _fighter_for_peer(peer_id)
 	if fighter == null:
 		return
+	var old_team := fighter.team
 	fighter.team = team
+	if team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B] and (old_team != team or DuelMatch.is_bot_id(peer_id)):
+		_assign_team_default_primary(fighter, team)
 	if fighter != local_player and team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
 		fighter.show_avatar(DuelMatch.team_color(team))
 	fighter.set_alive(alive)
@@ -1299,10 +1318,17 @@ func _depart() -> void:
 	_clear_network()
 	duel.close()
 	_load_world(Dust2Arena.new() if practice_map_id == "DUST2" else Arena.new())
+	_depart_restore_primary()
 	_spawn_practice_player()
 	hud.set_practice_mode(practice_map_id, dust2_spot_index)
 	_refresh_room_hud()
 	_pause()
+
+
+func _depart_restore_primary() -> void:
+	_pending_primary = -1
+	local_player.primary_weapon = _configured_default_primary()
+	hud.set_primary_weapon_state(local_player.primary_weapon, -1)
 
 
 func _clear_network() -> void:
@@ -1470,9 +1496,13 @@ func _reconcile_team(snapshot: Dictionary) -> void:
 	var me := duel.player_info(link.local_id)
 	var my_team := int(me.get("team", DuelMatch.TEAM_SPEC))
 	var my_alive := bool(me.get("alive", false))
+	var old_team := local_player.team
+	var team_changed := my_team != old_team and my_team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]
 	local_player.peer_id = link.local_id
 	local_player.team = my_team
 	local_player.set_alive(my_alive)
+	if team_changed:
+		_pending_primary = -1
 	_sync_c4_possession()
 	if snapshot.has("util"):
 		utility.restore_network_state(snapshot["util"])
@@ -1487,8 +1517,11 @@ func _reconcile_team(snapshot: Dictionary) -> void:
 		while not _commands.is_empty() and int(_commands[0]["seq"]) <= accepted:
 			_commands.pop_front()
 		var predicted_before := local_player.global_position
+		var prev_primary := local_player.primary_weapon
 		local_player.restore(snapshot["self"])
-		var just_spawned := (not was_alive) or new_round
+		if team_changed or local_player.primary_weapon != prev_primary:
+			hud.set_primary_weapon_state(local_player.primary_weapon, _pending_primary)
+		var just_spawned := (not was_alive) or new_round or team_changed
 		if just_spawned or duel.phase not in ["waiting", "freeze", "live"]:
 			_commands.clear()
 			if just_spawned:

@@ -158,9 +158,11 @@ func _check_patrols() -> void:
 
 func _check_sidearm_and_reload() -> void:
 	var actor := game.remote_player
+	var primary := actor.primary_weapon
+	_expect(primary == Fighter.M4A1S, "CT/B solo bot must default to M4A1-S")
 	actor.respawn(Arena.SPAWNS[1], Arena.SPAWN_YAW[1])
 	game.bot.begin_round(1)
-	actor.rounds[Fighter.RIFLE] = 10
+	actor.rounds[primary] = 6
 	game.local_player.respawn(Vector3(0, 0.02, -16.2), 0.0)
 	await physics_frame
 	var exposed := game.bot.command(actor, game.local_player, DT)
@@ -171,27 +173,27 @@ func _check_sidearm_and_reload() -> void:
 	_expect(covered.reload and not covered.fire, "Low magazine did not trigger a covered reload")
 	# Stage a nearly empty magazine and a nearby exposed player. Only Fighter.step
 	# may change the weapon, ammo and reload clock after this setup.
-	actor.rounds[Fighter.RIFLE] = 1
+	actor.rounds[primary] = 1
 	game.local_player.respawn(Vector3(0, 0.02, -10.5), 0.0)
 	for tick in 256:
 		await physics_frame
 		actor.step(game.bot.command(actor, game.local_player, DT), DT)
 		if actor.rounds[Fighter.PISTOL] < Fighter.CAPACITY[Fighter.PISTOL]:
 			break
-	_expect(actor.rounds[Fighter.RIFLE] == 0 and actor.weapon == Fighter.PISTOL and actor.shots >= 2,
+	_expect(actor.rounds[primary] == 0 and actor.weapon == Fighter.PISTOL and actor.shots >= 2,
 		"Bot did not switch to the pistol and fire after emptying the rifle up close")
 	var sidearm_ammo := actor.rounds[Fighter.PISTOL]
 	game.local_player.position = Vector3(0, -9, 0)
 	var prior_shots := actor.shots
 	var ticks := 0
-	while ticks < 384 and actor.rounds[Fighter.RIFLE] == 0:
+	while ticks < 512 and actor.rounds[primary] == 0:
 		await physics_frame
 		actor.step(game.bot.command(actor, game.local_player, DT), DT)
 		ticks += 1
-	_expect(actor.weapon == Fighter.RIFLE and actor.rounds[Fighter.RIFLE] == Fighter.CAPACITY[Fighter.RIFLE]
-		and ticks >= ceili(Fighter.RELOAD_DURATION[Fighter.RIFLE] / DT), "Incorrect rifle reload behind cover")
+	_expect(actor.weapon == primary and actor.rounds[primary] == Fighter.CAPACITY[primary]
+		and ticks >= ceili(Fighter.RELOAD_DURATION[primary] / DT), "Incorrect rifle reload behind cover")
 	_expect(actor.shots == prior_shots, "Bot kept firing after losing sight")
-	print("BOT_EQUIPMENT pistol_ammo=", sidearm_ammo, " rifle_ammo=", actor.rounds[Fighter.RIFLE],
+	print("BOT_EQUIPMENT primary=", primary, " pistol_ammo=", sidearm_ammo, " rifle_ammo=", actor.rounds[primary],
 		" reload_ticks=", ticks, " hidden_shots=", actor.shots - prior_shots)
 
 func _visible() -> bool:
@@ -253,7 +255,7 @@ func _live_round(level: int) -> bool:
 	_expect(departure > 4.5, "Route %d failed to leave spawn cover in 2.5 s" % route)
 	_expect(heard_steps, "Bot did not produce spatial footsteps")
 	_expect(blocked > 0, "Round did not exercise an obstructed sightline")
-	_expect(peak > Fighter.RUN_SPEED[Fighter.RIFLE] * Fighter.UNIT * Fighter.ACCURATE_SPEED_RATIO and first_speed >= 0, "Bot did not run, then brake before firing")
+	_expect(peak > Fighter.RUN_SPEED[actor.primary_weapon] * Fighter.UNIT * Fighter.ACCURATE_SPEED_RATIO and first_speed >= 0, "Bot did not run, then brake before firing")
 	_expect(fired >= hits and hits > 0 and game.duel.hp[0] == 0, "Route %d failed to defeat player from spawn" % route)
 	_expect(game.hud._killfeed.visible and game.hud._kill_label.text.begins_with("对手"), "Missing bot kill feed")
 	print("BOT_ROUND level=%d round=%d route=%d departure_2.5s=%.2fm blocked=%d shots=%d hits=%d first_shot=%.1fu/s phase=%s" % [level, round_no, route, departure, blocked, fired, hits, first_speed, game.duel.phase])
