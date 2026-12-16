@@ -709,12 +709,13 @@ func _rot_slab(cx: float, cy: float, z0: float, sx: float, sy: float, sz: float,
 	var basis := Basis(Vector3.UP, deg_to_rad(yaw_deg))
 	_boxes[finish].append(Transform3D(basis.scaled_local(size), center))
 	if solid:
-		_add_oriented_body(center, basis, size)
+		_add_oriented_body(center, basis, size, SpatialAudio.surface_for_finish(finish))
 
 
-func _add_oriented_body(center: Vector3, basis: Basis, size: Vector3) -> void:
+func _add_oriented_body(center: Vector3, basis: Basis, size: Vector3, surface: StringName = SpatialAudio.SURFACE_CONCRETE) -> void:
 	var body := StaticBody3D.new()
 	body.transform = Transform3D(basis, center)
+	body.set_meta("surface", surface)
 	var collider := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = size
@@ -739,7 +740,7 @@ func _wall_seg(p0: Vector2, p1: Vector2, normal: Vector2, ext0: float, ext1: flo
 	var basis := Basis(Vector3.UP, yaw)
 	_boxes[finish].append(Transform3D(basis.scaled_local(size), center))
 	if solid:
-		_add_oriented_body(center, basis, size)
+		_add_oriented_body(center, basis, size, SpatialAudio.surface_for_finish(finish))
 
 
 func _wall_ring(poly: Array[Vector2], outward_left: bool, z0: float, z1: float, thick: float, lower_finish: String, upper_finish: String, add_windows: bool = true) -> void:
@@ -868,7 +869,7 @@ func _ramp_y(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, f
 	if visual:
 		_boxes[finish].append(Transform3D(basis.scaled_local(size), center))
 	if solid:
-		_add_oriented_body(center, basis, size)
+		_add_oriented_body(center, basis, size, SpatialAudio.surface_for_finish(finish))
 
 
 func _ramp_x(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, finish: String, solid: bool = true, visual: bool = true, thick: float = 28.0) -> void:
@@ -885,7 +886,7 @@ func _ramp_x(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, f
 	if visual:
 		_boxes[finish].append(Transform3D(basis.scaled_local(size), center))
 	if solid:
-		_add_oriented_body(center, basis, size)
+		_add_oriented_body(center, basis, size, SpatialAudio.surface_for_finish(finish))
 
 
 func _stairs_y(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float, steps: int, finish: String) -> void:
@@ -970,10 +971,10 @@ func _car_prop(cx: float, cy: float, z0: float, yaw_deg: float, body_finish: Str
 	var rad := deg_to_rad(yaw_deg)
 	var fwd := Vector2(cos(rad), sin(rad))
 	# Exact collision boxes (100% unchanged gameplay cover & head-glitch heights!)
-	_add_oriented_body(source_to_world(cx, cy, z0 + 24.0), Basis(Vector3.UP, rad), Vector3(174.0 * U, 28.0 * U, 74.0 * U))
+	_add_oriented_body(source_to_world(cx, cy, z0 + 24.0), Basis(Vector3.UP, rad), Vector3(174.0 * U, 28.0 * U, 74.0 * U), SpatialAudio.SURFACE_METAL)
 	var cab_x := cx - fwd.x * 8.0
 	var cab_y := cy - fwd.y * 8.0
-	_add_oriented_body(source_to_world(cab_x, cab_y, z0 + 50.0), Basis(Vector3.UP, rad), Vector3(88.0 * U, 24.0 * U, 66.0 * U))
+	_add_oriented_body(source_to_world(cab_x, cab_y, z0 + 50.0), Basis(Vector3.UP, rad), Vector3(88.0 * U, 24.0 * U, 66.0 * U), SpatialAudio.SURFACE_METAL)
 	# Sculpted low-poly sedan visual instance
 	var col := Color("#3f6f83") if body_finish == "metal_blue" else Color("#c2b090")
 	_cars.append({

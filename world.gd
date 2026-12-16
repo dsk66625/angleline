@@ -155,6 +155,7 @@ func _box(center: Vector3, size: Vector3, finish: String, solid: bool = false) -
 	if solid:
 		var body := StaticBody3D.new()
 		body.position = center
+		body.set_meta("surface", SpatialAudio.surface_for_finish(finish))
 		var collider := CollisionShape3D.new()
 		var shape := BoxShape3D.new()
 		shape.size = size
@@ -275,6 +276,7 @@ func _range_markings() -> void:
 func _barrel(center: Vector3) -> void:
 	var body := StaticBody3D.new()
 	body.position = center
+	body.set_meta("surface", SpatialAudio.SURFACE_METAL)
 	var collider := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
 	shape.radius = 0.34

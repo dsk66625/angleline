@@ -95,16 +95,17 @@ func _ramp(center_top: Vector3, width: float, run: float, rise: float, finish: S
 	var center := center_top - (basis * Vector3.UP) * thickness * 0.5
 	var transforms: Array = _boxes[finish]
 	transforms.append(Transform3D(basis.scaled(size), center))
-	_ramp_body(center, basis, size)
+	_ramp_body(center, basis, size, finish)
 	var twin_center := Vector3(-center.x, center.y, -center.z)
 	var twin_basis := Basis(Vector3.RIGHT, -angle)
 	transforms.append(Transform3D(twin_basis.scaled(size), twin_center))
-	_ramp_body(twin_center, twin_basis, size)
+	_ramp_body(twin_center, twin_basis, size, finish)
 
 
-func _ramp_body(center: Vector3, basis: Basis, size: Vector3) -> void:
+func _ramp_body(center: Vector3, basis: Basis, size: Vector3, finish: String = "floor") -> void:
 	var body := StaticBody3D.new()
 	body.transform = Transform3D(basis, center)
+	body.set_meta("surface", SpatialAudio.surface_for_finish(finish))
 	var collider := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = size

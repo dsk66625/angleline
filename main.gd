@@ -23,6 +23,29 @@ const MOTION_SOUNDS := [
 	preload("res://audio/step_03.wav"), preload("res://audio/step_04.wav"),
 	preload("res://audio/land_01.wav"),
 ]
+const SURFACE_MOTION_SOUNDS := {
+	SpatialAudio.SURFACE_CONCRETE: MOTION_SOUNDS,
+	SpatialAudio.SURFACE_SAND: [
+		preload("res://audio/step_sand_01.wav"), preload("res://audio/step_sand_02.wav"),
+		preload("res://audio/step_sand_03.wav"), preload("res://audio/step_sand_04.wav"),
+		preload("res://audio/land_sand_01.wav"),
+	],
+	SpatialAudio.SURFACE_TUNNEL: [
+		preload("res://audio/step_tunnel_01.wav"), preload("res://audio/step_tunnel_02.wav"),
+		preload("res://audio/step_tunnel_03.wav"), preload("res://audio/step_tunnel_04.wav"),
+		preload("res://audio/land_tunnel_01.wav"),
+	],
+	SpatialAudio.SURFACE_WOOD: [
+		preload("res://audio/step_wood_01.wav"), preload("res://audio/step_wood_02.wav"),
+		preload("res://audio/step_wood_03.wav"), preload("res://audio/step_wood_04.wav"),
+		preload("res://audio/land_wood_01.wav"),
+	],
+	SpatialAudio.SURFACE_METAL: [
+		preload("res://audio/step_metal_01.wav"), preload("res://audio/step_metal_02.wav"),
+		preload("res://audio/step_metal_03.wav"), preload("res://audio/step_metal_04.wav"),
+		preload("res://audio/land_metal_01.wav"),
+	],
+}
 const LAND_SOUND := 4
 const STEP_DISTANCE := 2.05
 const LOCAL_MOTION_DB := -8.0
@@ -106,6 +129,8 @@ var _mark_next := 0
 var _sounds: Array = []
 var _audio: Array[AudioStreamPlayer] = []
 var _opponent_audio: Array[AudioStreamPlayer3D] = []
+var _world_spatial_audio: Array[AudioStreamPlayer3D] = []
+var _world_spatial_voice := 0
 var _opponent_voice := 0
 var _audio_next := 0
 var _sound_next: Array[int] = [0, 0, 0]
@@ -124,6 +149,10 @@ var _knife_sounds: Dictionary = {}
 var _knife_audio: Array[AudioStreamPlayer] = []
 var _knife_audio_next := 0
 var _knife_slash_next := 0
+var _listener: AudioListener3D
+var _spatial_track_accum := 0.0
+var _last_spatial_info: Dictionary = {}
+var _allow_headless_audio := false
 var _last_vm_weapon := -1
 var _last_util_info := ""
 # Index 0 follows the local fighter, index 1 the host's simulation of the single bot/legacy guest.
@@ -183,6 +212,9 @@ func _ready() -> void:
 	camera.far = 260.0
 	add_child(camera)
 	camera.current = true
+	_listener = AudioListener3D.new()
+	camera.add_child(_listener)
+	_listener.make_current()
 	_build_presentation()
 	hud = HUD.new()
 	add_child(hud)
@@ -596,7 +628,9 @@ func _apply_options() -> void:
 	for voice in _audio:
 		voice.volume_db = volume
 	for voice in _opponent_audio:
-		voice.volume_db = volume
+		voice.volume_db = volume + float(voice.get_meta("spatial_db_offset", 0.0)) if voice.playing else volume
+	for voice in _world_spatial_audio:
+		voice.volume_db = volume + float(voice.get_meta("spatial_db_offset", 0.0)) if voice.playing else volume
 	_hit_audio.volume_db = volume
 	_local_motion.volume_db = volume + LOCAL_MOTION_DB
 	_utility_audio.volume_db = volume
@@ -935,13 +969,25 @@ func _open_duel(local_is_host: bool, map_id: String = "D01") -> void:
 
 
 func _build_spatial_voices(count: int) -> void:
-	for index in count:
+	SpatialAudio.ensure_buses()
+	var target := maxi(count, SPATIAL_VOICES)
+	while _opponent_audio.size() < target:
 		var voice := AudioStreamPlayer3D.new()
-		voice.volume_db = _audio[0].volume_db
-		voice.unit_size = 6.0
-		voice.max_distance = 75.0
 		add_child(voice)
 		_opponent_audio.append(voice)
+	var base_db := _audio[0].volume_db if not _audio.is_empty() else 0.0
+	for voice in _opponent_audio:
+		voice.stop()
+		voice.bus = SpatialAudio.BUS_DIRECT
+		voice.volume_db = base_db
+		voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		voice.unit_size = 6.0
+		voice.max_distance = 75.0
+		voice.panning_strength = 1.80
+		voice.attenuation_filter_cutoff_hz = 12000.0
+		voice.attenuation_filter_db = -18.0
+		voice.set_meta("spatial_db_offset", 0.0)
+	_opponent_voice = 0
 
 
 # --- Multi-player Room Lifecycle ---
@@ -1351,6 +1397,9 @@ func _clear_network() -> void:
 		voice.queue_free()
 	_opponent_audio.clear()
 	_opponent_voice = 0
+	for voice in _world_spatial_audio:
+		voice.stop()
+		voice.set_meta("spatial_db_offset", 0.0)
 	_bot_controllers.clear()
 	_bot_blind.clear()
 	_solo_bot_blind = 0.0
@@ -2038,8 +2087,22 @@ func _play_utility_2d(sound_key: String) -> void:
 func _play_spatial_or_local_util(sound_key: String, pos: Vector3) -> void:
 	if not utility.sounds.has(sound_key):
 		return
+	var category := "c4" if sound_key.begins_with("c4_") else "utility"
 	if not _opponent_audio.is_empty():
-		_play_spatial_sound(utility.sounds[sound_key], pos)
+		_play_spatial_sound(utility.sounds[sound_key], pos, category)
+	elif not _world_spatial_audio.is_empty():
+		var voice := _world_spatial_audio[_world_spatial_voice]
+		_world_spatial_voice = (_world_spatial_voice + 1) % _world_spatial_audio.size()
+		var space := get_world_3d().direct_space_state if is_inside_tree() else null
+		var lis_xform := camera.global_transform if is_instance_valid(camera) and camera.is_inside_tree() else Transform3D.IDENTITY
+		var info := SpatialAudio.resolve(space, lis_xform, pos, category)
+		_last_spatial_info = info
+		var master_db := _audio[0].volume_db if not _audio.is_empty() else 0.0
+		SpatialAudio.configure_voice(voice, master_db, info)
+		voice.stream = utility.sounds[sound_key]
+		voice.global_position = pos
+		if DisplayServer.get_name() != "headless" or _allow_headless_audio:
+			voice.play()
 	else:
 		_play_utility_2d(sound_key)
 
@@ -2227,34 +2290,34 @@ func _receive_shot(event: Dictionary) -> void:
 		return
 	if event.has("awp_zoom"):
 		if int(event.get("peer_id", -1)) != link.local_id:
-			_play_spatial_sound(_awp_sounds["zoom"], event["origin"])
+			_play_spatial_sound(_awp_sounds["zoom"], event["origin"], "mech")
 		return
 	if event.has("m4_silencer"):
 		if int(event.get("peer_id", -1)) != link.local_id:
 			var mkey := "silencer_attach" if bool(event["m4_silencer"]) else "silencer_detach"
-			_play_spatial_sound(_m4_sounds[mkey], event["origin"])
+			_play_spatial_sound(_m4_sounds[mkey], event["origin"], "mech")
 		return
 	if event.has("utility_event"):
 		var uev: String = event["utility_event"]
 		var upos: Vector3 = event.get("pos", Vector3.ZERO)
 		match uev:
 			"bounce":
-				_play_spatial_sound(utility.sounds["nade_bounce"], upos)
+				_play_spatial_sound(utility.sounds["nade_bounce"], upos, "utility")
 			"smoke":
-				_play_spatial_sound(utility.sounds["smoke_pop"], upos)
+				_play_spatial_sound(utility.sounds["smoke_pop"], upos, "utility")
 			"flash":
 				utility.spawn_pop_effect(upos, false)
-				_play_spatial_sound(utility.sounds["flash_bang"], upos)
+				_play_spatial_sound(utility.sounds["flash_bang"], upos, "utility")
 				_apply_local_flash(upos)
 			"plant_start":
-				_play_spatial_sound(utility.sounds["c4_plant"], upos)
+				_play_spatial_sound(utility.sounds["c4_plant"], upos, "c4")
 			"planted":
-				_play_spatial_sound(utility.sounds["c4_beep"], upos)
+				_play_spatial_sound(utility.sounds["c4_beep"], upos, "c4")
 			"defuse_start":
-				_play_spatial_sound(utility.sounds["c4_defuse"], upos)
+				_play_spatial_sound(utility.sounds["c4_defuse"], upos, "c4")
 			"c4_explode":
 				utility.spawn_pop_effect(upos, true)
-				_play_spatial_sound(utility.sounds["c4_explode"], upos)
+				_play_spatial_sound(utility.sounds["c4_explode"], upos, "c4")
 				_play_utility_2d("c4_explode")
 		return
 	_test_received += 1
@@ -2423,22 +2486,40 @@ func _step_peer_with_audio(peer_id: int, fighter: TrialFighter, command: Diction
 func _play_motion_sound(sound_index: int, own: bool, origin: Vector3) -> void:
 	if sound_index < 0 or sound_index >= MOTION_SOUNDS.size():
 		return
+	var space := get_world_3d().direct_space_state if is_inside_tree() else null
+	var surface := SpatialAudio.detect_surface(space, origin)
+	var bank: Array = SURFACE_MOTION_SOUNDS.get(surface, MOTION_SOUNDS)
+	var stream: AudioStreamWAV = bank[sound_index]
 	if own:
-		_local_motion.stream = MOTION_SOUNDS[sound_index]
-		if DisplayServer.get_name() != "headless":
+		_local_motion.stream = stream
+		if DisplayServer.get_name() != "headless" or _allow_headless_audio:
 			_local_motion.play()
 	else:
-		_play_spatial_sound(MOTION_SOUNDS[sound_index], origin)
+		var category := "landing" if sound_index == LAND_SOUND else "footstep"
+		_play_spatial_sound(stream, origin, category)
 
 
-func _play_spatial_sound(stream: AudioStream, origin: Vector3) -> void:
+func _play_spatial_sound(stream: AudioStream, origin: Vector3, category: String = "footstep") -> void:
 	if _opponent_audio.is_empty():
 		return
-	var voice := _opponent_audio[_opponent_voice]
-	_opponent_voice = (_opponent_voice + 1) % _opponent_audio.size()
+	var count := _opponent_audio.size()
+	var pick := _opponent_voice
+	for step_i in count:
+		var cand := (_opponent_voice + step_i) % count
+		if not _opponent_audio[cand].playing:
+			pick = cand
+			break
+	var voice := _opponent_audio[pick]
+	_opponent_voice = (pick + 1) % count
+	var space := get_world_3d().direct_space_state if is_inside_tree() else null
+	var lis_xform := camera.global_transform if is_instance_valid(camera) and camera.is_inside_tree() else Transform3D.IDENTITY
+	var info := SpatialAudio.resolve(space, lis_xform, origin, category)
+	_last_spatial_info = info
+	var master_db := _audio[0].volume_db if not _audio.is_empty() else 0.0
+	SpatialAudio.configure_voice(voice, master_db, info)
 	voice.stream = stream
 	voice.global_position = origin
-	if DisplayServer.get_name() != "headless":
+	if DisplayServer.get_name() != "headless" or _allow_headless_audio:
 		voice.play()
 
 
@@ -2464,17 +2545,26 @@ func _feedback(event: Dictionary, own: bool) -> void:
 			_test_last_remote_weapon = event["weapon"]
 		if event["weapon"] == Fighter.AWP:
 			var abank: Array = _awp_sounds["fire"]
-			_play_spatial_sound(abank[(int(event["shots"]) - 1) % abank.size()], event["origin"])
+			_play_spatial_sound(abank[(int(event["shots"]) - 1) % abank.size()], event["origin"], "shot_awp")
 		elif event["weapon"] == Fighter.M4A1S:
-			var mkey := "fire_silenced" if bool(event.get("silenced", true)) else "fire_unsilenced"
+			var is_sil := bool(event.get("silenced", true))
+			var mkey := "fire_silenced" if is_sil else "fire_unsilenced"
 			var mbank: Array = _m4_sounds[mkey]
-			_play_spatial_sound(mbank[(int(event["shots"]) - 1) % mbank.size()], event["origin"])
+			_play_spatial_sound(mbank[(int(event["shots"]) - 1) % mbank.size()], event["origin"], "shot_suppressed" if is_sil else "shot_rifle")
 		elif event["weapon"] == Fighter.KNIFE:
-			var kkey := "stab" if bool(event.get("alt", false)) else "slash_1"
-			_play_spatial_sound(_knife_sounds[kkey], event["origin"])
+			var is_alt := bool(event.get("alt", false))
+			var kkey := "stab" if is_alt else ("slash_1" if int(event.get("shots", 0)) % 2 == 0 else "slash_2")
+			_play_spatial_sound(_knife_sounds[kkey], event["origin"], "knife")
+			var rtgt := int(event.get("target", 0))
+			var rpos: Vector3 = event.get("end", event["origin"])
+			if rtgt == 99:
+				_play_spatial_sound(_knife_sounds["hit_backstab" if bool(event.get("backstab", false)) else "hit_flesh"], rpos, "knife")
+			elif rtgt > 0 or (event.get("normal", Vector3.ZERO) as Vector3).length_squared() > 0.5:
+				_play_spatial_sound(_knife_sounds["hit_wall"], rpos, "knife")
 		elif int(event["weapon"]) < _sounds.size():
 			var bank: Array = _sounds[event["weapon"]]
-			_play_spatial_sound(bank[(int(event["shots"]) - 1) % bank.size()], event["origin"])
+			var cat := "shot_suppressed" if int(event["weapon"]) == Fighter.PISTOL else "shot_rifle"
+			_play_spatial_sound(bank[(int(event["shots"]) - 1) % bank.size()], event["origin"], cat)
 	if event["weapon"] == Fighter.KNIFE:
 		return
 	var origin: Vector3 = event["origin"]
@@ -2927,6 +3017,15 @@ func _process(dt: float) -> void:
 		_viewmodel.set_inspect_held(active_play and not hud.is_team_modal_open() and not hud.is_weapon_modal_open() and Input.is_physical_key_pressed(KEY_F))
 		_update_knife_backstab_ready()
 		_viewmodel.tick(dt, local_player, look_delta)
+	_spatial_track_accum += dt
+	if _spatial_track_accum >= 0.05 and not _opponent_audio.is_empty() and is_inside_tree():
+		_spatial_track_accum = 0.0
+		var sp := get_world_3d().direct_space_state
+		var lxf := camera.global_transform
+		var mdb := _audio[0].volume_db if not _audio.is_empty() else 0.0
+		for voice in _opponent_audio:
+			if voice.playing:
+				SpatialAudio.track_voice(voice, sp, lxf, mdb)
 	if _awp_bolt_timer > 0.0:
 		if local_player.weapon != Fighter.AWP or not local_player.alive or local_player.reloading > 0.0:
 			_awp_bolt_timer = 0.0
@@ -3056,6 +3155,7 @@ func _update_ammo(actor: TrialFighter = local_player) -> void:
 
 
 func _build_presentation() -> void:
+	SpatialAudio.ensure_buses()
 	_sounds = [
 		[preload("res://audio/usp_s_fire_01.wav"), preload("res://audio/usp_s_fire_02.wav"), preload("res://audio/usp_s_fire_03.wav")],
 		[preload("res://audio/ak47_fire_01.wav"), preload("res://audio/ak47_fire_02.wav"), preload("res://audio/ak47_fire_03.wav")],
@@ -3063,29 +3163,44 @@ func _build_presentation() -> void:
 	]
 	for index in 10:
 		var voice := AudioStreamPlayer.new()
+		voice.bus = SpatialAudio.BUS_MASTER
 		add_child(voice)
 		_audio.append(voice)
 	_hit_audio = AudioStreamPlayer.new()
+	_hit_audio.bus = SpatialAudio.BUS_MASTER
 	add_child(_hit_audio)
 	_local_motion = AudioStreamPlayer.new()
+	_local_motion.bus = SpatialAudio.BUS_MASTER
 	add_child(_local_motion)
 	_utility_audio = AudioStreamPlayer.new()
+	_utility_audio.bus = SpatialAudio.BUS_MASTER
 	add_child(_utility_audio)
 	_build_awp_sounds()
 	for index in 4:
 		var awp_voice := AudioStreamPlayer.new()
+		awp_voice.bus = SpatialAudio.BUS_MASTER
 		add_child(awp_voice)
 		_awp_audio.append(awp_voice)
 	_build_m4_sounds()
 	for index in 6:
 		var m4_voice := AudioStreamPlayer.new()
+		m4_voice.bus = SpatialAudio.BUS_MASTER
 		add_child(m4_voice)
 		_m4_audio.append(m4_voice)
 	_build_knife_sounds()
 	for index in 3:
 		var knife_voice := AudioStreamPlayer.new()
+		knife_voice.bus = SpatialAudio.BUS_MASTER
 		add_child(knife_voice)
 		_knife_audio.append(knife_voice)
+	for index in 4:
+		var wv := AudioStreamPlayer3D.new()
+		wv.bus = SpatialAudio.BUS_DIRECT
+		wv.unit_size = 8.0
+		wv.max_distance = 58.0
+		wv.panning_strength = 1.58
+		add_child(wv)
+		_world_spatial_audio.append(wv)
 	_viewmodel = VmRig.new()
 	camera.add_child(_viewmodel)
 	var glow := _material(Color("#f9d38d"), true)
@@ -3193,265 +3308,31 @@ func _knife_sound() -> AudioStreamWAV:
 
 func _build_awp_sounds() -> void:
 	_awp_sounds = {
-		"fire": [_synth_awp_fire(7101), _synth_awp_fire(7207), _synth_awp_fire(7313)],
-		"zoom": _synth_awp_zoom(),
-		"bolt": _synth_awp_bolt(),
+		"fire": [
+			preload("res://audio/awp_fire_01.wav"),
+			preload("res://audio/awp_fire_02.wav"),
+			preload("res://audio/awp_fire_03.wav"),
+		],
+		"zoom": preload("res://audio/awp_zoom.wav"),
+		"bolt": preload("res://audio/awp_bolt.wav"),
 	}
-
-
-func _synth_awp_fire(seed_val: int) -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 1.18)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_val
-	var lp_l := 0.0
-	var lp_r := 0.0
-	var sub_phase := 0.0
-	var boom_freq := 112.0 + float(seed_val % 11) * 1.4
-	for i in count:
-		var t := float(i) / float(rate)
-		var env_crack := exp(-t * 48.0) * minf(t / 0.0014, 1.0)
-		var env_body := exp(-t * 11.5) * minf(t / 0.003, 1.0)
-		var env_tail := exp(-t * 3.8) * smoothstep(0.01, 0.07, t)
-		var fade_out := clampf(float(count - 1 - i) / 960.0, 0.0, 1.0)
-		var f_now := lerpf(boom_freq, 38.0, minf(t * 9.0, 1.0))
-		sub_phase += TAU * f_now / float(rate)
-		var punch := sin(sub_phase) * 0.62 * env_body + sin(sub_phase * 2.15) * 0.24 * env_crack
-		var nl := rng.randf_range(-1.0, 1.0)
-		var nr := rng.randf_range(-1.0, 1.0)
-		lp_l = lerpf(lp_l, nl, 0.14 if t < 0.09 else 0.06)
-		lp_r = lerpf(lp_r, nr, 0.14 if t < 0.09 else 0.06)
-		var crack_l := nl * 0.66 * env_crack
-		var crack_r := nr * 0.66 * env_crack
-		var tail_l := lp_l * 0.42 * env_tail
-		var tail_r := lp_r * 0.42 * env_tail
-		var out_l := clampf((punch + crack_l + tail_l) * 0.88 * fade_out, -0.92, 0.92)
-		var out_r := clampf((punch + crack_r + tail_r) * 0.88 * fade_out, -0.92, 0.92)
-		if i >= count - 2:
-			out_l = 0.0
-			out_r = 0.0
-		samples.encode_s16(i * 4, roundi(out_l * 31000.0))
-		samples.encode_s16(i * 4 + 2, roundi(out_r * 31000.0))
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
-
-
-func _synth_awp_zoom() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 0.11)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 8401
-	for i in count:
-		var t := float(i) / float(rate)
-		var env1 := exp(-t * 145.0) * minf(t / 0.0008, 1.0)
-		var t2 := maxf(0.0, t - 0.022)
-		var env2 := exp(-t2 * 165.0) * (1.0 if t >= 0.022 else 0.0)
-		var fade := clampf(float(count - 1 - i) / 240.0, 0.0, 1.0)
-		var tone := (sin(TAU * 2850.0 * t) * 0.42 + sin(TAU * 4720.0 * t) * 0.25) * env1
-		var tone2 := sin(TAU * 1920.0 * t2) * 0.34 * env2
-		var tick := rng.randf_range(-1.0, 1.0) * 0.28 * (env1 + env2 * 0.7)
-		var v := clampf((tone + tone2 + tick) * 0.72 * fade, -0.85, 0.85)
-		if i >= count - 2:
-			v = 0.0
-		var s := roundi(v * 26000.0)
-		samples.encode_s16(i * 4, s)
-		samples.encode_s16(i * 4 + 2, s)
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
-
-
-func _synth_awp_bolt() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 0.62)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 8521
-	var lp := 0.0
-	for i in count:
-		var t := float(i) / float(rate)
-		var fade := clampf(float(count - 1 - i) / 480.0, 0.0, 1.0)
-		var n := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, n, 0.28)
-		var hp := n - lp
-		# 3-phase crisp rifle bolt action: lift click (0.02s), slide pull (0.14s), push & lock (0.37s).
-		var p1 := exp(-absf(t - 0.025) * 110.0) * (sin(TAU * 2250.0 * t) * 0.45 + hp * 0.38)
-		var p2 := exp(-absf(t - 0.155) * 32.0) * (hp * 0.55 + sin(TAU * 1450.0 * t) * 0.22)
-		var p3 := exp(-absf(t - 0.385) * 65.0) * (sin(TAU * 1780.0 * t) * 0.48 + sin(TAU * 920.0 * t) * 0.30 + hp * 0.32)
-		var v := clampf((p1 + p2 + p3) * 0.68 * fade, -0.88, 0.88)
-		if i >= count - 2:
-			v = 0.0
-		var s := roundi(v * 26000.0)
-		samples.encode_s16(i * 4, s)
-		samples.encode_s16(i * 4 + 2, s)
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
 
 
 func _build_m4_sounds() -> void:
 	_m4_sounds = {
 		"fire_silenced": [
-			_synth_m4_fire_silenced(9101),
-			_synth_m4_fire_silenced(9209),
-			_synth_m4_fire_silenced(9319),
+			preload("res://audio/m4a1s_sil_01.wav"),
+			preload("res://audio/m4a1s_sil_02.wav"),
+			preload("res://audio/m4a1s_sil_03.wav"),
 		],
 		"fire_unsilenced": [
-			_synth_m4_fire_unsilenced(9403),
-			_synth_m4_fire_unsilenced(9511),
-			_synth_m4_fire_unsilenced(9619),
+			preload("res://audio/m4a1s_raw_01.wav"),
+			preload("res://audio/m4a1s_raw_02.wav"),
+			preload("res://audio/m4a1s_raw_03.wav"),
 		],
-		"silencer_detach": _synth_m4_silencer(false),
-		"silencer_attach": _synth_m4_silencer(true),
+		"silencer_detach": preload("res://audio/m4a1s_silencer_detach.wav"),
+		"silencer_attach": preload("res://audio/m4a1s_silencer_attach.wav"),
 	}
-
-
-func _synth_m4_fire_silenced(seed_val: int) -> AudioStreamWAV:
-	# Authentic CS2 M4A1-S silenced shot: crisp pneumatic baffle "thwip", tight low-mid
-	# suppressed thump, crisp metallic AR bolt-carrier snap, short restrained tail.
-	var rate := 48000
-	var count := int(rate * 0.44)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_val
-	var lp_l := 0.0
-	var lp_r := 0.0
-	var bp_l := 0.0
-	var bp_r := 0.0
-	var phase := 0.0
-	var base_f := 185.0 + float(seed_val % 13) * 2.2
-	for i in count:
-		var t := float(i) / float(rate)
-		var env_puff := exp(-t * 42.0) * minf(t / 0.0012, 1.0)
-		var env_body := exp(-t * 28.0) * minf(t / 0.0020, 1.0)
-		var env_bolt := exp(-absf(t - 0.022) * 185.0)
-		var env_tail := exp(-t * 11.5) * smoothstep(0.005, 0.032, t)
-		var fade_out := clampf(float(count - 1 - i) / 480.0, 0.0, 1.0)
-		var f_now := lerpf(base_f, 74.0, minf(t * 24.0, 1.0))
-		phase += TAU * f_now / float(rate)
-		var thump := sin(phase) * 0.34 * env_body
-		var bolt := (sin(TAU * 3150.0 * t) * 0.16 + sin(TAU * 4850.0 * t) * 0.10) * env_bolt
-		var nl := rng.randf_range(-1.0, 1.0)
-		var nr := rng.randf_range(-1.0, 1.0)
-		lp_l = lerpf(lp_l, nl, 0.22)
-		lp_r = lerpf(lp_r, nr, 0.22)
-		bp_l = lerpf(bp_l, lp_l, 0.09)
-		bp_r = lerpf(bp_r, lp_r, 0.09)
-		var puff_l := (lp_l - bp_l) * 0.78 * env_puff + bp_l * 0.28 * env_tail
-		var puff_r := (lp_r - bp_r) * 0.78 * env_puff + bp_r * 0.28 * env_tail
-		var out_l := clampf((thump + bolt + puff_l) * 0.72 * fade_out, -0.88, 0.88)
-		var out_r := clampf((thump + bolt + puff_r) * 0.72 * fade_out, -0.88, 0.88)
-		if i >= count - 2:
-			out_l = 0.0
-			out_r = 0.0
-		samples.encode_s16(i * 4, roundi(out_l * 24000.0))
-		samples.encode_s16(i * 4 + 2, roundi(out_r * 24000.0))
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
-
-
-func _synth_m4_fire_unsilenced(seed_val: int) -> AudioStreamWAV:
-	# Authentic 5.56mm NATO unsilenced carbine crack: sharper/brighter than 7.62mm AK-47,
-	# strong supersonic snap, crisp bark and longer room decay.
-	var rate := 48000
-	var count := int(rate * 0.78)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_val
-	var lp_l := 0.0
-	var lp_r := 0.0
-	var phase := 0.0
-	var base_f := 165.0 + float(seed_val % 11) * 2.0
-	for i in count:
-		var t := float(i) / float(rate)
-		var env_crack := exp(-t * 62.0) * minf(t / 0.0009, 1.0)
-		var env_bark := exp(-t * 17.0) * minf(t / 0.0022, 1.0)
-		var env_tail := exp(-t * 5.6) * smoothstep(0.008, 0.048, t)
-		var fade_out := clampf(float(count - 1 - i) / 720.0, 0.0, 1.0)
-		var f_now := lerpf(base_f, 58.0, minf(t * 14.0, 1.0))
-		phase += TAU * f_now / float(rate)
-		var body := sin(phase) * 0.48 * env_bark + sin(phase * 2.6) * 0.28 * env_crack
-		var nl := rng.randf_range(-1.0, 1.0)
-		var nr := rng.randf_range(-1.0, 1.0)
-		lp_l = lerpf(lp_l, nl, 0.26 if t < 0.06 else 0.09)
-		lp_r = lerpf(lp_r, nr, 0.26 if t < 0.06 else 0.09)
-		var crack_l := nl * 0.72 * env_crack + lp_l * 0.42 * env_tail
-		var crack_r := nr * 0.72 * env_crack + lp_r * 0.42 * env_tail
-		var out_l := clampf((body + crack_l) * 0.86 * fade_out, -0.92, 0.92)
-		var out_r := clampf((body + crack_r) * 0.86 * fade_out, -0.92, 0.92)
-		if i >= count - 2:
-			out_l = 0.0
-			out_r = 0.0
-		samples.encode_s16(i * 4, roundi(out_l * 30000.0))
-		samples.encode_s16(i * 4 + 2, roundi(out_r * 30000.0))
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
-
-
-func _synth_m4_silencer(attaching: bool) -> AudioStreamWAV:
-	# Multi-turn threaded metallic screw-on / screw-off + detent locking click.
-	var rate := 48000
-	var count := int(rate * 1.90)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9733 if attaching else 9719
-	var lp := 0.0
-	for i in count:
-		var t := float(i) / float(rate)
-		var fade := clampf(float(count - 1 - i) / 480.0, 0.0, 1.0)
-		var n := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, n, 0.26)
-		var hp := n - lp
-		var v := 0.0
-		# Three threaded screw-turns at 0.38s, 0.88s, 1.38s.
-		for k in 3:
-			var center := 0.38 + float(k) * 0.48
-			var env := exp(-pow((t - center) / 0.12, 2.0))
-			var freq := (1650.0 + float(k) * 220.0) if attaching else (2150.0 - float(k) * 200.0)
-			var thread_scrape := (sin(TAU * freq * t) * 0.24 + sin(TAU * (freq * 1.72) * t) * 0.14 + hp * 0.45) * env
-			v += thread_scrape
-		# Crisp mechanical lock/release detent click (start on detach, end on attach).
-		var click_t := 1.72 if attaching else 0.14
-		var click_env := exp(-absf(t - click_t) * 140.0)
-		v += (sin(TAU * 2950.0 * t) * 0.48 + sin(TAU * 1420.0 * t) * 0.28 + hp * 0.35) * click_env
-		v = clampf(v * 0.56 * fade, -0.86, 0.86)
-		if i >= count - 2:
-			v = 0.0
-		var s := roundi(v * 24000.0)
-		samples.encode_s16(i * 4, s)
-		samples.encode_s16(i * 4 + 2, s)
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
 
 
 func _update_knife_backstab_ready() -> void:
@@ -3476,170 +3357,15 @@ func _update_knife_backstab_ready() -> void:
 
 func _build_knife_sounds() -> void:
 	_knife_sounds = {
-		"deploy": _synth_knife_deploy(),
-		"slash_1": _synth_knife_whoosh(9101, 0.22, 1.0, 2900.0),
-		"slash_2": _synth_knife_whoosh(9107, 0.22, 0.92, 3400.0),
-		"stab": _synth_knife_whoosh(9203, 0.30, 1.15, 1650.0),
-		"spin": _synth_knife_spin(),
-		"hit_wall": _synth_knife_wall(),
-		"hit_flesh": _synth_knife_flesh(false),
-		"hit_backstab": _synth_knife_flesh(true),
+		"deploy": preload("res://audio/knife_deploy.wav"),
+		"slash_1": preload("res://audio/knife_slash_1.wav"),
+		"slash_2": preload("res://audio/knife_slash_2.wav"),
+		"stab": preload("res://audio/knife_stab.wav"),
+		"spin": preload("res://audio/knife_spin.wav"),
+		"hit_wall": preload("res://audio/knife_hit_wall.wav"),
+		"hit_flesh": preload("res://audio/knife_hit_flesh.wav"),
+		"hit_backstab": preload("res://audio/knife_hit_backstab.wav"),
 	}
-
-
-func _synth_knife_deploy() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 0.42)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9301
-	var lp := 0.0
-	for i in count:
-		var t := float(i) / float(rate)
-		var fade := clampf(float(count - 1 - i) / 360.0, 0.0, 1.0)
-		var n := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, n, 0.22)
-		var hp := n - lp
-		# Metallic blade unsheath shing (0.01..0.24s) + crisp finger-ring catch click (0.29s).
-		var shing_env := exp(-t * 14.0) * smoothstep(0.0, 0.018, t)
-		var shing := (sin(TAU * (3100.0 + t * 2400.0) * t) * 0.30 + sin(TAU * 5420.0 * t) * 0.16 + hp * 0.45) * shing_env
-		var spin_whoosh := exp(-pow((t - 0.14) / 0.055, 2.0)) * lp * 0.38
-		var catch_t := maxf(0.0, t - 0.285)
-		var catch_env := exp(-catch_t * 130.0) * (1.0 if t >= 0.285 else 0.0)
-		var catch_click := (sin(TAU * 2650.0 * catch_t) * 0.42 + hp * 0.35) * catch_env
-		var v := clampf((shing + spin_whoosh + catch_click) * 0.72 * fade, -0.88, 0.88)
-		if i >= count - 2:
-			v = 0.0
-		var s := roundi(v * 27000.0)
-		samples.encode_s16(i * 4, s)
-		samples.encode_s16(i * 4 + 2, s)
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
-
-
-func _synth_knife_whoosh(seed_val: int, dur: float, gain: float, whistle_hz: float) -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * dur)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_val
-	var lp := 0.0
-	var lp2 := 0.0
-	for i in count:
-		var t := float(i) / float(rate)
-		var u := t / dur
-		var fade := clampf(float(count - 1 - i) / 280.0, 0.0, 1.0)
-		var env := pow(sin(PI * u), 1.65)
-		var n := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, n, 0.10 + 0.18 * env)
-		lp2 = lerpf(lp2, lp, 0.16)
-		var bp := lp - lp2
-		var edge := sin(TAU * lerpf(whistle_hz, whistle_hz * 0.62, u) * t) * 0.12 * env
-		var v := clampf((bp * 1.15 + edge) * 0.72 * gain * fade, -0.88, 0.88)
-		if i >= count - 2:
-			v = 0.0
-		var s := roundi(v * 26000.0)
-		samples.encode_s16(i * 4, s)
-		samples.encode_s16(i * 4 + 2, s)
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
-
-
-func _synth_knife_spin() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 0.18)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9409
-	var lp := 0.0
-	for i in count:
-		var t := float(i) / float(rate)
-		var fade := clampf(float(count - 1 - i) / 240.0, 0.0, 1.0)
-		var n := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, n, 0.22)
-		var click := exp(-t * 140.0) * (sin(TAU * 3650.0 * t) * 0.35 + (n - lp) * 0.28)
-		var whirr := exp(-pow((t - 0.075) / 0.042, 2.0)) * (lp * 0.35 + sin(TAU * 2200.0 * t) * 0.10)
-		var v := clampf((click + whirr) * 0.60 * fade, -0.85, 0.85)
-		if i >= count - 2:
-			v = 0.0
-		var s := roundi(v * 23000.0)
-		samples.encode_s16(i * 4, s)
-		samples.encode_s16(i * 4 + 2, s)
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
-
-
-func _synth_knife_wall() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 0.20)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9511
-	for i in count:
-		var t := float(i) / float(rate)
-		var fade := clampf(float(count - 1 - i) / 240.0, 0.0, 1.0)
-		var env := exp(-t * 28.0) * minf(t / 0.001, 1.0)
-		var ring := (sin(TAU * 3420.0 * t) * 0.38 + sin(TAU * 5180.0 * t) * 0.26 + sin(TAU * 7610.0 * t) * 0.14) * env
-		var scrape := rng.randf_range(-1.0, 1.0) * 0.42 * exp(-t * 65.0)
-		var v := clampf((ring + scrape) * 0.72 * fade, -0.88, 0.88)
-		if i >= count - 2:
-			v = 0.0
-		var s := roundi(v * 27000.0)
-		samples.encode_s16(i * 4, s)
-		samples.encode_s16(i * 4 + 2, s)
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
-
-
-func _synth_knife_flesh(is_backstab: bool) -> AudioStreamWAV:
-	var rate := 48000
-	var dur := 0.28 if is_backstab else 0.22
-	var count := int(rate * dur)
-	var samples := PackedByteArray()
-	samples.resize(count * 4)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9623 if is_backstab else 9613
-	var lp := 0.0
-	for i in count:
-		var t := float(i) / float(rate)
-		var fade := clampf(float(count - 1 - i) / 260.0, 0.0, 1.0)
-		var n := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, n, 0.16)
-		var thud_f := 95.0 if is_backstab else 135.0
-		var thud := sin(TAU * lerpf(thud_f, 42.0, minf(t * 14.0, 1.0)) * t) * exp(-t * 24.0) * (0.72 if is_backstab else 0.46)
-		var rip := (n - lp) * exp(-t * (18.0 if is_backstab else 26.0)) * (0.62 if is_backstab else 0.48)
-		var v := clampf((thud + rip) * 0.82 * fade, -0.90, 0.90)
-		if i >= count - 2:
-			v = 0.0
-		var s := roundi(v * 29000.0)
-		samples.encode_s16(i * 4, s)
-		samples.encode_s16(i * 4 + 2, s)
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = samples
-	return wav
 
 
 func _print_engine_licenses() -> void:
@@ -3752,6 +3478,8 @@ func _exit_tree() -> void:
 	for voice in _audio:
 		voice.stop()
 	for voice in _opponent_audio:
+		voice.stop()
+	for voice in _world_spatial_audio:
 		voice.stop()
 	_hit_audio.stop()
 	_local_motion.stop()

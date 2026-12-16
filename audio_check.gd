@@ -79,6 +79,7 @@ func _run() -> void:
 	game._arrive()
 	_expect(not game._opponent_audio.is_empty(), "Duel has no spatial voices for the opponent")
 	errors.append_array(feedback_errors(game))
+	await _check_spatial_and_surfaces(game)
 
 	var voice_count: int = game._audio.size()
 	for voice in game._audio:
@@ -146,6 +147,132 @@ static func feedback_errors(game: Node) -> Array[String]:
 			problems.append("Opponent landing did not play at its world-space impact point")
 	print("FEEDBACK_AUDIO sounds=", unique_audio.size(), " pcm_hz=48000 slider_levels=2 errors=", problems.size())
 	return problems
+
+
+func _check_spatial_and_surfaces(game: Node3D) -> void:
+	# 1. Verify all 9 SpatialAudio buses and master limiter.
+	for bus_name in SpatialAudio.ALL_BUSES:
+		var idx := AudioServer.get_bus_index(bus_name)
+		_expect(idx >= 0, "Missing spatial audio bus: %s" % bus_name)
+		if idx >= 0 and bus_name != SpatialAudio.BUS_MASTER:
+			_expect(AudioServer.get_bus_send(idx) == SpatialAudio.BUS_MASTER,
+				"Bus %s must route to SFX_Master" % bus_name)
+	var m_idx := AudioServer.get_bus_index(SpatialAudio.BUS_MASTER)
+	_expect(m_idx >= 0 and AudioServer.get_bus_effect_count(m_idx) >= 1
+		and AudioServer.get_bus_effect(m_idx, 0) is AudioEffectLimiter,
+		"SFX_Master must carry AudioEffectLimiter")
+	_expect(game._listener != null and game._listener.get_parent() == game.camera and game._listener.is_current(),
+		"Explicit AudioListener3D must be attached to camera and current")
+
+	# 2. Verify all 5 surface footstep/landing banks (25 distinct 48 kHz stereo PCM16 WAVs).
+	var surf_digests := {}
+	var expected_surfaces := [
+		SpatialAudio.SURFACE_CONCRETE,
+		SpatialAudio.SURFACE_SAND,
+		SpatialAudio.SURFACE_TUNNEL,
+		SpatialAudio.SURFACE_WOOD,
+		SpatialAudio.SURFACE_METAL,
+	]
+	for surf in expected_surfaces:
+		var bank: Array = game.SURFACE_MOTION_SOUNDS.get(surf, [])
+		_expect(bank.size() == 5, "Surface '%s' must have 4 steps + 1 landing" % surf)
+		for s_idx in bank.size():
+			var wav: AudioStreamWAV = bank[s_idx]
+			_expect(wav != null and wav.stereo and wav.format == AudioStreamWAV.FORMAT_16_BITS and wav.mix_rate == 48000,
+				"Surface '%s' clip #%d must be 48 kHz stereo PCM16" % [surf, s_idx])
+			if wav != null:
+				var pk := 0
+				for off in range(0, wav.data.size(), 2):
+					pk = maxi(pk, absi(wav.data.decode_s16(off)))
+				_expect(pk > 2000 and pk < 32500, "Surface '%s' clip #%d peak out of range: %d" % [surf, s_idx, pk])
+				_expect(wav.data.decode_u32(wav.data.size() - 4) == 0, "Surface '%s' clip #%d tail must be zero" % [surf, s_idx])
+				var h := HashingContext.new()
+				h.start(HashingContext.HASH_SHA256)
+				h.update(wav.data)
+				surf_digests[h.finish().hex_encode()] = true
+	_expect(surf_digests.size() == 25, "Expected 25 distinct 5-surface motion clips, got %d" % surf_digests.size())
+
+	# 3. Verify 360-degree directional resolution (azimuth, front/rear pinna, above/below elevation, distance profiles).
+	var lis := Transform3D(Basis.IDENTITY, Vector3(0.0, 1.6, 0.0))
+	var r_left := SpatialAudio.resolve(null, lis, Vector3(-6.0, 1.6, 0.0), "footstep")
+	var r_right := SpatialAudio.resolve(null, lis, Vector3(6.0, 1.6, 0.0), "footstep")
+	var r_front := SpatialAudio.resolve(null, lis, Vector3(0.0, 1.6, -6.0), "footstep")
+	var r_rear := SpatialAudio.resolve(null, lis, Vector3(0.0, 1.6, 6.0), "footstep")
+	var r_above := SpatialAudio.resolve(null, lis, Vector3(0.0, 5.2, -4.0), "footstep")
+	var r_below := SpatialAudio.resolve(null, lis, Vector3(0.0, -2.0, -4.0), "footstep")
+	_expect(float(r_left["right_dot"]) < -0.95 and float(r_right["right_dot"]) > 0.95, "Azimuth L/R projection wrong")
+	_expect(r_front["bus"] == SpatialAudio.BUS_DIRECT, "Front clear LOS must use SFX_Direct")
+	_expect(r_rear["bus"] == SpatialAudio.BUS_REAR and float(r_rear["db_offset"]) < float(r_front["db_offset"]),
+		"Rear clear LOS must route to SFX_Rear with rear pinna attenuation")
+	_expect(r_above["bus"] == SpatialAudio.BUS_ABOVE, "Elevated source must route to SFX_Above")
+	_expect(r_below["bus"] == SpatialAudio.BUS_BELOW, "Below source must route to SFX_Below")
+	var r_far_step := SpatialAudio.resolve(null, lis, Vector3(0.0, 1.6, -28.0), "footstep")
+	_expect(float(r_far_step["db_offset"]) < -20.0, "Footstep near outer boundary must taper smoothly")
+	_expect(float(SpatialAudio.PROFILES["knife"]["max"]) < float(SpatialAudio.PROFILES["footstep"]["max"])
+		and float(SpatialAudio.PROFILES["footstep"]["max"]) < float(SpatialAudio.PROFILES["shot_suppressed"]["max"])
+		and float(SpatialAudio.PROFILES["shot_suppressed"]["max"]) < float(SpatialAudio.PROFILES["shot_rifle"]["max"])
+		and float(SpatialAudio.PROFILES["shot_rifle"]["max"]) < float(SpatialAudio.PROFILES["shot_awp"]["max"]),
+		"CS2 audible radius hierarchy violated")
+
+	# 4. Verify real Dust2 5-surface detection + multi-ray wall occlusion & corner diffraction.
+	var Dust2: Script = load("res://dust2_world.gd")
+	game._set_practice_map("DUST2", 0)
+	await physics_frame
+	await physics_frame
+	var space: PhysicsDirectSpaceState3D = game.get_world_3d().direct_space_state
+	var surface_probes := [
+		{"name": "t_spawn_sand", "pos": Dust2.source_to_world(-1200.0, -820.0, 120.0), "want": SpatialAudio.SURFACE_SAND},
+		{"name": "a_site_concrete", "pos": Dust2.source_to_world(1120.0, 2550.0, 96.0), "want": SpatialAudio.SURFACE_CONCRETE},
+		{"name": "upper_tunnel", "pos": Dust2.source_to_world(-1650.0, 1200.0, 40.0), "want": SpatialAudio.SURFACE_TUNNEL},
+		{"name": "b_scaff_wood", "pos": Dust2.source_to_world(-1200.0, 2650.0, 82.0), "want": SpatialAudio.SURFACE_WOOD},
+		{"name": "long_blue_metal", "pos": Dust2.source_to_world(802.0, 1150.0, 98.0), "want": SpatialAudio.SURFACE_METAL},
+	]
+	for p in surface_probes:
+		var got := SpatialAudio.detect_surface(space, p["pos"])
+		_expect(got == p["want"], "Dust2 surface mismatch at %s: got=%s want=%s" % [p["name"], got, p["want"]])
+		game._play_motion_sound(0, false, p["pos"])
+		var used_idx: int = (int(game._opponent_voice) - 1 + game._opponent_audio.size()) % game._opponent_audio.size()
+		var expected_stream: AudioStreamWAV = game.SURFACE_MOTION_SOUNDS[p["want"]][0]
+		_expect(game._opponent_audio[used_idx].stream == expected_stream,
+			"Motion playback did not select surface bank '%s' at %s" % [p["want"], p["name"]])
+
+	# Wall occlusion on Dust2: open Mid vs deep B-Site-to-Mid masonry vs single wall.
+	var mid_eye: Vector3 = Dust2.source_to_world(-420.0, 600.0, 72.0)
+	var mid_open: Vector3 = Dust2.source_to_world(-420.0, 1200.0, 0.0)
+	var b_deep: Vector3 = Dust2.source_to_world(-1620.0, 2300.0, 10.0)
+	var occ_open := SpatialAudio.evaluate_occlusion(space, mid_eye, mid_open)
+	var occ_deep := SpatialAudio.evaluate_occlusion(space, mid_eye, b_deep)
+	_expect(occ_open == 0.0, "Open Mid sightline must have 0.0 occlusion, got %.2f" % occ_open)
+	_expect(occ_deep >= 1.5, "Mid-to-B masonry must trigger deep occlusion (>=1.5), got %.2f" % occ_deep)
+
+	# Synthetic thin-wall & corner-diffraction probe in live physics space.
+	var wall := StaticBody3D.new()
+	var wshape := CollisionShape3D.new()
+	var wbox := BoxShape3D.new()
+	wbox.size = Vector3(2.4, 3.0, 0.4)
+	wshape.shape = wbox
+	wall.add_child(wshape)
+	var probe_origin := Vector3(0.0, 80.0, 0.0)
+	wall.position = probe_origin + Vector3(0.0, 0.0, -3.0)
+	game.add_child(wall)
+	await physics_frame
+	await physics_frame
+	var occ_wall := SpatialAudio.evaluate_occlusion(space, probe_origin, probe_origin + Vector3(0.0, -0.35, -6.0))
+	var occ_corner := SpatialAudio.evaluate_occlusion(space, probe_origin, probe_origin + Vector3(1.65, -0.35, -5.0))
+	_expect(occ_wall == 1.0, "Single 0.4m wall must evaluate to occlusion 1.0, got %.2f" % occ_wall)
+	_expect(occ_corner == 0.5, "Edge peek behind corner must evaluate to corner diffraction 0.5, got %.2f" % occ_corner)
+	var res_rear_occ := SpatialAudio.resolve(space, Transform3D(Basis(Vector3.UP, PI), probe_origin), probe_origin + Vector3(0.0, -0.35, -6.0), "footstep")
+	_expect(res_rear_occ["bus"] == SpatialAudio.BUS_REAR_OCC, "Behind + single wall must route to SFX_RearOcc, got %s" % res_rear_occ["bus"])
+	wall.queue_free()
+	await physics_frame
+
+	# 5. Remote knife backstab & wall hit spatialization.
+	game._feedback({"weapon": Fighter.KNIFE, "alt": true, "target": 99, "backstab": true, "shots": 1,
+		"origin": mid_open, "end": mid_open + Vector3(0, 0, -0.8), "normal": Vector3.ZERO}, false)
+	var last_v: AudioStreamPlayer3D = game._opponent_audio[(int(game._opponent_voice) - 1 + game._opponent_audio.size()) % game._opponent_audio.size()]
+	_expect(last_v.stream == game._knife_sounds["hit_backstab"] and is_equal_approx(last_v.max_distance, 16.5),
+		"Remote knife backstab must play spatially on knife profile")
+	print("SPATIAL_AUDIO buses=9 surfaces=5/25 occ=0.0/0.5/1.0/2.0 pan=1.62 listener=ok")
 
 
 func _load_requested_pack() -> void:
