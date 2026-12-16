@@ -154,7 +154,9 @@ func _check_hitgroups() -> void:
 		var height: float = Fighter.DUCK_HEIGHT if crouch else Fighter.STAND_HEIGHT
 		for weapon in [Fighter.PISTOL, Fighter.RIFLE, Fighter.KNIFE, Fighter.AWP, Fighter.M4A1S]:
 			for i in groups.size():
-				var origin := victim.global_position + Vector3(1.1, height * ratios[i], 0)
+				# In a deep CS2 crouch, knees fold forward (-Z), leaving realistic empty air behind the calves.
+				var z_off := -0.14 if (crouch and groups[i] == Fighter.HIT_LEG) else 0.0
+				var origin := victim.global_position + Vector3(1.1, height * ratios[i], z_off)
 				var shot := {"origin": origin, "direction": Vector3.LEFT, "range": Fighter.KNIFE_REACH,
 					"weapon": weapon, "shots": 1}
 				var hit := game._cast(shot, actor)
@@ -162,12 +164,45 @@ func _check_hitgroups() -> void:
 				_expect(hit.target == 99 and hit.hitgroup == groups[i] and hit.damage == exp_dmg,
 					"Ray mismatch crouch=%s weapon=%d group=%d: %s exp=%d" % [crouch, weapon, groups[i], hit, exp_dmg])
 				rays += 1
-		for boundary in [[0.37999, Fighter.HIT_LEG], [0.38, Fighter.HIT_STOMACH],
-				[0.53999, Fighter.HIT_STOMACH], [0.54, Fighter.HIT_BODY],
-				[0.75999, Fighter.HIT_BODY], [0.76, Fighter.HIT_HEAD]]:
-			_expect(victim.hitgroup_at(victim.position.y + height * boundary[0]) == boundary[1],
-				"Band boundary mismatch at %s, crouch=%s" % [boundary[0], crouch])
-	print("COMBAT_RAYS poses=2 casts=", rays, " CS2_head_chest_stomach_leg=verified")
+		# Verify true CS2 16-capsule precision: empty air inside the 32 u movement box MUST MISS!
+		var miss_beside_head := game._cast({
+			"origin": victim.global_position + Vector3(0.28, height * 0.90, 1.5),
+			"direction": Vector3.FORWARD, "weapon": Fighter.RIFLE, "shots": 1,
+		}, actor)
+		_expect(miss_beside_head.target == 0 and miss_beside_head.hitgroup == Fighter.HIT_NONE,
+			"Shot in empty air beside head (x=0.28m) must MISS (CS2 capsule hitbox), got: %s" % miss_beside_head)
+		var miss_beside_waist := game._cast({
+			"origin": victim.global_position + Vector3(0.34, height * 0.46, 1.5),
+			"direction": Vector3.FORWARD, "weapon": Fighter.RIFLE, "shots": 1,
+		}, actor)
+		_expect(miss_beside_waist.target == 0 and miss_beside_waist.hitgroup == Fighter.HIT_NONE,
+			"Shot in empty air outside waist (x=0.34m) must MISS, got: %s" % miss_beside_waist)
+		# Verify CS2 yaw-rotated capsule alignment & arm-penetration headshot priority!
+		if not crouch:
+			var miss_between_ankles := game._cast({
+				"origin": victim.global_position + Vector3(0.0, height * 0.14, 1.5),
+				"direction": Vector3.FORWARD, "weapon": Fighter.RIFLE, "shots": 1,
+			}, actor)
+			_expect(miss_between_ankles.target == 0 and miss_between_ankles.hitgroup == Fighter.HIT_NONE,
+				"Front shot cleanly between standing ankles must MISS, got: %s" % miss_between_ankles)
+			var hit_leg_front := game._cast({
+				"origin": victim.global_position + Vector3(0.13, height * 0.21, 1.5),
+				"direction": Vector3.FORWARD, "weapon": Fighter.RIFLE, "shots": 1,
+			}, actor)
+			_expect(hit_leg_front.target == 99 and hit_leg_front.hitgroup == Fighter.HIT_LEG,
+				"Front shot directly on right shin capsule must hit LEG, got: %s" % hit_leg_front)
+			# Shooting upward through raised left hand toward head MUST prioritize HIT_HEAD (CS2 penetration rule)!
+			var pose_s := Cs2Hitbox.compute_pose(0.0, 0.0, Cs2Hitbox.W_RIFLE)
+			var hand_world := victim.global_position + (pose_s["hand_l"] as Vector3)
+			var head_world := victim.global_position + (pose_s["head_pivot"] as Vector3)
+			var pen_dir := (head_world - hand_world).normalized()
+			var pen_hit := game._cast({
+				"origin": hand_world - pen_dir * 1.2,
+				"direction": pen_dir, "weapon": Fighter.RIFLE, "shots": 1,
+			}, actor)
+			_expect(pen_hit.target == 99 and pen_hit.hitgroup == Fighter.HIT_HEAD,
+				"Shot passing through raised hand into head must award HIT_HEAD, got: %s" % pen_hit)
+	print("COMBAT_RAYS poses=2 casts=", rays, " CS2_16_capsule_hitboxes=verified")
 
 func _hit(weapon: int, group: int) -> Dictionary:
 	return {"target": 99, "weapon": weapon, "hitgroup": group, "damage": game.DuelMatch.damage_for(weapon, group)}

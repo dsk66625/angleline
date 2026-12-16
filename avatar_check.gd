@@ -17,15 +17,25 @@ func _run() -> void:
 	fighter = Fighter.new()
 	root.add_child(fighter)
 	fighter.position = Vector3(2.0, 1.05, -3.0)
+	fighter.team = 1 # CT Default SAS
 	fighter.show_avatar(Color("#67b4c2"))
 	avatar = fighter.get_node_or_null("Avatar") as VmAvatar
 	if avatar == null:
 		_expect(false, "show_avatar did not mount a VmAvatar on the fighter")
 	else:
+		_expect(avatar.faction_id() == VmAvatar.FACTION_CT, "CT team did not mount CS2 Default SAS avatar")
 		_check_head_and_legs()
 		_check_weapons()
 		_check_mesh_budget()
 		await _check_stationary_aim()
+		# Also verify T Default Phoenix Connexion faction model & identical mesh budget!
+		fighter.team = 0
+		fighter.show_avatar(Color("#d1944c"))
+		avatar = fighter.get_node_or_null("Avatar") as VmAvatar
+		_expect(avatar != null and avatar.faction_id() == VmAvatar.FACTION_T, "T team did not switch to CS2 Default Phoenix avatar")
+		if avatar != null:
+			_check_head_and_legs()
+			_check_mesh_budget()
 	fighter.free()
 	print("AVATAR_CHECK errors=", errors)
 	quit(0 if errors == 0 else 1)
@@ -48,34 +58,45 @@ func _check_head_and_legs() -> void:
 	var thigh := avatar.get_node("ThighL") as MeshInstance3D
 	var shin := avatar.get_node("ShinL") as MeshInstance3D
 	var collider := fighter._collider
+	var snapshot0 := fighter.state()
+	snapshot0["pitch"] = 0.0
+	snapshot0["stance"] = 0.0
+	fighter.restore(snapshot0)
 	var shell_height := _bounds(shell).size.y
 	var stand_knee_angle := 0.0
 	for stance: float in [0.0, 0.5, 1.0]:
 		var snapshot := fighter.state()
 		snapshot["stance"] = stance
 		snapshot["yaw"] = 0.60
+		snapshot["pitch"] = 0.0
 		fighter.restore(snapshot)
 		var height := (collider.shape as BoxShape3D).size.y
 		var expected := lerpf(Fighter.STAND_HEIGHT, Fighter.DUCK_HEIGHT, stance)
 		var body_top := collider.global_position.y + height * 0.5
-		var head := _bounds(shell).merge(_bounds(collar))
-		var lower_ratio := (head.position.y - fighter.global_position.y) / height
-		var crown_error := absf(head.end.y - body_top)
+		var shell_box := _bounds(shell)
+		var lower_ratio := (shell_box.position.y - fighter.global_position.y) / height
+		var crown_error := absf(shell_box.end.y - body_top)
 		var knee_angle := thigh.global_basis.y.angle_to(shin.global_basis.y)
 		if stance == 0.0:
 			stand_knee_angle = knee_angle
 		_expect(is_equal_approx(height, expected), "Unexpected collision height at stance %.2f" % stance)
-		_expect(crown_error <= 0.03, "Helmet outside the hull height at stance %.2f" % stance)
-		_expect(lower_ratio >= 0.74 and lower_ratio <= 0.80, "Head lower edge outside the hit band")
-		_expect(_bounds(shell).size.y >= 0.25 and absf(_bounds(shell).size.y - shell_height) < 0.001,
-				"Helmet or face changed height")
+		_expect(crown_error <= 0.02, "Head crown outside the CS2 hull height at stance %.2f (err=%.4f)" % [stance, crown_error])
+		# CS2 head shell (10.6 u = 0.269 m) sits from ~85% standing / ~80% crouched up to exact 100% hull crown!
+		_expect(lower_ratio >= 0.78 and lower_ratio <= 0.88, "Head shell lower edge outside CS2 head band: %.3f" % lower_ratio)
+		_expect(shell_box.size.y >= 0.24 and shell_box.size.y <= 0.30 and absf(shell_box.size.y - shell_height) < 0.002,
+				"Head shell changed height or out of CS2 human scale: %.3f" % shell_box.size.y)
+		# Verify CS2 head_0 hitbox capsule encloses head shell crown & chin cleanly!
+		var pose := Cs2Hitbox.compute_pose(stance, 0.0, Cs2Hitbox.W_RIFLE)
+		var head_cap: Dictionary = Cs2Hitbox.capsules(pose)[0]
+		var cap_top: float = fighter.global_position.y + maxf((head_cap["a"] as Vector3).y, (head_cap["b"] as Vector3).y) + float(head_cap["r"])
+		_expect(absf(cap_top - body_top) <= 0.015, "CS2 head_0 capsule top misaligned with hull: %.4f" % absf(cap_top - body_top))
 		for piece in [shell, collar, thigh, shin]:
 			_expect(piece.global_basis.get_scale().is_equal_approx(Vector3.ONE), "Rigid piece scaled: " + str(piece.name))
 		_expect(absf(_bounds(boots).position.y - fighter.global_position.y) < 0.015, "Feet left the hull floor")
 		if stance == 1.0:
 			_expect(knee_angle > stand_knee_angle + 0.50, "Knees did not fold during the crouch")
-		print("AVATAR_STANCE stance=%.1f hull_m=%.4f top_error_m=%.4f lower_ratio=%.3f shell_m=%.3f knee_deg=%.1f" %
-				[stance, height, crown_error, lower_ratio, _bounds(shell).size.y, rad_to_deg(knee_angle)])
+		print("AVATAR_STANCE faction=%d stance=%.1f hull_m=%.4f top_error_m=%.4f lower_ratio=%.3f shell_m=%.3f knee_deg=%.1f" %
+				[avatar.faction_id(), stance, height, crown_error, lower_ratio, shell_box.size.y, rad_to_deg(knee_angle)])
 
 
 func _check_weapons() -> void:

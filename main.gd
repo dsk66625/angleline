@@ -2148,19 +2148,16 @@ func _next_remote_command() -> Dictionary:
 
 func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 	var origin: Vector3 = shot["origin"]
+	var dir: Vector3 = (shot["direction"] as Vector3).normalized()
 	var reach: float = shot.get("range", 150.0)
-	var end: Vector3 = origin + shot["direction"] * reach
-	var exclude: Array[RID] = [shooter.get_rid()]
-	# Friendly fire OFF: rays pass cleanly through living teammates in team mode.
-	if duel.mode == "team" and shooter.team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
-		if local_player != shooter and local_player.alive and local_player.team == shooter.team:
-			exclude.append(local_player.get_rid())
-		for fighter: TrialFighter in remote_fighters.values():
-			if is_instance_valid(fighter) and fighter != shooter and fighter.alive and fighter.team == shooter.team:
-				exclude.append(fighter.get_rid())
-	var ray := PhysicsRayQueryParameters3D.create(origin, end, 3, exclude)
-	ray.hit_from_inside = shot["weapon"] == Fighter.KNIFE
-	var impact := get_world_3d().direct_space_state.intersect_ray(ray)
+	var end: Vector3 = origin + dir * reach
+	var is_knife := int(shot["weapon"]) == Fighter.KNIFE
+
+	# 1. Trace against world geometry & practice targets (layer 1) to get exact cover distance.
+	var world_ray := PhysicsRayQueryParameters3D.create(origin, end, 1, [shooter.get_rid()])
+	world_ray.hit_from_inside = is_knife
+	var impact := get_world_3d().direct_space_state.intersect_ray(world_ray)
+	var best_dist := reach
 	var target := 0
 	var victim_id := 0
 	var hitgroup := Fighter.HIT_NONE
@@ -2171,21 +2168,48 @@ func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 	if not impact.is_empty():
 		end = impact["position"]
 		normal = impact["normal"]
+		best_dist = origin.distance_to(end)
 		var collider: Node = impact["collider"]
 		if collider.is_in_group("practice_target"):
 			target = int(collider.get_meta("target_id", 1))
-		elif collider is TrialFighter:
-			var victim_fighter := collider as TrialFighter
-			if duel.mode != "team" or shooter.team != victim_fighter.team:
-				target = 99
-				victim_id = victim_fighter.peer_id
-				if (not link.in_room and not link.remote_ready) or link.is_host:
-					hitgroup = victim_fighter.hitgroup_at(end.y)
-				if shot["weapon"] == Fighter.KNIFE and is_alt:
-					var atk_h := Vector2(shot["direction"].x, shot["direction"].z)
-					var vic_h := Vector2(-sin(victim_fighter.yaw), -cos(victim_fighter.yaw))
-					if atk_h.length_squared() > 0.0001 and atk_h.normalized().dot(vic_h) > 0.475:
-						backstab = true
+
+	# 2. Trace against all living enemy TrialFighters using CS2 16-capsule skeletal hitboxes
+	#    (firearms) or forgiving CS2 hull bounds (knife). Friendly fire OFF passes cleanly through teammates.
+	var hit_fighter: TrialFighter = null
+	var best_hitgroup := Fighter.HIT_NONE
+	var tree := get_tree()
+	if tree != null:
+		for node in tree.get_nodes_in_group("fighters"):
+			var cand := node as TrialFighter
+			if cand == null or not is_instance_valid(cand) or cand == shooter or not cand.alive or cand.collision_layer == 0:
+				continue
+			if duel.mode == "team" and shooter.team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B] and cand.team == shooter.team:
+				continue
+			var res: Dictionary
+			if is_knife:
+				res = cand.intersect_hull(origin, dir, best_dist, true)
+			else:
+				res = cand.intersect_hitboxes(origin, dir, best_dist)
+			if res.is_empty():
+				continue
+			var t_hit := float(res["t"])
+			if t_hit <= best_dist:
+				best_dist = t_hit
+				hit_fighter = cand
+				end = res["position"]
+				normal = res["normal"]
+				best_hitgroup = cand.hitgroup_at(end.y) if is_knife else int(res["hitgroup"])
+
+	if hit_fighter != null:
+		target = 99
+		victim_id = hit_fighter.peer_id
+		if (not link.in_room and not link.remote_ready) or link.is_host:
+			hitgroup = best_hitgroup
+		if is_knife and is_alt:
+			var atk_h := Vector2(dir.x, dir.z)
+			var vic_h := Vector2(-sin(hit_fighter.yaw), -cos(hit_fighter.yaw))
+			if atk_h.length_squared() > 0.0001 and atk_h.normalized().dot(vic_h) > 0.475:
+				backstab = true
 	var dist_m := origin.distance_to(end)
 	return {"origin": origin, "end": end, "normal": normal, "target": target,
 		"victim_id": victim_id, "hitgroup": hitgroup,

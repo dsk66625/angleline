@@ -357,11 +357,13 @@ func _check_raycast_and_snapshots() -> void:
 	var hit_head := game._cast({"origin": Vector3(0.0, h * 0.89, -3.2), "direction": Vector3.FORWARD, "weapon": Fighter.M4A1S, "shots": 1, "silenced": true}, player)
 	var hit_stom := game._cast({"origin": Vector3(0.0, h * 0.46, -3.2), "direction": Vector3.FORWARD, "weapon": Fighter.M4A1S, "shots": 2, "silenced": true}, player)
 	var hit_body := game._cast({"origin": Vector3(0.0, h * 0.65, -3.2), "direction": Vector3.FORWARD, "weapon": Fighter.M4A1S, "shots": 3, "silenced": true}, player)
-	var hit_leg := game._cast({"origin": Vector3(0.0, h * 0.21, -3.2), "direction": Vector3.FORWARD, "weapon": Fighter.M4A1S, "shots": 4, "silenced": true}, player)
+	var hit_leg := game._cast({"origin": Vector3(0.13, h * 0.21, -3.2), "direction": Vector3.FORWARD, "weapon": Fighter.M4A1S, "shots": 4, "silenced": true}, player)
+	var miss_air := game._cast({"origin": Vector3(0.28, h * 0.89, -3.2), "direction": Vector3.FORWARD, "weapon": Fighter.M4A1S, "shots": 5, "silenced": true}, player)
 	_expect(hit_head.hitgroup == Fighter.HIT_HEAD and hit_head.damage == 92, "M4A1-S point-blank head wrong: %s" % hit_head)
 	_expect(hit_stom.hitgroup == Fighter.HIT_STOMACH and hit_stom.damage == 33, "M4A1-S point-blank stomach wrong: %s" % hit_stom)
 	_expect(hit_body.hitgroup == Fighter.HIT_BODY and hit_body.damage == 26, "M4A1-S point-blank chest wrong: %s" % hit_body)
 	_expect(hit_leg.hitgroup == Fighter.HIT_LEG and hit_leg.damage == 28, "M4A1-S point-blank leg wrong: %s" % hit_leg)
+	_expect(miss_air.hitgroup == Fighter.HIT_NONE and miss_air.damage == 0, "M4A1-S air beside head must miss: %s" % miss_air)
 
 	# Full state & proxy_state round-trip for M4A1-S silencer state.
 	player.m4_silenced = false

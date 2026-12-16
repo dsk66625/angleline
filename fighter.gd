@@ -102,6 +102,7 @@ var _m4_recoil := RifleRecoil.new(RifleRecoil.M4_IMPULSES)
 func _ready() -> void:
 	collision_layer = 2
 	collision_mask = 1
+	add_to_group("fighters")
 	floor_stop_on_slope = true
 	# Limit collision recovery at takeoff to a hundredth of a movement unit.
 	safe_margin = 0.01 * UNIT
@@ -112,14 +113,16 @@ func _ready() -> void:
 	_apply_stance()
 
 func show_avatar(color: Color) -> void:
+	var faction := VmAvatar.FACTION_T if team == 0 else (VmAvatar.FACTION_CT if team == 1 else -1)
 	if is_instance_valid(_avatar):
-		if avatar_color == color:
+		var av := _avatar as VmAvatar
+		if avatar_color == color and (faction < 0 or av.faction_id() == faction):
 			return
 		remove_child(_avatar)
 		_avatar.free()
 		_avatar = null
 	avatar_color = color
-	_avatar = VmAvatar.new(color, Vector2(STAND_HEIGHT, DUCK_HEIGHT), func() -> float: return pitch)
+	_avatar = VmAvatar.new(color, Vector2(STAND_HEIGHT, DUCK_HEIGHT), func() -> float: return pitch, faction)
 	add_child(_avatar)
 	_show_avatar_weapon()
 
@@ -167,6 +170,12 @@ func eye_position() -> Vector3:
 
 func stance_ratio() -> float:
 	return _stance
+
+func intersect_hitboxes(origin: Vector3, dir: Vector3, max_dist: float) -> Dictionary:
+	return Cs2Hitbox.intersect_world_ray(origin, dir, max_dist, global_position, yaw, pitch, _stance, weapon)
+
+func intersect_hull(origin: Vector3, dir: Vector3, max_dist: float, hit_from_inside: bool = true) -> Dictionary:
+	return Cs2Hitbox.intersect_world_hull(origin, dir, max_dist, global_position, _stance, hit_from_inside)
 
 func hitgroup_at(world_y: float) -> int:
 	var height := lerpf(STAND_HEIGHT, DUCK_HEIGHT, stance_ratio())

@@ -310,15 +310,17 @@ func _check_cs2_hitgroup_and_knife_ballistics() -> void:
 	var h := Fighter.STAND_HEIGHT
 	var origin_10m := victim.global_position + Vector3(0.0, 0.0, 10.4)
 
-	# AWP Head (448 scaled at ~10m -> >= 440), Chest (~111), Stomach (~139), Leg (~85 -> leaves 15 HP!).
+	# AWP Head (448 scaled at ~10m -> >= 440), Chest (~111), Stomach (~139), Leg (~85 -> leaves 15 HP!), plus empty-air miss!
 	var hit_head := game._cast({"origin": Vector3(0.0, h * 0.89, 6.4), "direction": Vector3.FORWARD, "weapon": Fighter.AWP, "shots": 1}, player)
 	var hit_body := game._cast({"origin": Vector3(0.0, h * 0.65, 6.4), "direction": Vector3.FORWARD, "weapon": Fighter.AWP, "shots": 2}, player)
 	var hit_stom := game._cast({"origin": Vector3(0.0, h * 0.46, 6.4), "direction": Vector3.FORWARD, "weapon": Fighter.AWP, "shots": 3}, player)
-	var hit_leg := game._cast({"origin": Vector3(0.0, h * 0.21, 6.4), "direction": Vector3.FORWARD, "weapon": Fighter.AWP, "shots": 4}, player)
+	var hit_leg := game._cast({"origin": Vector3(0.13, h * 0.21, 6.4), "direction": Vector3.FORWARD, "weapon": Fighter.AWP, "shots": 4}, player)
+	var miss_air := game._cast({"origin": Vector3(0.28, h * 0.89, 6.4), "direction": Vector3.FORWARD, "weapon": Fighter.AWP, "shots": 5}, player)
 	_expect(hit_head.hitgroup == Fighter.HIT_HEAD and hit_head.damage >= 440, "AWP cast head wrong: %s" % hit_head)
 	_expect(hit_body.hitgroup == Fighter.HIT_BODY and hit_body.damage >= 110, "AWP cast chest wrong: %s" % hit_body)
 	_expect(hit_stom.hitgroup == Fighter.HIT_STOMACH and hit_stom.damage >= 137, "AWP cast stomach wrong: %s" % hit_stom)
 	_expect(hit_leg.hitgroup == Fighter.HIT_LEG and hit_leg.damage == 85, "AWP 10m cast leg must be 85 (leaves 15 HP): %s" % hit_leg)
+	_expect(miss_air.hitgroup == Fighter.HIT_NONE and miss_air.damage == 0, "AWP shot beside head must MISS CS2 capsule: %s" % miss_air)
 
 	# Knife RMB Backstab (victim faces -Z, attacker attacks along -Z from behind at z=-3.2 -> 153!).
 	var stab_back := game._cast({"origin": victim.global_position + Vector3(0.0, h * 0.65, 0.8),
