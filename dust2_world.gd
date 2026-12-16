@@ -1131,11 +1131,15 @@ func _walls_and_roofs() -> void:
 # 2. T SPAWN, T PLAT, SUICIDE DROP & CS2 HANGING MID-BLOCKER WALL
 # =============================================================================
 func _t_spawn_and_suicide() -> void:
-	_slab(-2230, -340, -1190, -624, -40, 120, "sand_floor", true)
-	_slab(-511, -340, -624, -620, -40, 114, "sandstone", true)
-	_slab(-511, -340, -624, -618, 114, 120, "stone_trim", true)
-	_ramp_x(-340, 140, -1190, -624, 120, 2, "sand_floor", true, true, 160.0)
-	_ramp_x(-340, 140, -624, -620, 117, 0, "sandstone", false, true, 125.0)
+	_slab(-2230, -340, -1190, -664, -40, 120, "sand_floor", true)
+	_slab(-2230, -515, -664, -624, -40, 120, "sand_floor", true)
+	# Gentle 10 u desert sand brow across the full Suicide drop-off lip (blocks rear-T crouch peek under tall archway).
+	_ramp_y(-515, -340, -664, -624, 120, 130, "sand_floor", true, true, 160.0)
+	_slab(-511, -340, -624, -620, -40, 124, "sandstone", true)
+	_slab(-511, -340, -624, -618, 124, 130, "stone_trim", true)
+	_ramp_x(-340, 140, -1190, -664, 120, 2, "sand_floor", true, true, 160.0)
+	_ramp_x(-340, 140, -664, -624, 127, 2, "sand_floor", true, true, 160.0)
+	_ramp_x(-340, 140, -624, -620, 124, 0, "sandstone", false, true, 125.0)
 	_slab(140, 470, -1190, -624, -40, 2, "sand_floor", true)
 	_slab(92, 470, -624, -445, -40, 2, "sand_floor", true)
 
@@ -1150,16 +1154,18 @@ func _t_spawn_and_suicide() -> void:
 	_slab(-360, 0, -624, -445, -40, 8, "sand_floor", true)
 	_ramp_x(0, 92, -624, -445, 8, 2, "sand_floor", true, true, 48.0)
 
-	# MODERN CS2 HANGING SUICIDE MID-BLOCKER WALL (bridges Suicide side walls at Y=-384..-240, bottom Z=+90 u).
-	_slab(-511, -368, -384, -240, 90, 210, "sandstone", true)
-	_slab(-511, -368, -384, -240, 210, 380, "plaster_warm", true)
-	_slab(-510, -369, -388, -236, 90, 102, "stone_trim_flat", false)
-	_slab(-510, -369, -388, -236, 206, 215, "stone_trim_flat", false)
-	_slab(-510, -369, -388, -236, 372, 386, "stone_trim", false)
-	_rot_slab(-439, -386, 250, 54, 4.5, 64, 0.0, "window_shutter", false)
-	_rot_slab(-439, -386, 244, 62, 8.5, 6.5, 0.0, "stone_trim_flat", false)
-	_rot_slab(-439, -386, 314, 64, 8.5, 7.0, 0.0, "wood_beam", false)
-	_caged_lamp(-454, -424, -330, -294, 88, 91)
+	# MODERN CS2 HANGING SUICIDE MID-BLOCKER ARCHWAY (spacious Z_bot=+124 u -> 116 u / 2.95 m headroom, Y=-440..-308).
+	_slab(-511, -368, -440, -308, 124, 224, "sandstone", true)
+	_slab(-511, -368, -440, -308, 224, 384, "plaster_warm", true)
+	# Non-overlapping south/north lintel fascia trims (zero coplanar soffit z-fighting!)
+	_slab(-510, -369, -444, -440, 124, 134, "stone_trim_flat", false)
+	_slab(-510, -369, -308, -304, 124, 134, "stone_trim_flat", false)
+	_slab(-510, -369, -444, -304, 220, 229, "stone_trim_flat", false)
+	_slab(-510, -369, -444, -304, 376, 390, "stone_trim", false)
+	_rot_slab(-439, -442, 264, 54, 4.5, 64, 0.0, "window_shutter", false)
+	_rot_slab(-439, -442, 258, 62, 8.5, 6.5, 0.0, "stone_trim_flat", false)
+	_rot_slab(-439, -442, 328, 64, 8.5, 7.0, 0.0, "wood_beam", false)
+	_caged_lamp(-454, -424, -392, -356, 121.5, 124)
 
 	# Iconic T Spawn & T Plat props (exact SVG positions).
 	_crate(-2040, -1851, -948, -860, 120, 172, "crate_wood")

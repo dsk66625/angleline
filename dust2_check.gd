@@ -157,8 +157,8 @@ func _check_watertight_grid() -> void:
 					probe_z = 45.0
 				elif sx >= 268.0 and sx <= 526.0 and sy >= 2040.0 and sy <= 2564.0:
 					probe_z = 45.0
-				elif sx >= -511.0 and sx <= -368.0 and sy >= -386.0 and sy <= -238.0:
-					probe_z = 60.0
+				elif sx >= -511.0 and sx <= -368.0 and sy >= -442.0 and sy <= -306.0:
+					probe_z = 80.0
 				var fz := _floor_z_at(sx, sy, probe_z)
 				if fz < -200.0:
 					voids.append("(%.0f,%.0f)" % [sx, sy])
