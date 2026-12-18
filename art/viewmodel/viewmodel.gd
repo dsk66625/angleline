@@ -195,13 +195,13 @@ func notify_attack(weapon: int, alt := false, backstab := false) -> void:
 		_kick_rot += Vector3(-0.16, 0.0, 0.01 * _alt)
 
 
-func inspect() -> void:
+func inspect() -> bool:
 	if _weapon < 0 or _slash > 0.0 or _trigger > 0.0:
-		return
+		return false
 	if _weapon == TrialFighter.KNIFE:
 		# CS2 Karambit allows instant F re-spin right out of FR-flick or late inspect!
 		if _state != "idle" and not (_state == "inspect" and _t > 0.25) and not (_state == "deploy" and _t > 0.30):
-			return
+			return false
 		_fr_flick = 0.0
 		_inspect_release = 0.0
 		_inspect_looping = false
@@ -210,12 +210,13 @@ func inspect() -> void:
 		_state = "inspect"
 		_t = 0.0
 		_dur = INSPECT_TIME[_weapon]
-		return
+		return true
 	if _state != "idle" or _inspect_release > 0.0:
-		return
+		return false
 	_state = "inspect"
 	_t = 0.0
 	_dur = INSPECT_TIME[_weapon]
+	return true
 
 
 func firing() -> bool:

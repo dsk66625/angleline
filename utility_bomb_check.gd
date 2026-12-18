@@ -56,15 +56,15 @@ func _run() -> void:
 
 
 func _check_assets_and_audio() -> void:
-	# Verify all 8 procedural utility/C4 WAVs @ 48 kHz stereo 16-bit PCM.
+	# Verify all 9 offline-rendered utility/C4 WAVs @ 48 kHz stereo 16-bit PCM.
 	var expected_sfx := [
 		"flash_bang", "flash_ring", "smoke_pop", "nade_bounce",
-		"c4_beep", "c4_plant", "c4_defuse", "c4_explode",
+		"c4_beep", "c4_plant", "c4_defuse", "c4_defused", "c4_explode",
 	]
 	for key: String in expected_sfx:
 		var wav: AudioStreamWAV = game.utility.sounds.get(key, null)
-		_expect(wav != null and wav.mix_rate == 48000 and wav.stereo and wav.data.size() > 64,
-			"invalid procedural utility WAV: " + key)
+		_expect(wav != null and wav.mix_rate == 48000 and wav.stereo and wav.format == AudioStreamWAV.FORMAT_16_BITS and wav.data.size() > 64 and wav.data.decode_u32(wav.data.size() - 4) == 0,
+			"invalid utility WAV: " + key)
 
 	# Verify VmWeapons builds all 8 slots (PISTOL..M4A1S).
 	var weapons: Array[Node3D] = VmWeapons.build_all()

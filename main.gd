@@ -7,6 +7,7 @@ const DuelMatch = preload("res://duel_match.gd")
 const BotController = preload("res://duel_bot.gd")
 const Fighter = preload("res://fighter.gd")
 const Utility = preload("res://utility_system.gd")
+const WeaponAudio = preload("res://weapon_audio.gd")
 const HUD = preload("res://trial_hud.gd")
 const Reticle = preload("res://crosshair.gd")
 const Link = preload("res://trial_link.gd")
@@ -91,7 +92,9 @@ var _last_weapon := Fighter.PISTOL
 var _pending_primary := -1
 var _applied_default_primary := -1
 var _live_ticks := 0
-var _awp_bolt_timer := 0.0
+var _mechanism: AudioStreamPlayer
+var _mechanism_weapon := -1
+var _action_audio := WeaponAudio.new()
 var _jump_pressed := false
 var _fire_pressed := false
 var _fire_alt_pressed := false
@@ -347,7 +350,6 @@ func _select_weapon_slot(slot: int) -> void:
 		if requested_weapon in [Fighter.PISTOL, Fighter.RIFLE, Fighter.KNIFE, Fighter.AWP, Fighter.M4A1S]:
 			_last_weapon = requested_weapon
 		requested_weapon = slot
-		_awp_bolt_timer = 0.0
 
 
 func _quick_switch_last_weapon() -> void:
@@ -489,8 +491,7 @@ func _input(event: InputEvent) -> void:
 					else:
 						_reload_pressed = true
 				KEY_F:
-					_viewmodel.inspect()
-					if local_player.weapon == Fighter.KNIFE:
+					if _viewmodel.inspect() and local_player.weapon == Fighter.KNIFE:
 						_play_knife_sound("spin")
 				KEY_F2: _reset_player()
 				KEY_F3: _cycle_dust2_spot()
@@ -624,22 +625,7 @@ func _apply_options() -> void:
 			_fit_window(selected)
 	_last_window_target = selected
 	_sync_render_size()
-	var volume := linear_to_db(maxf(float(options["volume"]) * 0.01, 0.0001))
-	for voice in _audio:
-		voice.volume_db = volume
-	for voice in _opponent_audio:
-		voice.volume_db = volume + float(voice.get_meta("spatial_db_offset", 0.0)) if voice.playing else volume
-	for voice in _world_spatial_audio:
-		voice.volume_db = volume + float(voice.get_meta("spatial_db_offset", 0.0)) if voice.playing else volume
-	_hit_audio.volume_db = volume
-	_local_motion.volume_db = volume + LOCAL_MOTION_DB
-	_utility_audio.volume_db = volume
-	for voice in _awp_audio:
-		voice.volume_db = volume
-	for voice in _m4_audio:
-		voice.volume_db = volume
-	for voice in _knife_audio:
-		voice.volume_db = volume
+	SpatialAudio.set_volume(options["volume"])
 
 
 func _fit_window(selected: Vector2i) -> void:
@@ -975,18 +961,10 @@ func _build_spatial_voices(count: int) -> void:
 		var voice := AudioStreamPlayer3D.new()
 		add_child(voice)
 		_opponent_audio.append(voice)
-	var base_db := _audio[0].volume_db if not _audio.is_empty() else 0.0
 	for voice in _opponent_audio:
 		voice.stop()
 		voice.bus = SpatialAudio.BUS_DIRECT
-		voice.volume_db = base_db
-		voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-		voice.unit_size = 6.0
 		voice.max_distance = 75.0
-		voice.panning_strength = 1.80
-		voice.attenuation_filter_cutoff_hz = 12000.0
-		voice.attenuation_filter_db = -18.0
-		voice.set_meta("spatial_db_offset", 0.0)
 	_opponent_voice = 0
 
 
@@ -1086,6 +1064,7 @@ func _ensure_remote_fighter(peer_id: int, team: int) -> TrialFighter:
 
 
 func _remove_remote_fighter(peer_id: int) -> void:
+	_action_audio.forget(peer_id)
 	if remote_fighters.has(peer_id):
 		var fighter: TrialFighter = remote_fighters[peer_id]
 		remote_fighters.erase(peer_id)
@@ -1178,10 +1157,11 @@ func _apply_fighter_from_roster(peer_id: int, do_respawn: bool) -> void:
 	fighter.set_alive(alive)
 	if do_respawn and alive and team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
 		var sp := _team_spawn_transform(team, int(entry["spawn_index"]))
+		_action_audio.forget(peer_id)
 		fighter.respawn(sp["pos"], sp["yaw"])
 		fighter.set_alive(true)
 		if fighter == local_player:
-			_reset_motion_audio()
+			_reset_motion_audio(false)
 			_reset_view()
 		elif _peer_sim.has(peer_id):
 			var sim: Dictionary = _peer_sim[peer_id]
@@ -1223,7 +1203,6 @@ func _spawn_team_round() -> void:
 	_reset_motion_audio()
 	_apply_pending_primary()
 	_live_ticks = 0
-	_awp_bolt_timer = 0.0
 	utility.clear_all()
 	_radar_spotted.clear()
 	_radar_c4_spotted = false
@@ -1290,7 +1269,6 @@ func _spawn_round() -> void:
 	_reset_motion_audio()
 	_apply_pending_primary()
 	_live_ticks = 0
-	_awp_bolt_timer = 0.0
 	utility.clear_all()
 	_radar_spotted.clear()
 	_radar_c4_spotted = false
@@ -1319,7 +1297,6 @@ func _spawn_round() -> void:
 
 func _reset_view() -> void:
 	requested_weapon = local_player.weapon
-	_awp_bolt_timer = 0.0
 	aim = Vector2(local_player.yaw, local_player.pitch)
 	_aim_prior = aim
 	_eye_prior = local_player.eye_position()
@@ -1360,7 +1337,6 @@ func _rematch() -> void:
 
 
 func _depart() -> void:
-	_reset_motion_audio()
 	_clear_network()
 	duel.close()
 	_load_world(Dust2Arena.new() if practice_map_id == "DUST2" else Arena.new())
@@ -1378,6 +1354,7 @@ func _depart_restore_primary() -> void:
 
 
 func _clear_network() -> void:
+	_reset_motion_audio()
 	for pid: int in remote_fighters.keys():
 		var fighter: TrialFighter = remote_fighters[pid]
 		if fighter == remote_player:
@@ -1397,9 +1374,6 @@ func _clear_network() -> void:
 		voice.queue_free()
 	_opponent_audio.clear()
 	_opponent_voice = 0
-	for voice in _world_spatial_audio:
-		voice.stop()
-		voice.set_meta("spatial_db_offset", 0.0)
 	_bot_controllers.clear()
 	_bot_blind.clear()
 	_solo_bot_blind = 0.0
@@ -1556,9 +1530,9 @@ func _reconcile_team(snapshot: Dictionary) -> void:
 	if snapshot.has("util"):
 		utility.restore_network_state(snapshot["util"])
 	if new_round:
+		_reset_motion_audio()
 		_apply_pending_primary()
 		_live_ticks = 0
-		_awp_bolt_timer = 0.0
 		hud.clear_flash_and_smoke()
 
 	if my_alive and snapshot.has("self"):
@@ -1574,7 +1548,8 @@ func _reconcile_team(snapshot: Dictionary) -> void:
 		if just_spawned or duel.phase not in ["waiting", "freeze", "live"]:
 			_commands.clear()
 			if just_spawned:
-				_reset_motion_audio()
+				if not new_round:
+					_reset_motion_audio(false)
 				_reset_view()
 		else:
 			for command in _commands:
@@ -1691,17 +1666,7 @@ func _physics_process(_dt: float) -> void:
 	var local_impact := {}
 	var other_impact := {}
 	if not local_shot.is_empty():
-		if local_shot.has("zoom_changed"):
-			_play_awp_sound("zoom")
-			if hosting:
-				link.send_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID, "awp_zoom": true, "origin": local_shot["origin"]})
-		elif local_shot.has("silencer_toggle"):
-			var attach := bool(local_shot["silencer_toggle"])
-			_play_m4_sound("silencer_attach" if attach else "silencer_detach")
-			_stats_elapsed = 0.05
-			if hosting:
-				link.send_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID, "m4_silencer": attach, "origin": local_shot["origin"]})
-		elif local_shot.has("throw"):
+		if local_shot.has("throw"):
 			requested_weapon = local_player.weapon
 			_viewmodel.notify_attack(local_shot["weapon"])
 			utility.spawn_grenade(int(local_shot["throw"]), 0, local_shot["origin"], local_shot["velocity"])
@@ -1709,8 +1674,6 @@ func _physics_process(_dt: float) -> void:
 			_test_fires += 1
 			local_impact = _cast(local_shot, local_player)
 			_viewmodel.notify_attack(local_shot["weapon"], bool(local_impact.get("alt", false)), bool(local_impact.get("backstab", false)))
-			if local_shot["weapon"] == Fighter.AWP and local_player.rounds[Fighter.AWP] > 0:
-				_awp_bolt_timer = 0.28
 			_feedback(local_impact, true)
 			if hosting:
 				_send_duel_shot(local_impact, 0)
@@ -1718,17 +1681,11 @@ func _physics_process(_dt: float) -> void:
 	if bot == null and not hosting:
 		return
 	if not other_shot.is_empty():
-		if other_shot.has("zoom_changed"):
-			_play_spatial_sound(_awp_sounds["zoom"], other_shot["origin"])
-		elif other_shot.has("silencer_toggle"):
-			var s_key := "silencer_attach" if bool(other_shot["silencer_toggle"]) else "silencer_detach"
-			_play_spatial_sound(_m4_sounds[s_key], other_shot["origin"])
-		else:
-			_test_received += 1
-			other_impact = _cast(other_shot, remote_player)
-			_feedback(other_impact, false)
-			if hosting:
-				_send_duel_shot(other_impact, 1)
+		_test_received += 1
+		other_impact = _cast(other_shot, remote_player)
+		_feedback(other_impact, false)
+		if hosting:
+			_send_duel_shot(other_impact, 1)
 	if frozen:
 		duel.advance()
 	elif not local_impact.is_empty() or not other_impact.is_empty():
@@ -1764,20 +1721,13 @@ func _physics_team(command: Dictionary) -> void:
 		_seq += 1
 		var guest_shot := _step_with_audio(local_player, command)
 		if not guest_shot.is_empty():
-			if guest_shot.has("zoom_changed"):
-				_play_awp_sound("zoom")
-			elif guest_shot.has("silencer_toggle"):
-				_play_m4_sound("silencer_attach" if bool(guest_shot["silencer_toggle"]) else "silencer_detach")
-				_stats_elapsed = 0.05
-			elif guest_shot.has("throw"):
+			if guest_shot.has("throw"):
 				requested_weapon = local_player.weapon
 				_viewmodel.notify_attack(guest_shot["weapon"])
 			else:
 				_test_fires += 1
 				var guest_impact := _cast(guest_shot, local_player)
 				_viewmodel.notify_attack(guest_shot["weapon"], bool(guest_impact.get("alt", false)), bool(guest_impact.get("backstab", false)))
-				if guest_shot["weapon"] == Fighter.AWP and local_player.rounds[Fighter.AWP] > 0:
-					_awp_bolt_timer = 0.28
 				_feedback(guest_impact, true)
 		return
 
@@ -1820,18 +1770,9 @@ func _physics_team(command: Dictionary) -> void:
 			command["fire_pressed"] = false
 		var host_shot := _step_with_audio(local_player, command)
 		if not host_shot.is_empty():
-			if host_shot.has("zoom_changed"):
-				_play_awp_sound("zoom")
-				link.broadcast_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID, "awp_zoom": true, "origin": host_shot["origin"]})
-			elif host_shot.has("silencer_toggle"):
-				var h_attach := bool(host_shot["silencer_toggle"])
-				_play_m4_sound("silencer_attach" if h_attach else "silencer_detach")
-				_stats_elapsed = 0.05
-				link.broadcast_shot({"epoch": duel.epoch, "peer_id": Link.HOST_ID, "m4_silencer": h_attach, "origin": host_shot["origin"]})
-			else:
-				if host_shot.has("throw"):
-					requested_weapon = local_player.weapon
-				pending_shots.append({"peer_id": Link.HOST_ID, "fighter": local_player, "shot": host_shot})
+			if host_shot.has("throw"):
+				requested_weapon = local_player.weapon
+			pending_shots.append({"peer_id": Link.HOST_ID, "fighter": local_player, "shot": host_shot})
 
 	# Step all living human guest fighters.
 	for pid: int in link.connected_peer_ids():
@@ -1854,15 +1795,7 @@ func _physics_team(command: Dictionary) -> void:
 			peer_cmd["fire_pressed"] = false
 		var peer_shot := _step_peer_with_audio(pid, fighter, peer_cmd)
 		if not peer_shot.is_empty():
-			if peer_shot.has("zoom_changed"):
-				_play_spatial_sound(_awp_sounds["zoom"], peer_shot["origin"])
-				link.broadcast_shot({"epoch": duel.epoch, "peer_id": pid, "awp_zoom": true, "origin": peer_shot["origin"]}, pid)
-			elif peer_shot.has("silencer_toggle"):
-				var p_attach := bool(peer_shot["silencer_toggle"])
-				_play_spatial_sound(_m4_sounds["silencer_attach" if p_attach else "silencer_detach"], peer_shot["origin"])
-				link.broadcast_shot({"epoch": duel.epoch, "peer_id": pid, "m4_silencer": p_attach, "origin": peer_shot["origin"]}, pid)
-			else:
-				pending_shots.append({"peer_id": pid, "fighter": fighter, "shot": peer_shot})
+			pending_shots.append({"peer_id": pid, "fighter": fighter, "shot": peer_shot})
 
 	# Step all living Room Bots (multi-target, smoke/flash aware, Dust2 Bomb plant/defuse AI!).
 	var team_lists := [[], []]
@@ -1924,8 +1857,6 @@ func _physics_team(command: Dictionary) -> void:
 		if pid == Link.HOST_ID:
 			_test_fires += 1
 			_viewmodel.notify_attack(shot["weapon"], bool(impact.get("alt", false)), bool(impact.get("backstab", false)))
-			if shot["weapon"] == Fighter.AWP and local_player.rounds[Fighter.AWP] > 0:
-				_awp_bolt_timer = 0.28
 			_feedback(impact, true)
 		else:
 			_test_received += 1
@@ -1972,11 +1903,11 @@ func _step_offline_utility() -> void:
 		var ev_type: String = ev["type"]
 		var pos: Vector3 = ev["pos"]
 		if ev_type == "bounce":
-			_play_spatial_or_local_util("nade_bounce", pos)
+			_play_world_utility("nade_bounce", pos)
 		elif ev_type == "smoke":
-			_play_spatial_or_local_util("smoke_pop", pos)
+			_play_world_utility("smoke_pop", pos)
 		elif ev_type == "flash":
-			_play_spatial_or_local_util("flash_bang", pos)
+			_play_world_utility("flash_bang", pos)
 			var blind := utility.compute_flash_blind(space, pos, local_player.eye_position(), Fighter.look_direction(aim.x, aim.y))
 			if float(blind["total"]) > 0.0:
 				hud.trigger_flash_blind(float(blind["full"]), float(blind["fade"]))
@@ -1996,14 +1927,14 @@ func _step_host_utility(living_fighters: Dictionary) -> void:
 		var ev_type: String = ev["type"]
 		var pos: Vector3 = ev["pos"]
 		if ev_type == "bounce":
-			_play_spatial_sound(utility.sounds["nade_bounce"], pos)
+			_play_world_utility("nade_bounce", pos)
 			link.broadcast_shot({"epoch": duel.epoch, "utility_event": "bounce", "pos": pos})
 		elif ev_type == "smoke":
-			_play_spatial_sound(utility.sounds["smoke_pop"], pos)
+			_play_world_utility("smoke_pop", pos)
 			link.broadcast_shot({"epoch": duel.epoch, "utility_event": "smoke", "pos": pos})
 			_snapshot_dirty = true
 		elif ev_type == "flash":
-			_play_spatial_sound(utility.sounds["flash_bang"], pos)
+			_play_world_utility("flash_bang", pos)
 			link.broadcast_shot({"epoch": duel.epoch, "utility_event": "flash", "pos": pos})
 			_apply_local_flash(pos)
 			for bid: int in _bot_controllers.keys():
@@ -2034,26 +1965,24 @@ func _handle_bomb_events(events: Array[Dictionary], living_fighters: Dictionary)
 		var pos: Vector3 = ev.get("pos", Vector3.ZERO)
 		match kind:
 			"plant_start":
-				_play_spatial_sound(utility.sounds["c4_plant"], pos)
+				_play_world_utility("c4_plant", pos)
 				link.broadcast_shot({"epoch": duel.epoch, "utility_event": "plant_start", "pos": pos})
 			"planted":
-				_play_spatial_sound(utility.sounds["c4_beep"], pos)
 				var notice := "⚠ C4 已安放在 %s 点！（40 秒后引爆）" % str(ev.get("site", "A"))
 				hud.connection_status(notice)
 				link.broadcast_notice(notice)
-				link.broadcast_shot({"epoch": duel.epoch, "utility_event": "planted", "pos": pos})
 			"defuse_start":
-				_play_spatial_sound(utility.sounds["c4_defuse"], pos)
+				_play_world_utility("c4_defuse", pos)
 				link.broadcast_shot({"epoch": duel.epoch, "utility_event": "defuse_start", "pos": pos})
 			"defused":
+				_play_world_utility("c4_defused", pos)
+				link.broadcast_shot({"epoch": duel.epoch, "utility_event": "defused", "pos": pos})
 				var notice := "C4 已拆除！CT 阵营赢得本回合！"
 				hud.connection_status(notice)
 				link.broadcast_notice(notice)
-				link.broadcast_shot({"epoch": duel.epoch, "utility_event": "defuse_start", "pos": pos})
 			"exploded":
 				utility.spawn_pop_effect(pos, true)
-				_play_spatial_sound(utility.sounds["c4_explode"], pos)
-				_play_utility_2d("c4_explode")
+				_play_world_utility("c4_explode", pos)
 				link.broadcast_shot({"epoch": duel.epoch, "utility_event": "c4_explode", "pos": pos})
 				for pid: int in living_fighters.keys():
 					var f: TrialFighter = living_fighters[pid]
@@ -2080,31 +2009,13 @@ func _play_utility_2d(sound_key: String) -> void:
 	if not utility.sounds.has(sound_key):
 		return
 	_utility_audio.stream = utility.sounds[sound_key]
-	if DisplayServer.get_name() != "headless":
+	if _can_play_audio():
 		_utility_audio.play()
 
 
-func _play_spatial_or_local_util(sound_key: String, pos: Vector3) -> void:
-	if not utility.sounds.has(sound_key):
-		return
+func _play_world_utility(sound_key: String, pos: Vector3) -> void:
 	var category := "c4" if sound_key.begins_with("c4_") else "utility"
-	if not _opponent_audio.is_empty():
-		_play_spatial_sound(utility.sounds[sound_key], pos, category)
-	elif not _world_spatial_audio.is_empty():
-		var voice := _world_spatial_audio[_world_spatial_voice]
-		_world_spatial_voice = (_world_spatial_voice + 1) % _world_spatial_audio.size()
-		var space := get_world_3d().direct_space_state if is_inside_tree() else null
-		var lis_xform := camera.global_transform if is_instance_valid(camera) and camera.is_inside_tree() else Transform3D.IDENTITY
-		var info := SpatialAudio.resolve(space, lis_xform, pos, category)
-		_last_spatial_info = info
-		var master_db := _audio[0].volume_db if not _audio.is_empty() else 0.0
-		SpatialAudio.configure_voice(voice, master_db, info)
-		voice.stream = utility.sounds[sound_key]
-		voice.global_position = pos
-		if DisplayServer.get_name() != "headless" or _allow_headless_audio:
-			voice.play()
-	else:
-		_play_utility_2d(sound_key)
+	_play_spatial_sound(utility.sounds[sound_key], pos, category)
 
 
 func _drain_peer_queue(peer_id: int) -> void:
@@ -2274,11 +2185,16 @@ func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 			if atk_h.length_squared() > 0.0001 and atk_h.normalized().dot(vic_h) > 0.475:
 				backstab = true
 	var dist_m := origin.distance_to(end)
-	return {"origin": origin, "end": end, "normal": normal, "target": target,
+	var result := {"origin": origin, "end": end, "normal": normal, "target": target,
 		"victim_id": victim_id, "hitgroup": hitgroup,
 		"alt": is_alt, "backstab": backstab, "silenced": bool(shot.get("silenced", false)),
 		"damage": DuelMatch.damage_for(shot["weapon"], hitgroup, dist_m, is_alt, backstab, is_rapid),
 		"weapon": shot["weapon"], "shots": shot["shots"]}
+	if not is_knife and target == 0 and not impact.is_empty():
+		var surface := String(impact["collider"].get_meta("surface", "concrete"))
+		if surface in ["wood", "sand", "metal"]:
+			result["surface"] = surface
+	return result
 
 
 func _receive_shot(event: Dictionary) -> void:
@@ -2293,32 +2209,38 @@ func _receive_shot(event: Dictionary) -> void:
 			_play_spatial_sound(_awp_sounds["zoom"], event["origin"], "mech")
 		return
 	if event.has("m4_silencer"):
-		if int(event.get("peer_id", -1)) != link.local_id:
+		var emitter := int(event.get("peer_id", -1))
+		if emitter != link.local_id:
 			var mkey := "silencer_attach" if bool(event["m4_silencer"]) else "silencer_detach"
-			_play_spatial_sound(_m4_sounds[mkey], event["origin"], "mech")
+			_play_spatial_sound(_m4_sounds[mkey], event["origin"], "mech", emitter, Fighter.M4A1S)
 		return
 	if event.has("utility_event"):
 		var uev: String = event["utility_event"]
 		var upos: Vector3 = event.get("pos", Vector3.ZERO)
 		match uev:
+			"weapon_action":
+				var emitter := int(event.get("peer_id", -1))
+				var slot := int(event.get("weapon", -1))
+				var stream := WeaponAudio.stream_for(slot, int(event.get("cue", -1)))
+				if emitter != link.local_id and stream != null:
+					_play_spatial_sound(stream, upos, "mech", emitter, slot)
 			"bounce":
-				_play_spatial_sound(utility.sounds["nade_bounce"], upos, "utility")
+				_play_world_utility("nade_bounce", upos)
 			"smoke":
-				_play_spatial_sound(utility.sounds["smoke_pop"], upos, "utility")
+				_play_world_utility("smoke_pop", upos)
 			"flash":
 				utility.spawn_pop_effect(upos, false)
-				_play_spatial_sound(utility.sounds["flash_bang"], upos, "utility")
+				_play_world_utility("flash_bang", upos)
 				_apply_local_flash(upos)
 			"plant_start":
-				_play_spatial_sound(utility.sounds["c4_plant"], upos, "c4")
-			"planted":
-				_play_spatial_sound(utility.sounds["c4_beep"], upos, "c4")
+				_play_world_utility("c4_plant", upos)
 			"defuse_start":
-				_play_spatial_sound(utility.sounds["c4_defuse"], upos, "c4")
+				_play_world_utility("c4_defuse", upos)
+			"defused":
+				_play_world_utility("c4_defused", upos)
 			"c4_explode":
 				utility.spawn_pop_effect(upos, true)
-				_play_spatial_sound(utility.sounds["c4_explode"], upos, "c4")
-				_play_utility_2d("c4_explode")
+				_play_world_utility("c4_explode", upos)
 		return
 	_test_received += 1
 	if duel.mode == "team" and event.has("attacker_id"):
@@ -2346,7 +2268,8 @@ func _play_weapon_sound(which: int, silenced: bool = true) -> void:
 	_audio_next = (_audio_next + 1) % _audio.size()
 	voice.stream = variants[_sound_next[which] % variants.size()]
 	_sound_next[which] += 1
-	if DisplayServer.get_name() != "headless":
+	voice.volume_db = -3.5 if which == Fighter.RIFLE else 0.0
+	if _can_play_audio():
 		voice.play()
 
 
@@ -2362,8 +2285,9 @@ func _play_m4_sound(kind: String) -> void:
 		stream = _m4_sounds[kind]
 	var voice := _m4_audio[_m4_audio_next]
 	_m4_audio_next = (_m4_audio_next + 1) % _m4_audio.size()
+	voice.volume_db = -3.0 if kind == "fire_unsilenced" else 0.0
 	voice.stream = stream
-	if DisplayServer.get_name() != "headless":
+	if _can_play_audio():
 		voice.play()
 
 
@@ -2379,8 +2303,9 @@ func _play_awp_sound(kind: String) -> void:
 		stream = _awp_sounds[kind]
 	var voice := _awp_audio[_awp_audio_next]
 	_awp_audio_next = (_awp_audio_next + 1) % _awp_audio.size()
+	voice.volume_db = -5.0 if kind == "fire" else 0.0
 	voice.stream = stream
-	if DisplayServer.get_name() != "headless":
+	if _can_play_audio():
 		voice.play()
 
 
@@ -2390,22 +2315,86 @@ func _play_knife_sound(kind: String) -> void:
 	var voice := _knife_audio[_knife_audio_next]
 	_knife_audio_next = (_knife_audio_next + 1) % _knife_audio.size()
 	voice.stream = _knife_sounds[kind]
-	if DisplayServer.get_name() != "headless":
+	if _can_play_audio():
 		voice.play()
 
 
 func _play_hit_sound(hitgroup: int) -> void:
 	_hit_audio.stream = HIT_HEAD_SOUND if hitgroup == Fighter.HIT_HEAD else HIT_BODY_SOUND
-	if DisplayServer.get_name() != "headless":
+	if _can_play_audio():
 		_hit_audio.play()
 
 
-func _reset_motion_audio() -> void:
+func _reset_motion_audio(clear_world: bool = true) -> void:
 	_step_distance.fill(0.0)
 	_step_next.fill(0)
 	_motion_contact.fill(MotionContact.SPAWN)
+	_action_audio.forget(local_player.peer_id)
+	_mechanism_weapon = -1
+	_mechanism.stop()
 	_local_motion.stop()
 	_hit_audio.stop()
+	_utility_audio.stop()
+	for pool: Array in [_audio, _awp_audio, _m4_audio, _knife_audio]:
+		for voice: AudioStreamPlayer in pool:
+			voice.stop()
+	if clear_world:
+		_action_audio.clear()
+		for pool: Array in [_world_spatial_audio, _opponent_audio]:
+			for voice: AudioStreamPlayer3D in pool:
+				voice.stop()
+		_spatial_track_accum = 0.0
+
+
+# Zoom and silencer events share the same path on the host, guests and bots.
+# Only actual attacks and throws are passed on to hit resolution.
+func _step_weapon_audio(fighter: TrialFighter, command: Dictionary) -> Dictionary:
+	var shot := fighter.step(command, TICK)
+	var own := fighter == local_player
+	var pid := fighter.peer_id
+	var slot := fighter.weapon
+	if own and _mechanism_weapon != -1 and (slot != _mechanism_weapon or not fighter.alive):
+		_mechanism.stop()
+		_mechanism_weapon = -1
+	var cue := _action_audio.advance(fighter, shot)
+	var zoom := shot.has("zoom_changed")
+	var silencer := shot.has("silencer_toggle")
+	if cue < 0 and not zoom and not silencer:
+		return shot
+	var origin := fighter.eye_position()
+	var event := {"epoch": duel.epoch, "peer_id": pid}
+	var stream: AudioStream
+	if zoom:
+		event["awp_zoom"] = true
+		event["origin"] = origin
+		stream = _awp_sounds["zoom"]
+	elif silencer:
+		var attach := bool(shot["silencer_toggle"])
+		event["m4_silencer"] = attach
+		event["origin"] = origin
+		stream = _m4_sounds["silencer_attach" if attach else "silencer_detach"]
+		if own:
+			_stats_elapsed = 0.05
+	else:
+		# Earlier MP/7 clients safely ignore unknown utility events.
+		event["utility_event"] = "weapon_action"
+		event["pos"] = origin
+		event["weapon"] = slot
+		event["cue"] = cue
+		stream = WeaponAudio.stream_for(slot, cue)
+	if own:
+		if zoom:
+			_play_awp_sound("zoom")
+		else:
+			_mechanism_weapon = slot
+			_mechanism.stream = stream
+			if _can_play_audio():
+				_mechanism.play()
+	else:
+		_play_spatial_sound(stream, origin, "mech", 0 if zoom else pid, slot)
+	if link.is_host and link.in_room:
+		link.broadcast_shot(event, pid)
+	return {} if zoom or silencer else shot
 
 
 func _step_with_audio(fighter: TrialFighter, command: Dictionary) -> Dictionary:
@@ -2413,7 +2402,7 @@ func _step_with_audio(fighter: TrialFighter, command: Dictionary) -> Dictionary:
 	# several commands at once and must never count that distance as new strides.
 	var previous := fighter.global_position
 	var was_grounded := fighter.grounded
-	var shot := fighter.step(command, TICK)
+	var shot := _step_weapon_audio(fighter, command)
 	if duel.phase not in ["live", "offline", "waiting"]:
 		return shot
 	var own := fighter == local_player
@@ -2451,7 +2440,7 @@ func _step_with_audio(fighter: TrialFighter, command: Dictionary) -> Dictionary:
 func _step_peer_with_audio(peer_id: int, fighter: TrialFighter, command: Dictionary) -> Dictionary:
 	var previous := fighter.global_position
 	var was_grounded := fighter.grounded
-	var shot := fighter.step(command, TICK)
+	var shot := _step_weapon_audio(fighter, command)
 	if duel.phase not in ["live", "waiting"]:
 		return shot
 	var sim: Dictionary = _peer_sim[peer_id]
@@ -2486,41 +2475,84 @@ func _step_peer_with_audio(peer_id: int, fighter: TrialFighter, command: Diction
 func _play_motion_sound(sound_index: int, own: bool, origin: Vector3) -> void:
 	if sound_index < 0 or sound_index >= MOTION_SOUNDS.size():
 		return
+	var category := "landing" if sound_index == LAND_SOUND else "footstep"
+	var radius: float = SpatialAudio.PROFILES[category]["max"]
+	if not own and camera.global_position.distance_squared_to(origin) >= radius * radius:
+		return
 	var space := get_world_3d().direct_space_state if is_inside_tree() else null
 	var surface := SpatialAudio.detect_surface(space, origin)
 	var bank: Array = SURFACE_MOTION_SOUNDS.get(surface, MOTION_SOUNDS)
 	var stream: AudioStreamWAV = bank[sound_index]
 	if own:
 		_local_motion.stream = stream
-		if DisplayServer.get_name() != "headless" or _allow_headless_audio:
+		if _can_play_audio():
 			_local_motion.play()
 	else:
-		var category := "landing" if sound_index == LAND_SOUND else "footstep"
 		_play_spatial_sound(stream, origin, category)
 
 
-func _play_spatial_sound(stream: AudioStream, origin: Vector3, category: String = "footstep") -> void:
-	if _opponent_audio.is_empty():
+func _can_play_audio() -> bool:
+	return _allow_headless_audio or DisplayServer.get_name() != "headless"
+
+
+func _ear_height() -> float:
+	if _is_spectating():
+		var target := _fighter_for_peer(_spectate_id)
+		return target.eye if is_instance_valid(target) else 0.0
+	return local_player.eye
+
+
+func _play_spatial_sound(stream: AudioStream, origin: Vector3, category: String, emitter: int = 0, weapon: int = -1) -> void:
+	var offline := _opponent_audio.is_empty()
+	var pool := _world_spatial_audio if offline else _opponent_audio
+	var listener := camera.global_transform
+	var radius: float = SpatialAudio.PROFILES[category]["max"]
+	if listener.origin.distance_squared_to(origin) >= radius * radius:
 		return
-	var count := _opponent_audio.size()
-	var pick := _opponent_voice
-	for step_i in count:
-		var cand := (_opponent_voice + step_i) % count
-		if not _opponent_audio[cand].playing:
-			pick = cand
-			break
-	var voice := _opponent_audio[pick]
-	_opponent_voice = (pick + 1) % count
-	var space := get_world_3d().direct_space_state if is_inside_tree() else null
-	var lis_xform := camera.global_transform if is_instance_valid(camera) and camera.is_inside_tree() else Transform3D.IDENTITY
-	var info := SpatialAudio.resolve(space, lis_xform, origin, category)
+	var info := SpatialAudio.resolve(get_world_3d().direct_space_state, listener, origin, category, _ear_height())
+	var pick := SpatialAudio.pick_voice(pool, _world_spatial_voice if offline else _opponent_voice, info)
+	if pick < 0:
+		return
+	var voice := pool[pick]
+	if offline:
+		_world_spatial_voice = (pick + 1) % pool.size()
+	else:
+		_opponent_voice = (pick + 1) % pool.size()
 	_last_spatial_info = info
-	var master_db := _audio[0].volume_db if not _audio.is_empty() else 0.0
-	SpatialAudio.configure_voice(voice, master_db, info)
 	voice.stream = stream
 	voice.global_position = origin
-	if DisplayServer.get_name() != "headless" or _allow_headless_audio:
+	voice.set_meta("emitter", emitter)
+	voice.set_meta("weapon", weapon)
+	SpatialAudio.configure_voice(voice, info)
+	if _can_play_audio():
 		voice.play()
+
+
+func _track_spatial_audio(dt: float) -> void:
+	_spatial_track_accum += dt
+	if _spatial_track_accum < 0.05:
+		return
+	_spatial_track_accum = fmod(_spatial_track_accum, 0.05)
+	var space := get_world_3d().direct_space_state
+	var listener := camera.global_transform
+	var height := _ear_height()
+	var pool := _world_spatial_audio if _opponent_audio.is_empty() else _opponent_audio
+	for voice in pool:
+		if not voice.playing:
+			continue
+		var emitter: int = voice.get_meta("emitter", 0)
+		if emitter != 0:
+			var actor := _fighter_for_peer(emitter)
+			if actor == null and is_instance_valid(remote_player) and remote_player.peer_id == emitter:
+				actor = remote_player
+			if not is_instance_valid(actor) or not actor.alive or actor.weapon != voice.get_meta("weapon"):
+				voice.stop()
+				continue
+			# Long mechanical actions travel with the player, unlike shots or steps.
+			if voice.global_position.distance_squared_to(actor.eye_position()) >= 0.0025:
+				voice.global_position = actor.eye_position()
+				voice.set_meta("occlusion", -1.0)
+		SpatialAudio.track_voice(voice, space, listener, height)
 
 
 func _feedback(event: Dictionary, own: bool) -> void:
@@ -2570,7 +2602,16 @@ func _feedback(event: Dictionary, own: bool) -> void:
 	var origin: Vector3 = event["origin"]
 	var end: Vector3 = event["end"]
 	var normal: Vector3 = event.get("normal", Vector3.ZERO)
+	var take := posmod(int(event.get("shots", 1)) - 1, 2)
+	if not own and event["weapon"] != Fighter.PISTOL and event["target"] != 99:
+		var point := WeaponAudio.closest_pass(get_world_3d().direct_space_state, camera.global_position, origin, end)
+		if point.is_finite():
+			_play_spatial_sound(WeaponAudio.STRIKES["pass"][take], point, "pass")
 	if normal.length_squared() > 0.5 and event["target"] != 99:
+		var plate := int(event["target"]) > 0
+		var surface := "plate" if plate else String(event.get("surface", "concrete"))
+		var sounds: Array = WeaponAudio.STRIKES.get(surface, WeaponAudio.STRIKES["concrete"])
+		_play_spatial_sound(sounds[take], end + normal * 0.04, "plate" if plate else "impact")
 		var mark := _marks[_mark_next]
 		var plane_up := Vector3.RIGHT if absf(normal.dot(Vector3.UP)) > 0.98 else Vector3.UP
 		mark.global_transform = Transform3D(Basis.looking_at(-normal, plane_up), end + normal * 0.003)
@@ -3017,23 +3058,9 @@ func _process(dt: float) -> void:
 		_viewmodel.set_inspect_held(active_play and not hud.is_team_modal_open() and not hud.is_weapon_modal_open() and Input.is_physical_key_pressed(KEY_F))
 		_update_knife_backstab_ready()
 		_viewmodel.tick(dt, local_player, look_delta)
-	_spatial_track_accum += dt
-	if _spatial_track_accum >= 0.05 and not _opponent_audio.is_empty() and is_inside_tree():
-		_spatial_track_accum = 0.0
-		var sp := get_world_3d().direct_space_state
-		var lxf := camera.global_transform
-		var mdb := _audio[0].volume_db if not _audio.is_empty() else 0.0
-		for voice in _opponent_audio:
-			if voice.playing:
-				SpatialAudio.track_voice(voice, sp, lxf, mdb)
-	if _awp_bolt_timer > 0.0:
-		if local_player.weapon != Fighter.AWP or not local_player.alive or local_player.reloading > 0.0:
-			_awp_bolt_timer = 0.0
-		else:
-			_awp_bolt_timer -= dt
-			if _awp_bolt_timer <= 0.0:
-				_awp_bolt_timer = 0.0
-				_play_awp_sound("bolt")
+	_track_spatial_audio(dt)
+	if _mechanism.playing and (not local_player.alive or local_player.weapon != _mechanism_weapon):
+		_mechanism.stop()
 
 	hud.set_scoreboard_visible(active_play and link.in_room and duel.mode == "team" and Input.is_physical_key_pressed(KEY_TAB))
 	_update_teammate_markers()
@@ -3044,8 +3071,9 @@ func _process(dt: float) -> void:
 		_radar_ui_dirty = false
 		_update_radar_hud()
 	var bomb_dict := duel.bomb if (link.in_room and duel.is_bomb_mode()) else {}
-	if utility.tick_visuals(dt, bomb_dict):
-		_play_spatial_or_local_util("c4_beep", bomb_dict.get("pos", Vector3.ZERO))
+	# The planted snapshot drives the LED and the beep together, also for late joins.
+	if utility.tick_visuals(dt, bomb_dict) and duel.phase == "live":
+		_play_world_utility("c4_beep", bomb_dict.get("pos", Vector3.ZERO))
 	hud.set_smoke_tint(utility.smoke_density_at(camera.global_position))
 
 	_hit_time = maxf(_hit_time - dt, 0.0)
@@ -3177,6 +3205,10 @@ func _build_presentation() -> void:
 	add_child(_hit_audio)
 	_local_motion = AudioStreamPlayer.new()
 	_local_motion.bus = SpatialAudio.BUS_MASTER
+	_local_motion.volume_db = LOCAL_MOTION_DB
+	_mechanism = AudioStreamPlayer.new()
+	_mechanism.bus = SpatialAudio.BUS_MASTER
+	add_child(_mechanism)
 	add_child(_local_motion)
 	_utility_audio = AudioStreamPlayer.new()
 	_utility_audio.bus = SpatialAudio.BUS_MASTER
@@ -3479,23 +3511,9 @@ func _confirm_smoke_result() -> void:
 
 
 func _exit_tree() -> void:
-	if DisplayServer.get_name() == "headless":
+	if not _can_play_audio() or not is_instance_valid(_mechanism):
 		return
-	for voice in _audio:
-		voice.stop()
-	for voice in _opponent_audio:
-		voice.stop()
-	for voice in _world_spatial_audio:
-		voice.stop()
-	_hit_audio.stop()
-	_local_motion.stop()
-	_utility_audio.stop()
-	for voice in _awp_audio:
-		voice.stop()
-	for voice in _m4_audio:
-		voice.stop()
-	for voice in _knife_audio:
-		voice.stop()
+	_reset_motion_audio()
 	# stop() marks playbacks for deletion by the next mix. During tree teardown
 	# there is no next game frame; observe one completed mix on the Master bus.
 	var mix := AudioEffectCapture.new()

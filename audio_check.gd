@@ -73,13 +73,18 @@ func _run() -> void:
 	game.options["volume"] = 37
 	game._apply_options()
 	var expected_db := linear_to_db(0.37)
+	var master := AudioServer.get_bus_index(SpatialAudio.BUS_MASTER)
+	_expect(is_equal_approx(AudioServer.get_bus_volume_db(master), expected_db), "Wrong SFX master gain")
 	for voice in game._audio:
-		_expect(absf(voice.volume_db - expected_db) < 0.0001, "Volume did not reach every audio voice")
+		_expect(voice.bus == SpatialAudio.BUS_MASTER, "Weapon voice bypassed the volume slider")
 	# A duel creates the spatial voice pool used by the other player's footsteps.
 	game._arrive()
 	_expect(not game._opponent_audio.is_empty(), "Duel has no spatial voices for the opponent")
 	errors.append_array(feedback_errors(game))
 	await _check_spatial_and_surfaces(game)
+	_check_mechanisms(game)
+	_check_bomb_events(game)
+	await _check_impacts(game)
 
 	var voice_count: int = game._audio.size()
 	for voice in game._audio:
@@ -120,16 +125,21 @@ static func feedback_errors(game: Node) -> Array[String]:
 		problems.append("Expected seven distinct feedback sounds")
 
 	var original_volume: int = game.options["volume"]
-	for level in [24, 83]:
+	var bus := AudioServer.get_bus_index(SpatialAudio.BUS_MASTER)
+	for level in [0, 24, 83]:
 		game.options["volume"] = level
 		game._apply_options()
-		var master := linear_to_db(float(level) * 0.01)
-		if not is_equal_approx(game._local_motion.volume_db, master - 8.0):
-			problems.append("Local movement did not follow the slider at its quieter level")
-		if not is_equal_approx(game._hit_audio.volume_db, master):
-			problems.append("Hit confirmation did not follow the volume slider")
-		for voice: AudioStreamPlayer3D in game._opponent_audio:
-			if not is_equal_approx(voice.volume_db, master) or voice.max_distance <= 0:
+		if AudioServer.is_bus_mute(bus) != (level == 0):
+			problems.append("SFX master mute mismatch")
+		if level > 0 and not is_equal_approx(AudioServer.get_bus_volume_db(bus), linear_to_db(level * 0.01)):
+			problems.append("SFX master volume mismatch")
+		if not is_equal_approx(game._local_motion.volume_db, -8.0):
+			problems.append("Local movement lost its trim")
+		for voice in [game._local_motion, game._hit_audio, game._mechanism, game._utility_audio] + game._audio + game._awp_audio + game._m4_audio + game._knife_audio:
+			if voice.bus != SpatialAudio.BUS_MASTER:
+				problems.append("Local voice bypassed volume control")
+		for voice: AudioStreamPlayer3D in game._opponent_audio + game._world_spatial_audio:
+			if AudioServer.get_bus_send(AudioServer.get_bus_index(voice.bus)) != SpatialAudio.BUS_MASTER or voice.max_distance <= 0:
 				problems.append("Spatial voice lost its volume or distance attenuation")
 	game.options["volume"] = original_volume
 	game._apply_options()
@@ -142,10 +152,11 @@ static func feedback_errors(game: Node) -> Array[String]:
 	if not game._opponent_audio.is_empty():
 		var voice: AudioStreamPlayer3D = game._opponent_audio[game._opponent_voice]
 		var origin := Vector3(-4.5, 0.01, 6.2)
+		game.camera.global_position = origin + Vector3(0, 1.6, 3)
 		game._play_motion_sound(game.LAND_SOUND, false, origin)
 		if voice.stream != game.MOTION_SOUNDS[game.LAND_SOUND] or not voice.global_position.is_equal_approx(origin):
 			problems.append("Opponent landing did not play at its world-space impact point")
-	print("FEEDBACK_AUDIO sounds=", unique_audio.size(), " pcm_hz=48000 slider_levels=2 errors=", problems.size())
+	print("FEEDBACK_AUDIO sounds=", unique_audio.size(), " pcm_hz=48000 slider_levels=3 errors=", problems.size())
 	return problems
 
 
@@ -159,8 +170,8 @@ func _check_spatial_and_surfaces(game: Node3D) -> void:
 				"Bus %s must route to SFX_Master" % bus_name)
 	var m_idx := AudioServer.get_bus_index(SpatialAudio.BUS_MASTER)
 	_expect(m_idx >= 0 and AudioServer.get_bus_effect_count(m_idx) >= 1
-		and AudioServer.get_bus_effect(m_idx, 0) is AudioEffectLimiter,
-		"SFX_Master must carry AudioEffectLimiter")
+		and AudioServer.get_bus_effect(m_idx, 0) is AudioEffectHardLimiter,
+		"SFX_Master must carry AudioEffectHardLimiter")
 	_expect(game._listener != null and game._listener.get_parent() == game.camera and game._listener.is_current(),
 		"Explicit AudioListener3D must be attached to camera and current")
 
@@ -194,11 +205,11 @@ func _check_spatial_and_surfaces(game: Node3D) -> void:
 
 	# 3. Verify 360-degree directional resolution (azimuth, front/rear pinna, above/below elevation, distance profiles).
 	var lis := Transform3D(Basis.IDENTITY, Vector3(0.0, 1.6, 0.0))
-	var r_left := SpatialAudio.resolve(null, lis, Vector3(-6.0, 1.6, 0.0), "footstep")
-	var r_right := SpatialAudio.resolve(null, lis, Vector3(6.0, 1.6, 0.0), "footstep")
-	var r_front := SpatialAudio.resolve(null, lis, Vector3(0.0, 1.6, -6.0), "footstep")
-	var r_rear := SpatialAudio.resolve(null, lis, Vector3(0.0, 1.6, 6.0), "footstep")
-	var r_above := SpatialAudio.resolve(null, lis, Vector3(0.0, 5.2, -4.0), "footstep")
+	var r_left := SpatialAudio.resolve(null, lis, Vector3(-6.0, 0.0, 0.0), "footstep")
+	var r_right := SpatialAudio.resolve(null, lis, Vector3(6.0, 0.0, 0.0), "footstep")
+	var r_front := SpatialAudio.resolve(null, lis, Vector3(0.0, 0.0, -6.0), "footstep")
+	var r_rear := SpatialAudio.resolve(null, lis, Vector3(0.0, 0.0, 6.0), "footstep")
+	var r_above := SpatialAudio.resolve(null, lis, Vector3(0.0, 2.0, -4.0), "footstep")
 	var r_below := SpatialAudio.resolve(null, lis, Vector3(0.0, -2.0, -4.0), "footstep")
 	_expect(float(r_left["right_dot"]) < -0.95 and float(r_right["right_dot"]) > 0.95, "Azimuth L/R projection wrong")
 	_expect(r_front["bus"] == SpatialAudio.BUS_DIRECT, "Front clear LOS must use SFX_Direct")
@@ -206,6 +217,13 @@ func _check_spatial_and_surfaces(game: Node3D) -> void:
 		"Rear clear LOS must route to SFX_Rear with rear pinna attenuation")
 	_expect(r_above["bus"] == SpatialAudio.BUS_ABOVE, "Elevated source must route to SFX_Above")
 	_expect(r_below["bus"] == SpatialAudio.BUS_BELOW, "Below source must route to SFX_Below")
+	for ears in [Fighter.STAND_EYE, Fighter.DUCK_EYE]:
+		for pitch in [-1.2, 0.0, 1.2]:
+			var facing := Transform3D(Basis(Vector3.RIGHT, pitch), Vector3.UP * ears)
+			for tag in ["landing", "footstep"]:
+				var front := SpatialAudio.resolve(null, facing, Vector3.FORWARD * 2.0, tag, ears)
+				var back := SpatialAudio.resolve(null, facing, Vector3.BACK * 2.0, tag, ears)
+				_expect(front.bus == SpatialAudio.BUS_DIRECT and back.bus == SpatialAudio.BUS_REAR, "Same-floor motion misclassified")
 	var r_far_step := SpatialAudio.resolve(null, lis, Vector3(0.0, 1.6, -28.0), "footstep")
 	_expect(float(r_far_step["db_offset"]) < -20.0, "Footstep near outer boundary must taper smoothly")
 	_expect(float(SpatialAudio.PROFILES["knife"]["max"]) < float(SpatialAudio.PROFILES["footstep"]["max"])
@@ -230,6 +248,7 @@ func _check_spatial_and_surfaces(game: Node3D) -> void:
 	for p in surface_probes:
 		var got := SpatialAudio.detect_surface(space, p["pos"])
 		_expect(got == p["want"], "Dust2 surface mismatch at %s: got=%s want=%s" % [p["name"], got, p["want"]])
+		game.camera.global_position = p["pos"] + Vector3(0, 1.6, 3)
 		game._play_motion_sound(0, false, p["pos"])
 		var used_idx: int = (int(game._opponent_voice) - 1 + game._opponent_audio.size()) % game._opponent_audio.size()
 		var expected_stream: AudioStreamWAV = game.SURFACE_MOTION_SOUNDS[p["want"]][0]
@@ -267,12 +286,158 @@ func _check_spatial_and_surfaces(game: Node3D) -> void:
 	await physics_frame
 
 	# 5. Remote knife backstab & wall hit spatialization.
+	game.camera.global_position = mid_open + Vector3(0, 1.6, 3)
 	game._feedback({"weapon": Fighter.KNIFE, "alt": true, "target": 99, "backstab": true, "shots": 1,
 		"origin": mid_open, "end": mid_open + Vector3(0, 0, -0.8), "normal": Vector3.ZERO}, false)
 	var last_v: AudioStreamPlayer3D = game._opponent_audio[(int(game._opponent_voice) - 1 + game._opponent_audio.size()) % game._opponent_audio.size()]
 	_expect(last_v.stream == game._knife_sounds["hit_backstab"] and is_equal_approx(last_v.max_distance, 16.5),
 		"Remote knife backstab must play spatially on knife profile")
 	print("SPATIAL_AUDIO buses=9 surfaces=5/25 occ=0.0/0.5/1.0/2.0 pan=1.62 listener=ok")
+
+
+func _check_mechanisms(game: Node3D) -> void:
+	game.set_physics_process(false)
+	game.set_process(false)
+	var actor: TrialFighter = game.local_player
+	var distinct := {}
+	for slot: int in [Fighter.PISTOL, Fighter.RIFLE, Fighter.M4A1S, Fighter.AWP]:
+		var bank: Array = game.WeaponAudio.RELOAD[slot]
+		for wav: AudioStreamWAV in bank:
+			var hash := HashingContext.new()
+			hash.start(HashingContext.HASH_SHA256)
+			hash.update(wav.data)
+			distinct[hash.finish().hex_encode()] = true
+			_expect(wav.mix_rate == 48000 and wav.stereo and wav.format == AudioStreamWAV.FORMAT_16_BITS
+				and wav.data.decode_u32(wav.data.size() - 4) == 0, "Bad reload format")
+		for automatic in [false, true]:
+			actor.respawn(Vector3(0, 1, 2), 0)
+			actor.weapon = slot
+			actor.rounds[slot] = 1
+			game._reset_motion_audio()
+			game._mechanism.stream = null
+			var cmd := {"fire": true, "fire_pressed": true} if automatic else {"reload": true}
+			game._step_weapon_audio(actor, cmd)
+			var duration: float = Fighter.RELOAD_DURATION[slot]
+			var phases := [0.12, 0.70, 0.86] if slot == Fighter.PISTOL else [0.18, 0.68, 0.84]
+			var cues := []
+			var last: AudioStream = null
+			for tick in range(1, ceili(duration * 128) + 2):
+				game._step_weapon_audio(actor, {})
+				if game._mechanism.stream != last:
+					last = game._mechanism.stream
+					var cue := bank.find(last)
+					cues.append(cue)
+					_expect(cue >= 0 and absi(tick - ceili(duration * 128 * phases[cue])) <= 1,
+						"Reload phase drift on slot %d at tick %d" % [slot, tick])
+			_expect(cues == [0, 1, 2], "Wrong reload sequence on slot %d: %s" % [slot, cues])
+	_expect(distinct.size() == 12, "Reload bank must contain twelve distinct sounds")
+	actor.respawn(Vector3.ZERO, 0)
+	actor.weapon = Fighter.RIFLE
+	actor.rounds[Fighter.RIFLE] = 5
+	game._step_weapon_audio(actor, {"reload": true})
+	for tick in 64:
+		game._step_weapon_audio(actor, {})
+	var saved: AudioStream = game._mechanism.stream
+	_expect(saved == game.WeaponAudio.RELOAD[Fighter.RIFLE][0], "Missing magazine release")
+	game._step_weapon_audio(actor, {"weapon": Fighter.KNIFE})
+	for tick in 330:
+		game._step_weapon_audio(actor, {})
+	_expect(game._mechanism.stream == saved and game._mechanism_weapon == -1, "Canceled reload continued playing")
+	actor.respawn(Vector3.ZERO, 0)
+	actor.weapon = Fighter.AWP
+	game._step_weapon_audio(actor, {"fire_pressed": true, "fire": true})
+	for tick in 37:
+		game._step_weapon_audio(actor, {})
+	_expect(game._mechanism.stream == game._awp_sounds["bolt"], "AWP did not cycle after firing")
+	var event := {"epoch": game.duel.epoch, "peer_id": 17, "utility_event": "weapon_action",
+		"weapon": Fighter.RIFLE, "cue": 2, "pos": game.camera.global_position + Vector3.RIGHT * 3}
+	var next: int = game._opponent_voice
+	game._receive_shot(event)
+	var voice: AudioStreamPlayer3D = game._opponent_audio[next]
+	_expect(voice.stream == game.WeaponAudio.RELOAD[Fighter.RIFLE][2] and voice.max_distance == 18.5,
+		"Remote rack used wrong stream or audible radius")
+	next = game._opponent_voice
+	event.cue = -1
+	game._receive_shot(event)
+	event.cue = 0
+	event.peer_id = game.link.local_id
+	game._receive_shot(event)
+	event.peer_id = 17
+	event.epoch -= 1
+	game._receive_shot(event)
+	_expect(game._opponent_voice == next, "Malformed, predicted or stale reload was played")
+	print("WEAPON_AUDIO banks=4 clips=", distinct.size(), " sequences=8 cancel=checked bolt=checked")
+
+
+func _check_bomb_events(game: Node3D) -> void:
+	var origin: Vector3 = game.camera.global_position + Vector3.FORWARD * 5.0
+	for kind: String in ["plant_start", "planted", "defuse_start", "defused", "exploded"]:
+		var expected := {"plant_start": "c4_plant", "defuse_start": "c4_defuse", "defused": "c4_defused", "exploded": "c4_explode"}
+		var events: Array[Dictionary] = [{"type": kind, "pos": origin}]
+		for host in [true, false]:
+			var before: int = game._opponent_voice
+			if host:
+				game._handle_bomb_events(events, {})
+			else:
+				game._receive_shot({"epoch": game.duel.epoch, "utility_event": "c4_explode" if kind == "exploded" else kind, "pos": origin})
+			if kind == "planted":
+				_expect(before == game._opponent_voice, "Planted event duplicated the LED timer beep")
+			else:
+				var voice: AudioStreamPlayer3D = game._opponent_audio[before]
+				_expect(voice.stream == game.utility.sounds[expected[kind]] and voice.max_distance == 78.0
+					and game._opponent_voice == (before + 1) % game._opponent_audio.size(), "Wrong bomb sound " + kind)
+	_expect(game._utility_audio.stream != game.utility.sounds["c4_explode"], "Bomb blast leaked into 2D")
+	print("BOMB_AUDIO host=5 guest=5 blast_2d=0")
+
+
+func _check_impacts(game: Node3D) -> void:
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(4.0, 4.0, 0.2)
+	shape.shape = box
+	wall.add_child(shape)
+	var eye := Vector3(0, 80, 0)
+	game.camera.global_position = eye
+	wall.position = eye + Vector3.FORWARD * 4
+	game.add_child(wall)
+	await physics_frame
+	await physics_frame
+	var space := game.get_world_3d().direct_space_state
+	var shot := {"origin": eye, "direction": Vector3.FORWARD, "weapon": Fighter.RIFLE, "shots": 1}
+	for material in ["wood", "metal", "sand", "concrete", "tunnel", "plate"]:
+		wall.set_meta("surface", material)
+		if material == "plate":
+			wall.add_to_group("practice_target")
+			wall.set_meta("target_id", 3)
+		var hit: Dictionary = game._cast(shot, game.local_player)
+		var next: int = game._opponent_voice
+		game._feedback(hit, true)
+		var voice: AudioStreamPlayer3D = game._opponent_audio[next]
+		var expected: String = "concrete" if material == "tunnel" else material
+		_expect(voice.stream == game.WeaponAudio.STRIKES[expected][0] and voice.global_position.distance_to(hit.end) < 0.05,
+			"Wrong impact material or origin " + material)
+	var start := eye + Vector3(0.9, 0, -3)
+	var end := start + Vector3.BACK * 7.0
+	var near: Vector3 = game.WeaponAudio.closest_pass(space, eye, start, end)
+	_expect(near.is_equal_approx(eye + Vector3.RIGHT * 0.9), "Miss was not localized by the correct ear")
+	_expect(not game.WeaponAudio.closest_pass(space, eye, start, start + Vector3.BACK * 2.7).is_finite(),
+		"Bullet ended in front of listener")
+	_expect(not game.WeaponAudio.closest_pass(space, eye, start + Vector3.RIGHT, end + Vector3.RIGHT).is_finite(),
+		"Bullet passed outside the near-miss radius")
+	var covered := eye + Vector3.FORWARD * 3.5
+	_expect(not game.WeaponAudio.closest_pass(space, covered, wall.position + Vector3(-4, 0, -0.5),
+		wall.position + Vector3(4, 0, -0.5)).is_finite(), "Near miss leaked through cover")
+	var event := {"weapon": Fighter.RIFLE, "shots": 1, "origin": start, "end": end,
+		"target": 0, "normal": Vector3.ZERO}
+	game._feedback(event, false)
+	_expect(game._last_spatial_info.category == "pass", "Incoming rifle pass missing")
+	event.weapon = Fighter.PISTOL
+	game._feedback(event, false)
+	_expect(game._last_spatial_info.category == "shot_suppressed", "Pistol incorrectly produced a flyby")
+	wall.queue_free()
+	await physics_frame
+	print("IMPACT_AUDIO surfaces=6 miss=right blocked=1 short=1 distant=1")
 
 
 func _load_requested_pack() -> void:

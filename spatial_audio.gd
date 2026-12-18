@@ -1,10 +1,8 @@
 class_name SpatialAudio
 extends RefCounted
 
-## Tactical 3D spatial audio & acoustic occlusion engine inspired by CS2 (Steam Audio)
-## and Valorant HRTF. Uses native Godot 4.6 AudioServer buses + per-category distance
-## curves + multi-ray wall occlusion & corner diffraction + pinna front/back & vertical
-## elevation spectral cues for accurate 360-degree headphone localization at zero FPS cost.
+## Godot provides positional panning. These buses add directional filtering,
+## distance curves and approximate acoustic occlusion on static map geometry.
 
 const BUS_MASTER := &"SFX_Master"
 const BUS_DIRECT := &"SFX_Direct"
@@ -28,18 +26,19 @@ const ALL_BUSES: Array[StringName] = [
 	BUS_REAR_OCC,
 ]
 
-## Per-category CS2-calibrated spatial attenuation & panning profiles.
-## unit: full-volume reference distance (m); max: outer audible boundary (m);
-## pan: headphone ILD strength (1.70-1.85 gives ~13-15 dB L/R separation at 90 deg);
-## occ_scale: wall penetration damping weight (gunshots carry farther through stone than footsteps).
+## unit is the -3 dB distance before the outer fade. db is the close-range trim.
+## The player volume is applied AFTER all 3D processing and peak limiting.
 const PROFILES := {
-	"footstep": {"unit": 3.4, "max": 28.5, "db": 0.0, "cutoff": 12500.0, "pan": 1.62, "occ_scale": 1.00},
-	"landing": {"unit": 4.0, "max": 31.0, "db": 1.5, "cutoff": 12000.0, "pan": 1.62, "occ_scale": 1.00},
+	"footstep": {"unit": 4.4, "max": 28.5, "db": 1.5, "cutoff": 12500.0, "pan": 1.62, "occ_scale": 1.00},
+	"landing": {"unit": 4.8, "max": 31.0, "db": 0.0, "cutoff": 12000.0, "pan": 1.62, "occ_scale": 1.00},
 	"knife": {"unit": 2.6, "max": 16.5, "db": -1.0, "cutoff": 13000.0, "pan": 1.65, "occ_scale": 1.00},
 	"mech": {"unit": 2.8, "max": 18.5, "db": -2.0, "cutoff": 13000.0, "pan": 1.65, "occ_scale": 1.00},
+	"impact": {"unit": 4.0, "max": 18.0, "db": -1.0, "cutoff": 12500.0, "pan": 1.62, "occ_scale": 1.00},
+	"plate": {"unit": 14.0, "max": 50.0, "db": 1.0, "cutoff": 14000.0, "pan": 1.58, "occ_scale": 1.00},
+	"pass": {"unit": 1.6, "max": 3.0, "db": 0.0, "cutoff": 14500.0, "pan": 1.52, "occ_scale": 1.00},
 	"shot_suppressed": {"unit": 5.2, "max": 35.0, "db": -1.0, "cutoff": 11500.0, "pan": 1.58, "occ_scale": 0.90},
-	"shot_rifle": {"unit": 13.5, "max": 90.0, "db": 1.5, "cutoff": 13500.0, "pan": 1.55, "occ_scale": 0.68},
-	"shot_awp": {"unit": 21.0, "max": 135.0, "db": 2.5, "cutoff": 13000.0, "pan": 1.52, "occ_scale": 0.58},
+	"shot_rifle": {"unit": 13.5, "max": 90.0, "db": -3.0, "cutoff": 13500.0, "pan": 1.55, "occ_scale": 0.68},
+	"shot_awp": {"unit": 21.0, "max": 135.0, "db": -5.0, "cutoff": 13000.0, "pan": 1.52, "occ_scale": 0.58},
 	"utility": {"unit": 8.0, "max": 58.0, "db": 0.5, "cutoff": 11500.0, "pan": 1.58, "occ_scale": 0.82},
 	"c4": {"unit": 11.0, "max": 78.0, "db": 1.5, "cutoff": 12000.0, "pan": 1.58, "occ_scale": 0.70},
 }
@@ -69,10 +68,9 @@ static func surface_for_finish(finish: String) -> StringName:
 static func ensure_buses() -> void:
 	if AudioServer.get_bus_index(BUS_MASTER) < 0:
 		var m_idx := _add_bus(BUS_MASTER, &"Master")
-		var lim := AudioEffectLimiter.new()
-		lim.ceiling_db = -0.5
-		lim.threshold_db = -2.5
-		lim.soft_clip_db = 2.0
+		var lim := AudioEffectHardLimiter.new()
+		lim.ceiling_db = -1.0
+		lim.release = 0.08
 		AudioServer.add_bus_effect(m_idx, lim)
 
 	if AudioServer.get_bus_index(BUS_DIRECT) < 0:
@@ -164,6 +162,12 @@ static func _add_bus(bus_name: StringName, send_to: StringName) -> int:
 	return idx
 
 
+static func set_volume(percent: int) -> void:
+	var bus := AudioServer.get_bus_index(BUS_MASTER)
+	AudioServer.set_bus_volume_db(bus, linear_to_db(clampi(percent, 1, 100) * 0.01))
+	AudioServer.set_bus_mute(bus, percent <= 0)
+
+
 static func detect_surface(space: PhysicsDirectSpaceState3D, feet_pos: Vector3) -> StringName:
 	if space == null:
 		return SURFACE_CONCRETE
@@ -184,11 +188,11 @@ static func detect_surface(space: PhysicsDirectSpaceState3D, feet_pos: Vector3) 
 ##   0.5 = partial corner diffraction (direct ray blocked, <=0.65m edge peek is open)
 ##   1.0 = single wall occlusion (obstacle span < 2.2m)
 ##   2.0 = deep / multi-wall occlusion (thick masonry >= 2.2m or multiple walls)
-static func evaluate_occlusion(space: PhysicsDirectSpaceState3D, listener_pos: Vector3, source_pos: Vector3) -> float:
+static func evaluate_occlusion(space: PhysicsDirectSpaceState3D, listener_pos: Vector3, source_pos: Vector3, lift: float = 0.35) -> float:
 	if space == null:
 		return 0.0
 	# Lift foot-level origins slightly so floor grazing rays don't self-hit the ground slab.
-	var src := source_pos + Vector3.UP * 0.35
+	var src := source_pos + Vector3.UP * lift
 	var delta := src - listener_pos
 	var dist := delta.length()
 	if dist < 0.75:
@@ -238,19 +242,28 @@ static func resolve(
 	listener_xform: Transform3D,
 	origin: Vector3,
 	category: String = "footstep",
+	ear_height: float = TrialFighter.STAND_EYE,
+	cached_occlusion: float = -1.0,
 ) -> Dictionary:
 	var prof: Dictionary = PROFILES.get(category, PROFILES["footstep"])
 	var listener_pos := listener_xform.origin
 	var delta := origin - listener_pos
 	var dist := delta.length()
-	var forward := -listener_xform.basis.z.normalized()
-	var right := listener_xform.basis.x.normalized()
-	var dir := delta / maxf(dist, 0.0001)
-	var fwd_dot := forward.dot(dir)
+	# A running player's feet are naturally ~1.6 m below the listener's ears.
+	# Compare floors for strides, keeping the real origin for range and panning.
+	var motion := category == "footstep" or category == "landing"
+	var height := delta.y + ear_height if motion or category == "c4" else delta.y
+	var flat := Vector2(delta.x, delta.z)
+	var lateral := listener_xform.basis.x
+	var right := Vector2(lateral.x, lateral.z).normalized()
+	var dir := flat.normalized()
+	var fwd_dot := dir.dot(Vector2(right.y, -right.x))
 	var right_dot := right.dot(dir)
-	var horiz := Vector2(delta.x, delta.z).length()
-	var elev_deg := rad_to_deg(atan2(delta.y, maxf(horiz, 0.001)))
-	var occ := evaluate_occlusion(space, listener_pos, origin)
+	var elev_deg := rad_to_deg(atan2(height, maxf(flat.length(), 0.001)))
+	var occ := cached_occlusion
+	if occ < 0.0:
+		var lift := 0.35 if motion else (0.10 if category in ["utility", "c4"] else 0.0)
+		occ = evaluate_occlusion(space, listener_pos, origin, lift)
 	var occ_scale: float = float(prof["occ_scale"])
 
 	var bus := BUS_DIRECT
@@ -267,10 +280,10 @@ static func resolve(
 	else:
 		# Clear line of sight: apply elevation cue first when noticeably above/below,
 		# otherwise pinna front-vs-back spectral cue.
-		if delta.y >= 1.50 and elev_deg >= 14.0:
+		if height >= 1.50 and elev_deg >= 14.0:
 			bus = BUS_ABOVE
 			cue_db = -0.3
-		elif delta.y <= -1.50 and elev_deg <= -14.0:
+		elif height <= -1.50 and elev_deg <= -14.0:
 			bus = BUS_BELOW
 			cue_db = -0.4
 		elif fwd_dot < -0.18:
@@ -279,6 +292,10 @@ static func resolve(
 
 	# Smooth edge rolloff across the outer 28% of max_distance so footsteps never hard-cut.
 	var max_d: float = float(prof["max"])
+	# Smooth, bounded inverse distance. At zero separation this remains finite
+	# and does not erase differences between a muffled and a clear source.
+	var ratio := dist / float(prof["unit"])
+	var distance_db := linear_to_db(1.0 / sqrt(1.0 + ratio * ratio))
 	var edge_db := 0.0
 	if dist > max_d * 0.72:
 		var frac := clampf((dist - max_d * 0.72) / maxf(max_d * 0.28, 0.01), 0.0, 1.0)
@@ -296,7 +313,8 @@ static func resolve(
 		"forward_dot": fwd_dot,
 		"right_dot": right_dot,
 		"elev_deg": elev_deg,
-		"db_offset": float(prof["db"]) + cue_db + edge_db,
+		"db_offset": float(prof["db"]) + distance_db + cue_db + edge_db,
+		"listener": listener_pos,
 		"unit_size": float(prof["unit"]),
 		"max_distance": max_d,
 		"panning_strength": float(prof["pan"]),
@@ -304,17 +322,18 @@ static func resolve(
 	}
 
 
-static func configure_voice(voice: AudioStreamPlayer3D, master_db: float, info: Dictionary) -> void:
+static func configure_voice(voice: AudioStreamPlayer3D, info: Dictionary) -> void:
 	voice.bus = info["bus"]
-	voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+	voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
 	voice.unit_size = float(info["unit_size"])
 	voice.max_distance = float(info["max_distance"])
 	voice.panning_strength = float(info["panning_strength"])
 	voice.attenuation_filter_cutoff_hz = float(info["cutoff_hz"])
 	voice.attenuation_filter_db = -18.0
-	voice.volume_db = master_db + float(info["db_offset"])
-	voice.set_meta("spatial_db_offset", float(info["db_offset"]))
-	voice.set_meta("spatial_category", String(info.get("category", "footstep")))
+	voice.volume_db = float(info["db_offset"])
+	voice.set_meta("spatial_category", info["category"])
+	voice.set_meta("occlusion", info["occlusion"])
+	voice.set_meta("ray_origin", info["listener"])
 
 
 ## Smoothly track listener head rotation and movement on currently playing 3D voices
@@ -323,15 +342,50 @@ static func track_voice(
 	voice: AudioStreamPlayer3D,
 	space: PhysicsDirectSpaceState3D,
 	listener_xform: Transform3D,
-	master_db: float,
+	ear_height: float,
 ) -> void:
 	if not voice.playing:
 		return
 	var category := String(voice.get_meta("spatial_category", "footstep"))
-	var info := resolve(space, listener_xform, voice.global_position, category)
+	# One-shots stay at the point of emission. Turning the head changes the
+	# directional bus but cannot change obstruction by the static map.
+	var ray_origin: Vector3 = voice.get_meta("ray_origin")
+	var cached := -1.0
+	if ray_origin.distance_squared_to(listener_xform.origin) < 0.0025:
+		cached = float(voice.get_meta("occlusion"))
+	var info := resolve(space, listener_xform, voice.global_position, category, ear_height, cached)
+	if cached < 0.0:
+		voice.set_meta("ray_origin", listener_xform.origin)
+		voice.set_meta("occlusion", info["occlusion"])
+	if voice.bus != info["bus"]:
+		voice.bus = info["bus"]
 	voice.attenuation_filter_cutoff_hz = lerpf(voice.attenuation_filter_cutoff_hz, float(info["cutoff_hz"]), 0.45)
-	var target_off := float(info["db_offset"])
-	var prev_off := float(voice.get_meta("spatial_db_offset", target_off))
-	var blended := lerpf(prev_off, target_off, 0.45)
-	voice.set_meta("spatial_db_offset", blended)
-	voice.volume_db = master_db + blended
+	voice.volume_db = lerpf(voice.volume_db, float(info["db_offset"]), 0.65)
+
+
+## Keep the attack of a nearby step, reload or fuse beep when many automatic
+## weapons overlap. Recycle quiet/distant tails first, then the oldest equal.
+static func _priority(category: String, db: float, age: float) -> float:
+	var bonus := 0.0
+	match category:
+		"c4": bonus = 16.0
+		"footstep", "landing": bonus = 12.0
+		"mech", "knife": bonus = 6.0
+		"pass": bonus = 7.0
+		"impact": bonus = -7.0
+	return db + bonus - minf(maxf(age - 0.06, 0.0) * 50.0, 24.0)
+
+
+static func pick_voice(pool: Array[AudioStreamPlayer3D], cursor: int, info: Dictionary) -> int:
+	var selected := -1
+	var lowest := _priority(info["category"], info["db_offset"], 0.0)
+	for n in pool.size():
+		var i := (cursor + n) % pool.size()
+		var v := pool[i]
+		if not v.playing:
+			return i
+		var score := _priority(v.get_meta("spatial_category"), v.volume_db, v.get_playback_position())
+		if score < lowest or (selected < 0 and score == lowest):
+			selected = i
+			lowest = score
+	return selected

@@ -265,12 +265,13 @@ def synth_m4_unsilenced(variant: int) -> None:
 
 def synth_m4_silencer(attaching: bool) -> None:
     rng = np.random.default_rng(39_733 if attaching else 39_719)
-    n = round(1.90 * SAMPLE_RATE)
+    n = round(2.70 * SAMPLE_RATE)
     t = np.arange(n, dtype=np.float64) / SAMPLE_RATE
     dry = np.zeros(n, dtype=np.float64)
     # 3 distinct knurled-steel helical thread turns
     for k in range(3):
-        center = 0.36 + k * 0.49
+        # VmRig._silencer_hands: the three 0.45 s rotations start later on attachment.
+        center = (1.089 if attaching else 0.711) + k * 0.45
         g_env = np.exp(-((t - center) / 0.115) ** 2)
         base_f = (1620.0 + k * 240.0) if attaching else (2180.0 - k * 220.0)
         scrape_n = filt_noise(rng, n, base_f * 0.72, base_f * 2.8)
@@ -283,7 +284,7 @@ def synth_m4_silencer(attaching: bool) -> None:
         # Subtle wrist grip readjustment rustle between turns
         dry += filt_noise(rng, n, 450.0, 1900.0) * np.exp(-((t - (center + 0.19)) / 0.045) ** 2) * 0.08
     # Crisp spring-loaded detent lock/unlock click
-    click_t = 1.72 if attaching else 0.13
+    click_t = 2.26 if attaching else 0.42
     dry += steel_action(
         t, rng, click_t,
         [(1480.0, 0.48, 0.016), (2940.0, 0.42, 0.011), (4820.0, 0.24, 0.007)],

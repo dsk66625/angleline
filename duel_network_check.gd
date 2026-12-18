@@ -9,6 +9,7 @@ var game: Node
 var role := ""
 var port: int
 var probe_joined := false
+var reload_events := {}
 
 
 func _initialize() -> void:
@@ -32,6 +33,12 @@ func _run() -> void:
 	if not _press_button("对战与陪练"):
 		return
 	game.hud._port.value = port
+	game.link.shot_received.connect(func(event: Dictionary):
+		if event.get("utility_event") == "weapon_action":
+			var id := int(event["peer_id"])
+			if not reload_events.has(id):
+				reload_events[id] = []
+			reload_events[id].append(int(event["cue"])))
 
 	match role:
 		"host":
@@ -95,6 +102,14 @@ func _run_host() -> void:
 	if not _check(int(game.duel.player_info(g2_id).get("hp", 0)) == 100, "friendly fire damaged teammate"):
 		return
 	print("DUEL_FRIENDLY_FIRE_OFF verified=1")
+	_tap_key(KEY_R)
+	await _ticks(340)
+	if not _check(game._mechanism.stream == game.WeaponAudio.RELOAD[game.Fighter.RIFLE][2],
+			"host did not rack the AK"):
+		return
+	if not await _wait_for(func(): return _heard_reload(g2_id), "guest reload on host", 3500):
+		return
+	print("DUEL_RELOAD host=local guest2=spatial")
 
 	# Move to clear east lane so guest1 kills host while guest2 stays alive.
 	if not await _strafe_to_lane(KEY_D):
@@ -204,6 +219,11 @@ func _run_guest1() -> void:
 			"host in east lane", 12000):
 		return
 	var host_fighter: Node3D = game.remote_fighters[1]
+	var g2_id := _peer_by_name("橙方A2")
+	if not _check(reload_events.get(1, []) == [0, 1, 2] and reload_events.get(g2_id, []) == [0, 1, 2],
+			"missing, duplicated or reordered host/guest reload cues on third peer"):
+		return
+	print("DUEL_RELOAD guest1=received host=3 guest2=3")
 	for _attempt in 10:
 		if not bool(game.duel.player_info(1).get("alive", true)):
 			break
@@ -262,6 +282,16 @@ func _run_guest2() -> void:
 			"Team A guest2 did not spawn with default AK-47"):
 		return
 	print("DUEL_JOINED role=guest2 team=A weapon=AK47")
+	_aim_at(game.remote_fighters[1], 1.05)
+	_click()
+	await _ticks(24)
+	_tap_key(KEY_R)
+	await _ticks(340)
+	if not _check(game._mechanism.stream == game.WeaponAudio.RELOAD[game.Fighter.RIFLE][2]
+			and not reload_events.has(game.link.local_id) and reload_events.get(1, []) == [0, 1, 2]
+			and _heard_reload(1), "predicted reload echoed or nearby host reload missing"):
+		return
+	print("DUEL_RELOAD guest2=predicted echo=0 host=spatial")
 
 	# Wait until host is dead AND late player has joined mid-round into Team A!
 	if not await _wait_for(func():
@@ -349,6 +379,15 @@ func _run_late() -> void:
 		return
 	print("DUEL_NETWORK_CHECK PASS role=late mid_join=1 next_round_spawn=1 mid_leave=1")
 	quit(0)
+
+
+func _heard_reload(pid: int) -> bool:
+	var heard := []
+	for v: AudioStreamPlayer3D in game._opponent_audio:
+		if v.get_meta("emitter", 0) == pid:
+			heard.append(game.WeaponAudio.RELOAD[game.Fighter.RIFLE].find(v.stream))
+	heard.sort()
+	return heard == [0, 1, 2]
 
 
 func _peer_by_name(target_name: String) -> int:

@@ -126,6 +126,7 @@ SOURCE=("$GODOT" --headless --path . --fixed-fps 128)
 queue_gate self-test '^SELF_TEST PASS' "${SOURCE[@]}" -- --self-test
 queue_gate auto-reload '^AUTO_RELOAD_CHECK errors=0' "${SOURCE[@]}" --script res://auto_reload_check.gd
 queue_gate audio '^AUDIO_CHECK variants=6 voices=10 errors=0' "${SOURCE[@]}" --script res://audio_check.gd
+queue_gate audio-mix '^AUDIO_MIX_CHECK errors=0[[:space:]]*$' "$GODOT" --headless --path . --quit-after 2400 --script res://audio_mix_check.gd
 shared_gates '' res:// "${SOURCE[@]}"
 wait_duel_gate
 gate leaks '^LEAK_CHECK PASS' python tools/check_leaks.py --out "$QA/leaks"
@@ -165,6 +166,7 @@ pushd "$QA" >/dev/null
 PACKED=("$GODOT" --headless --main-pack "$PCK" --fixed-fps 128)
 queue_gate packed-self-test '^SELF_TEST PASS' "$EXE" --headless --fixed-fps 128 -- --self-test
 queue_gate packed-audio '^AUDIO_CHECK variants=6 voices=10 errors=0' "${PACKED[@]}" --script "$ROOT/audio_check.gd" -- "--pack=$EXE"
+queue_gate packed-audio-mix '^AUDIO_MIX_CHECK errors=0[[:space:]]*$' "$GODOT" --headless --main-pack "$PCK" --quit-after 2400 --script "$ROOT/audio_mix_check.gd"
 queue_gate packed-auto-reload '^AUTO_RELOAD_CHECK errors=0' "${PACKED[@]}" --script "$ROOT/auto_reload_check.gd" -- "--pack=$EXE"
 wait_gates
 grep -Eq '^AUDIO_PACK .*mounted=true' "$QA/packed-audio.log" || fail "枪声资源包挂载失败" "$QA/packed-audio.log"

@@ -3,7 +3,7 @@ extends Node3D
 
 ## Server-authoritative Flashbang, Smoke Grenade, and C4 world visuals,
 ## deterministic 128 Hz bounce physics, smoke sightline occlusion,
-## CS2-calibrated flashbang blind math, and procedural 48 kHz SFX.
+## CS2-calibrated flashbang blind math, and pre-rendered 48 kHz SFX.
 
 enum { KIND_FLASH = 0, KIND_SMOKE = 1 }
 
@@ -588,153 +588,15 @@ func restore_network_state(data: Dictionary) -> void:
 
 
 func _build_sounds() -> void:
-	sounds["flash_bang"] = _synth_flash_bang()
-	sounds["flash_ring"] = _synth_flash_ring()
-	sounds["smoke_pop"] = _synth_smoke_pop()
-	sounds["nade_bounce"] = _synth_nade_bounce()
-	sounds["c4_beep"] = _synth_tone(2920.0, 0.085, 0.42)
-	sounds["c4_plant"] = _synth_c4_plant()
-	sounds["c4_defuse"] = _synth_c4_defuse()
-	sounds["c4_explode"] = _synth_c4_explode()
-
-
-func _make_wav(samples: PackedFloat32Array, rate: int = 48000) -> AudioStreamWAV:
-	var n := samples.size()
-	var buf := PackedByteArray()
-	buf.resize(n * 4) # Stereo 16-bit PCM
-	for i in n:
-		var s := roundi(clampf(samples[i], -0.92, 0.92) * 32767.0)
-		if i >= n - 4:
-			s = 0
-		buf.encode_s16(i * 4, s)
-		buf.encode_s16(i * 4 + 2, s)
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = true
-	wav.data = buf
-	return wav
-
-
-func _synth_flash_bang() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 0.55)
-	var out := PackedFloat32Array()
-	out.resize(count)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 4101
-	var lp := 0.0
-	for i in count:
-		var t := float(i) / float(rate)
-		var env := exp(-t * 14.0) * minf(1.0, t * 1800.0)
-		var noise := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, noise, 0.32)
-		var crack := sin(TAU * 190.0 * t * exp(-t * 12.0)) * exp(-t * 28.0) * 0.65
-		out[i] = (noise * 0.55 + lp * 0.45) * env * 0.82 + crack * 0.45
-	return _make_wav(out, rate)
-
-
-func _synth_flash_ring() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 2.1)
-	var out := PackedFloat32Array()
-	out.resize(count)
-	for i in count:
-		var t := float(i) / float(rate)
-		var fade_in := minf(1.0, t / 0.04)
-		var fade_out := pow(maxf(0.0, 1.0 - t / 2.1), 1.8)
-		out[i] = (sin(TAU * 4320.0 * t) * 0.7 + sin(TAU * 4355.0 * t) * 0.3) * 0.14 * fade_in * fade_out
-	return _make_wav(out, rate)
-
-
-func _synth_smoke_pop() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 1.25)
-	var out := PackedFloat32Array()
-	out.resize(count)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 5207
-	var lp := 0.0
-	var lp2 := 0.0
-	for i in count:
-		var t := float(i) / float(rate)
-		var noise := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, noise, 0.18)
-		lp2 = lerpf(lp2, lp, 0.10)
-		var hiss := (lp - lp2) * 1.65
-		var pop := sin(TAU * 135.0 * t) * exp(-t * 42.0) * 0.55
-		var hiss_env := minf(1.0, t / 0.05) * exp(-t * 2.4) * clampf((1.25 - t) / 0.12, 0.0, 1.0)
-		out[i] = pop + hiss * hiss_env * 0.55
-	return _make_wav(out, rate)
-
-
-func _synth_nade_bounce() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 0.14)
-	var out := PackedFloat32Array()
-	out.resize(count)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 6311
-	for i in count:
-		var t := float(i) / float(rate)
-		var env := exp(-t * 36.0) * minf(1.0, t * 2000.0)
-		var metallic := sin(TAU * 1120.0 * t) * 0.5 + sin(TAU * 1790.0 * t) * 0.35 + rng.randf_range(-0.2, 0.2)
-		out[i] = metallic * env * 0.48
-	return _make_wav(out, rate)
-
-
-func _synth_tone(freq: float, dur: float, gain: float) -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * dur)
-	var out := PackedFloat32Array()
-	out.resize(count)
-	for i in count:
-		var t := float(i) / float(rate)
-		var env := minf(1.0, t / 0.004) * minf(1.0, (dur - t) / 0.012)
-		out[i] = (sin(TAU * freq * t) * 0.8 + sin(TAU * freq * 2.0 * t) * 0.2) * gain * env
-	return _make_wav(out, rate)
-
-
-func _synth_c4_plant() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 0.24)
-	var out := PackedFloat32Array()
-	out.resize(count)
-	for i in count:
-		var t := float(i) / float(rate)
-		var beep1 := 1.0 if t < 0.055 else 0.0
-		var beep2 := 1.0 if (t > 0.11 and t < 0.17) else 0.0
-		var env := beep1 * minf(1.0, t / 0.004) + beep2 * minf(1.0, (t - 0.11) / 0.004)
-		var freq := 2150.0 if beep1 > 0.0 else 2580.0
-		out[i] = sin(TAU * freq * t) * env * 0.34
-	return _make_wav(out, rate)
-
-
-func _synth_c4_defuse() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 0.18)
-	var out := PackedFloat32Array()
-	out.resize(count)
-	for i in count:
-		var t := float(i) / float(rate)
-		var env := exp(-t * 28.0) * minf(1.0, t * 2400.0)
-		out[i] = (sin(TAU * 1450.0 * t) * 0.55 + sin(TAU * 2380.0 * t) * 0.45) * env * 0.42
-	return _make_wav(out, rate)
-
-
-func _synth_c4_explode() -> AudioStreamWAV:
-	var rate := 48000
-	var count := int(rate * 1.75)
-	var out := PackedFloat32Array()
-	out.resize(count)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9001
-	var lp := 0.0
-	for i in count:
-		var t := float(i) / float(rate)
-		var noise := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, noise, 0.09)
-		var sub := sin(TAU * lerpf(85.0, 28.0, minf(1.0, t / 0.8)) * t) * exp(-t * 3.0)
-		var env := minf(1.0, t / 0.006) * exp(-t * 2.1) * clampf((1.75 - t) / 0.15, 0.0, 1.0)
-		out[i] = clampf((lp * 1.45 + sub * 0.65) * env * 0.85, -0.90, 0.90)
-	return _make_wav(out, rate)
+	# Generated offline by audio/generate_utility.py. Keep the shared WAVs immutable.
+	sounds = {
+		"flash_bang": preload("res://audio/util_flash_bang.wav"),
+		"flash_ring": preload("res://audio/util_flash_ring.wav"),
+		"smoke_pop": preload("res://audio/util_smoke_pop.wav"),
+		"nade_bounce": preload("res://audio/util_nade_bounce.wav"),
+		"c4_beep": preload("res://audio/util_c4_beep.wav"),
+		"c4_plant": preload("res://audio/util_c4_plant.wav"),
+		"c4_defuse": preload("res://audio/util_c4_defuse.wav"),
+		"c4_defused": preload("res://audio/util_c4_defused.wav"),
+		"c4_explode": preload("res://audio/util_c4_explode.wav"),
+	}

@@ -106,7 +106,7 @@ func _run() -> void:
 				game.utility.spawn_pop_effect(game.local_player.global_position + Vector3(0, 1.5, -2.0), false)
 				game.utility.tick_visuals(0.02, {"state": "planted", "pos": game.local_player.global_position, "fuse_ticks": 5120})
 				game._play_utility_2d("flash_ring")
-				game._play_spatial_sound(game.utility.sounds["c4_beep"], game.local_player.global_position)
+				game._play_world_utility("c4_beep", game.local_player.global_position)
 				await physics_frame
 				# Bake all 3 tactical radar textures and verify clean RID disposal on exit.
 				for mid: String in ["RANGE", "D01", "DUST2"]:
