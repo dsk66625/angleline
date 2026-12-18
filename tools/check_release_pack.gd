@@ -21,7 +21,22 @@ func _initialize() -> void:
 			push_error("Test driver exported in release pack: " + path)
 			quit(1)
 			return
-	for required in ["res://main.tscn", "res://duel_bot.gd", "res://dust2_world.gd", "res://art/dust2/dust2_props.gd", "res://art/dust2/dust2_world.gdshader", "res://utility_system.gd", "res://radar_hud.gd", "res://art/viewmodel/avatar.gd", "res://art/viewmodel/cs2_hitbox.gd", "res://spatial_audio.gd"]:
+	var required_assets := [
+		"res://main.tscn", "res://duel_bot.gd", "res://dust2_world.gd", "res://utility_system.gd",
+		"res://radar_hud.gd", "res://hud_readouts.gd", "res://spatial_audio.gd",
+		"res://art/dust2/dust2_props.gd", "res://art/dust2/dust2_world.gdshader",
+		"res://art/dust2/coastal_sky.gdshader", "res://art/dust2/courtyard.gd",
+		"res://art/dust2/textures/courtyard_light.png", "res://art/dust2/textures/courtyard_uv.png",
+		"res://art/dust2/textures/climate.png", "res://art/dust2/courtyard_layout.gd",
+		"res://art/range/dockyard.gd", "res://art/range/yard_finish.gd", "res://art/range/plate.png",
+		"res://art/range/wayfinding.png", "res://art/range/yard_surface.gdshader",
+		"res://art/viewmodel/avatar.gd", "res://art/viewmodel/cs2_hitbox.gd",
+		"res://art/viewmodel/finish.gdshader", "res://art/viewmodel/surface_detail.png",
+		"res://art/effects/smoke.gdshader", "res://art/viewmodel/flash.gdshader", "res://art/range/plate.gdshader",
+		"res://art/range/yard_ink.gdshader", "res://art/range/precast.png",
+		"res://art/range/enamel.png", "res://art/range/pavement.png",
+	]
+	for required: String in required_assets:
 		if not ResourceLoader.exists(required):
 			push_error("Missing release resource: " + required)
 			quit(1)

@@ -2,7 +2,7 @@ extends SceneTree
 ## godot --path . --script res://viewmodel_views.gd -- --test-resolution=1920x1080
 ## Captures the viewmodel action module at fixed phase points: deploy, idle,
 ## inspect, every reload beat (drop / fetch / seat / rack), fire and knife slash.
-## Presentation review only; no gameplay assertions here.
+## Check that a reload really starts and each fire capture follows a real shot.
 
 const Game = preload("res://main.gd")
 const PLAY_SCENE = preload("res://main.tscn")
@@ -17,9 +17,9 @@ func _initialize() -> void:
 
 func _run() -> void:
 	game = PLAY_SCENE.instantiate()
+	game._smoke = "--qa-views"  # No updater, focus-out pause or mouse capture.
 	root.add_child(game)
 	game._resume(false)
-	game._smoke = "--qa-views"  # QA sentinel: no focus-out pause, no mouse capture
 	game.options["view"] = 0
 	game.options["resolution"] = Vector2i(1920, 1080)
 	game._apply_options()
@@ -34,17 +34,7 @@ func _run() -> void:
 	await _ticks(150)
 	await _shot("rifle-inspect")
 	await _ticks(260)
-	player.rounds[TrialFighter.RIFLE] = 10
-	game._reload_pressed = true
-	await _ticks(75)
-	await _shot("rifle-reload-drop")
-	await _ticks(65)
-	await _shot("rifle-reload-fetch")
-	await _ticks(48)
-	await _shot("rifle-reload-seat")
-	await _ticks(51)
-	await _shot("rifle-reload-rack")
-	await _ticks(60)
+	await _reload_sequence(TrialFighter.RIFLE, "rifle")
 	game.requested_weapon = TrialFighter.PISTOL
 	await _ticks(8)
 	await _shot("pistol-deploy")
@@ -55,27 +45,15 @@ func _run() -> void:
 	await _ticks(170)
 	await _shot("pistol-inspect")
 	await _ticks(280)
-	player.rounds[TrialFighter.PISTOL] = 5
-	game._reload_pressed = true
-	await _ticks(44)
-	await _shot("pistol-reload-drop")
-	await _ticks(56)
-	await _shot("pistol-reload-fetch")
-	await _ticks(40)
-	await _shot("pistol-reload-seat")
-	await _ticks(40)
-	await _shot("pistol-reload-rack")
-	await _ticks(40)
-	game._fire_pressed = true
-	await _ticks(3)
-	await _shot("pistol-fire")
+	await _reload_sequence(TrialFighter.PISTOL, "pistol")
+	await _fire(TrialFighter.PISTOL, "pistol")
 	await _ticks(30)
 	game.requested_weapon = TrialFighter.KNIFE
 	await _ticks(14)
 	await _shot("knife-deploy")
 	await _ticks(40)
-	await _shot("knife-idle")
-	await _ticks(60)
+	await _shot("knife-spin")
+	await _ticks(80)
 	await _shot("knife-settle")
 	var kn: Node3D = game._viewmodel.weapons[TrialFighter.KNIFE].get_node("Knife")
 	print("VM_KNIFE_ROT idle=", kn.rotation)
@@ -91,12 +69,48 @@ func _run() -> void:
 	await _shot("knife-idle2")
 	print("VM_KNIFE_ROT late=", kn.rotation)
 	game.requested_weapon = TrialFighter.RIFLE
-	await _ticks(40)
-	game._fire_pressed = true
-	await _ticks(3)
-	await _shot("rifle-fire")
+	await _ticks(14)
+	await _shot("rifle-deploy")
+	await _ticks(ceili(TrialFighter.DEPLOY_TIME[TrialFighter.RIFLE] * Engine.physics_ticks_per_second))
+	await _fire(TrialFighter.RIFLE, "rifle")
 	print("VM_VIEWS done")
 	quit(0)
+
+
+# Sample the animation as a fraction of the weapon's actual reload length.
+# Include the two physics ticks consumed while saving each frame.
+func _reload_sequence(slot: int, label: String) -> void:
+	player.rounds[slot] = 5
+	game._reload_pressed = true
+	var duration := float(TrialFighter.RELOAD_DURATION[slot])
+	var steps := ceili(duration * Engine.physics_ticks_per_second)
+	await _ticks(2)
+	if player.reloading <= 0.0:
+		push_error("Reload failed to start: " + label)
+		quit(1)
+		return
+	for phase in [["drop", 0.22], ["fetch", 0.44], ["seat", 0.61], ["rack", 0.84]]:
+		var remaining := duration * (1.0 - float(phase[1]))
+		await _ticks(maxi(0, ceili((player.reloading - remaining) * Engine.physics_ticks_per_second)))
+		await _shot(label + "-reload-" + phase[0])
+	for frame in steps:
+		if player.reloading <= 0.0:
+			break
+		await physics_frame
+	await _ticks(8)
+	await _shot(label + "-rest")
+
+
+func _fire(slot: int, label: String) -> void:
+	var before: int = player.rounds[slot]
+	game._fire_pressed = true
+	await _ticks(2)
+	if player.rounds[slot] != before - 1:
+		push_error("Expected a real shot: " + label)
+		quit(1)
+		return
+	print("VM_FIRE ", label, " rounds=", before, "->", player.rounds[slot])
+	await _shot(label + "-fire")
 
 
 func _ticks(count: int) -> void:

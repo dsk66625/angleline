@@ -27,6 +27,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	game = PLAY_SCENE.instantiate()
+	game._smoke = "--qa-views"  # Set before _ready to skip the online updater.
 	root.add_child(game)
 	game._resume(false)
 	game.options["view"] = 0

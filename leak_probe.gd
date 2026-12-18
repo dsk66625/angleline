@@ -141,6 +141,14 @@ func _run() -> void:
 				if not game.remote_fighters.is_empty() or not game.utility.projectiles.is_empty() or not game.utility.smokes.is_empty() or game.world.get_script() != Game.Arena:
 					_fail("multiplayer fighters, bots, utility, or world survived room close")
 					return
+				# Quit before the first draw of a new world. Replacing the sky
+				# material here can leave GL radiance textures pending at shutdown.
+				var original_sky: Sky = game.world.shared_sky
+				var original_material := original_sky.sky_material
+				game._set_practice_map("DUST2", 0)
+				if game.world.shared_sky != original_sky or game.world.shared_sky.sky_material != original_material:
+					_fail("map change replaced the shared sky or sky material")
+					return
 				game._resume(false)
 			# Quit with all three distinct WAVs in flight, even on a fast renderer.
 			for variant in 3:
