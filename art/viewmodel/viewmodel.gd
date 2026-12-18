@@ -18,27 +18,27 @@ const INSPECT_RELEASE := 0.14
 const INSPECT_TIME := [3.4, 3.0, 3.8, 1.8, 1.8, 2.0, 3.2, 3.2]
 enum KnifeAttack { SLASH_FOREHAND, SLASH_BACKHAND, STAB_FRONT, STAB_BACK }
 const BASE_POS := [
-	Vector3(0.16, -0.075, -0.42),
-	Vector3(0.15, -0.10, -0.52),
+	Vector3(0.122, -0.106, -0.300),
+	Vector3(0.116, -0.131, -0.276),
 	Vector3(0.088, -0.088, -0.222),
-	Vector3(0.13, -0.095, -0.32),
-	Vector3(0.13, -0.095, -0.32),
+	Vector3(0.116, -0.129, -0.272),
+	Vector3(0.116, -0.129, -0.272),
 	Vector3(0.02, -0.13, -0.33),
-	Vector3(0.168, -0.128, -0.525),
-	Vector3(0.148, -0.106, -0.505),
+	Vector3(0.137, -0.204, -0.352),
+	Vector3(0.123, -0.164, -0.285),
 ]
 const BASE_ROT := [
-	Vector3(-0.02, 0.10, 0.02),
-	Vector3(-0.02, 0.10, 0.02),
+	Vector3(0.032, 0.13, -0.035),
+	Vector3(0.032, 0.102, -0.046),
 	Vector3.ZERO,
 	Vector3(0.06, -0.12, 0.04),
 	Vector3(0.06, -0.12, 0.04),
 	Vector3(0.46, 0.04, 0.0),
-	Vector3(-0.015, 0.08, 0.015),
-	Vector3(-0.02, 0.095, 0.02),
+	Vector3(0.064, 0.094, -0.045),
+	Vector3(0.037, 0.110, -0.038),
 ]
 const ELBOW_FIRE := Vector3(0.28, -0.31, -0.065)
-const ELBOW_SUPPORT := Vector3(-0.34, -0.36, -0.30)
+const ELBOW_SUPPORT := Vector3(-0.205, -0.342, -0.095)
 
 var weapons: Array[Node3D] = []
 var _weapon := -1
@@ -92,22 +92,7 @@ func _ready() -> void:
 	_rack_grip["thumb"] = Vector2(0.55, 0.58)
 	get_viewport().size_changed.connect(_update_framing)
 	_update_framing()
-	# Short-range fill light: only the viewmodel is inside its radius, so the
-	# gun and hands get form without touching the map's lighting.
-	var fill := OmniLight3D.new()
-	fill.position = Vector3(0.22, -0.02, -0.30)
-	fill.omni_range = 1.15
-	fill.light_energy = 0.34
-	fill.light_color = Color("#fff2df")
-	add_child(fill)
-	# Crisp cool specular rim light inside the viewmodel sphere so the curved
-	# Karambit hollow-grind steel catches bright CS2-like reflections during spins.
-	var rim := OmniLight3D.new()
-	rim.position = Vector3(-0.14, 0.22, -0.28)
-	rim.omni_range = 1.0
-	rim.light_energy = 0.28
-	rim.light_color = Color("#dceeff")
-	add_child(rim)
+	# The rig's material supplies its own fill, without lighting nearby walls.
 	weapons = VmWeapons.build_all()
 	for weapon in weapons:
 		weapon.visible = false
@@ -350,7 +335,17 @@ func _solve_reload_contacts() -> void:
 	var index: Node3D = hand["nodes"]["index"][1]
 	var pad := support.to_local(index.to_global(Vector3.FORWARD * VmHands.LEN["index"].y * 0.65))
 	VmHands.curl_all(hand, hand["rest_pose"])
-	_rack_rotation = Vector3(-0.35, 0.15, 0.25) if _weapon == TrialFighter.M4A1S else (Vector3(-0.5, 0, 0.6) if rifle else Vector3(-0.7, 0, 0.4))
+	# Solve the approach from the actual cuff-to-pad vector. In particular
+	# the slide must stay above the supporting wrist as it travels rearward.
+	var from_pad: Vector3 = home.basis * (hand["forearm"].position - pad)
+	var approach := Vector3(-0.108, -0.063, 0.026)
+	if _weapon == TrialFighter.RIFLE:
+		approach = Vector3(-0.109, 0.054, 0.024)
+	elif _weapon == TrialFighter.M4A1S:
+		approach = Vector3(-0.105, -0.059, 0.033)
+	elif _weapon == TrialFighter.AWP:
+		approach = Vector3(-0.034, -0.115, 0.010)
+	_rack_rotation = Basis(Quaternion(from_pad.normalized(), approach.normalized())).get_euler()
 	var basis := Basis.from_euler(_rack_rotation) * home.basis
 	_rack_offset = part.transform * (mesh.transform * grip_point) - basis * pad - home.origin
 
@@ -439,6 +434,11 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 		var u := clampf(1.0 - player.reloading / TrialFighter.RELOAD_DURATION[_weapon], 0.0, 1.0)
 		var tilt := sin(PI * clampf(u / 0.90, 0.0, 1.0))
 		var lift := smoothstep(0.08, 0.32, u) * (1.0 - smoothstep(0.67, 0.89, u))
+		# Extend the arms for the magazine handoff; keep the stock close to
+		# the shoulder at rest. Only the presentation moves, never the camera.
+		var reach := smoothstep(0.0, 0.22, u) * (1.0 - smoothstep(0.90, 1.0, u))
+		var center := Vector3(0.125, -0.073, -0.445) if _weapon != TrialFighter.PISTOL else Vector3(0.125, -0.067, -0.386)
+		pos = pos.lerp(center, reach)
 		pos += Vector3(0.02, -0.022, 0.02) * tilt + Vector3(0.0, 0.074, -0.092) * lift
 		rot += Vector3(-0.12 * tilt, 0.30 * tilt, -0.38 * tilt)
 		_reload_hands(u)
@@ -802,7 +802,7 @@ func _reload_hands(u: float) -> void:
 	mag.rotation = Vector3(0.45, 0.0, 0.18) * drop
 	spare.visible = u >= fetch and u < seat
 
-	var release_pos := Vector3(0, -0.045, 0.195) if _weapon == TrialFighter.M4A1S else (Vector3(0, -0.020, 0.280) if rifle else Vector3(-0.020, -0.08, 0.06))
+	var release_pos := Vector3(0, -0.045, 0.156) if _weapon == TrialFighter.M4A1S else (Vector3(0, -0.034, 0.184) if rifle else Vector3(-0.020, -0.08, 0.06))
 	var pocket := Vector3(-0.06, -0.34, 0.18) if rifle else Vector3(-0.05, -0.33, 0.04)
 	var travel := 0.065 if _weapon == TrialFighter.M4A1S else (0.07 if rifle else 0.055)
 	var stroke := sin(PI * clampf((u - rack) / 0.08, 0.0, 1.0)) ** 2
@@ -837,7 +837,7 @@ func _silencer_pose(u: float) -> Array:
 	var lift := smoothstep(0.0, 0.16, u) * (1.0 - smoothstep(0.84, 1.0, u))
 	var settle := sin(PI * clampf((u - 0.18) / 0.64, 0.0, 1.0)) * 0.008
 	return [
-		Vector3(-0.042, 0.046 + settle, 0.095) * lift,
+		Vector3(-0.002, 0.076 + settle, -0.102) * lift,
 		Vector3(0.06, 0.36, -0.22) * lift,
 	]
 
@@ -1012,7 +1012,7 @@ func _pistol_inspect_hand(weapon: Node3D, u: float, weight: float) -> void:
 		wrist.transform = wrist.get_meta("home")
 		VmHands.curl_all(hand, hand["rest_pose"])
 	var reach := smoothstep(0.02, 0.22, u) * (1.0 - smoothstep(0.76, 0.98, u)) * weight
-	var low_left := weapon.transform.affine_inverse() * Vector3(-0.09, -0.22, -0.40)
+	var low_left := weapon.transform.affine_inverse() * Vector3(-0.09, -0.315, -0.365)
 	wrist.position = wrist.position.lerp(low_left, reach)
 	wrist.basis = Basis.from_euler(Vector3(-0.24, 0.10, -0.20) * reach) * wrist.basis
 	var opening := smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.88, 1.0, u)) * weight
@@ -1040,12 +1040,12 @@ func _inspect_pose(weapon: int, u: float) -> Array:
 			[0.72, Vector3(-0.068, 0.052, -0.052), Vector3(0.14, -0.44, 0.26)],
 			[0.86, Vector3(-0.048, 0.044, -0.044), Vector3(0.10, -0.18, 0.14)],
 			[1.00, Vector3.ZERO, Vector3.ZERO]])
-	if weapon == TrialFighter.RIFLE or weapon == TrialFighter.M4A1S:
+	if TrialFighter.is_primary(weapon):
 		return _keys(u, [
 			[0.0, Vector3.ZERO, Vector3.ZERO],
-			[0.22, Vector3(0.02, 0.06, -0.06), Vector3(-0.15, 0.55, -0.60)],
-			[0.50, Vector3(0.0, 0.08, -0.04), Vector3(-0.10, 0.75, -0.75)],
-			[0.72, Vector3(-0.02, 0.05, -0.05), Vector3(0.10, -0.50, 0.50)],
+			[0.22, Vector3(0.004, 0.087, -0.135), Vector3(-0.15, 0.72, -0.44)],
+			[0.50, Vector3(-0.058, 0.091, -0.115), Vector3(-0.105, 1.05, -0.26)],
+			[0.72, Vector3(0.008, 0.057, -0.118), Vector3(0.025, 0.23, 0.82)],
 			[1.0, Vector3.ZERO, Vector3.ZERO]])
 	return _keys(u, [
 		[0.0, Vector3.ZERO, Vector3.ZERO],

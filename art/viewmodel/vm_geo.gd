@@ -41,13 +41,7 @@ static func mats() -> Dictionary:
 	blade_metal.clearcoat = 0.35
 	blade_metal.clearcoat_roughness = 0.18
 	blade_metal.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var flash := StandardMaterial3D.new()
-	flash.albedo_color = Color("#ffd9a0")
-	flash.emission_enabled = true
-	flash.emission = Color("#ffb45e")
-	flash.emission_energy_multiplier = 3.0
-	flash.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	return {MATTE: matte, METAL: metal, BLADE_METAL: blade_metal, CLOTH: cloth, "flash": flash}
+	return {MATTE: matte, METAL: metal, BLADE_METAL: blade_metal, CLOTH: cloth}
 
 
 static func _add(parts: Dictionary, key: String, mesh: Mesh, pos: Vector3, rot: Vector3, col: Color) -> void:
@@ -248,17 +242,13 @@ static func pivot_node(parts: Dictionary, materials: Dictionary, pivot: Vector3,
 	return node
 
 
-## Star-shaped muzzle flash: two crossed tapered spikes plus a core ball.
+## The flare radius follows the selected barrel and suppressor.
 static func flash(materials: Dictionary, pos: Vector3, scale := 1.0) -> MeshInstance3D:
-	var parts := {}
-	var col := Color("#ffd9a0")
-	sph(parts, MATTE, col, 0.020 * scale, Vector3.ZERO, 8, 5)
-	for i in 4:
-		var angle := PI * 0.25 * i + PI * 0.125
-		var dir := Vector3(cos(angle), sin(angle), 0)
-		cyl(parts, MATTE, col, 0.010 * scale, 0.085 * scale, dir * 0.045 * scale, Vector3(0, 0, angle - PI * 0.5), 6, 0.001)
-	cyl(parts, MATTE, col, 0.012 * scale, 0.07 * scale, Vector3(0, 0, -0.04 * scale), Vector3(PI * 0.5, 0, 0), 6, 0.002)
-	var instance := merge(parts, materials)
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * (0.215 * scale)
+	var instance := MeshInstance3D.new()
+	instance.mesh = quad
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	instance.material_override = materials["flash"]
 	instance.name = "Flash"
 	instance.position = pos

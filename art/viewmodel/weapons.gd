@@ -8,9 +8,9 @@ extends RefCounted
 ## Roots carry meta "muzzle"; hands are children named HandFire / HandSupport
 ## with meta "home" holding their rest transform.
 
-const WOOD := Color("#513d2a")
-const WOOD_LIGHT := Color("#654c37")
-const BAKELITE := Color("#473b35")
+const WOOD := Color("#8e4d2f")
+const WOOD_LIGHT := Color("#b36b3a")
+const BAKELITE := Color("#643d30")
 const STEEL := Color("#4a555e")
 const STEEL_DARK := Color("#333c44")
 const PARKER := Color("#363e45")
@@ -23,18 +23,35 @@ const BLADE_SWEDGE := Color("#7d939e")
 const HANDLE_G10 := Color("#1e2327")
 const HANDLE_LINER := Color("#748690")
 const SUPPORT_JOINTS := {"index": 2, "middle": 2, "ring": 2, "pinky": 2, "thumb": 2}
+const CRADLE_BEND := Vector2(0.005, 0.031)
+const FINISH := preload("res://art/viewmodel/finish.gdshader")
+const DETAIL := preload("res://art/viewmodel/surface_detail.png")
 
 
 static func materials() -> Dictionary:
-	return VmGeo.mats()
+	# Only the perspective rig uses the fine detail map. Avatars and the
+	# world keep their existing material library and illumination.
+	var mats := VmGeo.mats()
+	var flare := ShaderMaterial.new()
+	flare.shader = preload("res://art/viewmodel/flash.gdshader")
+	mats["flash"] = flare
+	var finishes := [VmGeo.MATTE, VmGeo.METAL, VmGeo.BLADE_METAL, VmGeo.CLOTH, "glove", "walnut", "glass"]
+	for i in finishes.size():
+		var surface := ShaderMaterial.new()
+		surface.shader = FINISH
+		surface.set_shader_parameter("finish", i)
+		surface.set_shader_parameter("detail_map", DETAIL)
+		mats[finishes[i]] = surface
+	return mats
 
 
 static func _hand(materials: Dictionary, parent: Node3D, node_name: String, side: int, live: Dictionary, solved: Dictionary, dual := false, override := {}, moving_sleeve := false, sleeve_bend := Vector2.ZERO) -> Dictionary:
 	var pose: Dictionary = solved["pose"].duplicate()
 	for key in override:
 		pose[key] = override[key]
-	var rig := VmHands.build(materials, side, pose, live, dual, solved["dip"], 1.0,
-		0.28 if moving_sleeve else 0.16, moving_sleeve, Transform3D.IDENTITY, sleeve_bend)
+	var rig := VmHands.build(materials, side, pose, live, dual, solved["dip"], 1.13,
+		0.28 if moving_sleeve else 0.16, moving_sleeve, solved.get("thumb_mount", Transform3D.IDENTITY),
+		sleeve_bend, solved.get("index_splay", 0.0))
 	VmHands.place(rig, solved)
 	for key in override:
 		VmHands.curl(rig, key, (override[key] as Vector2).x, (override[key] as Vector2).y)
@@ -45,13 +62,12 @@ static func _hand(materials: Dictionary, parent: Node3D, node_name: String, side
 	return rig
 
 
-## Bake broad, wavering grain into the stock and handguard vertex colours.
-## The wood stays on the matte weapon surface, with no extra texture or pass.
+## Broad lacquer variation under the higher frequency walnut grain.
 static func _wood_tint(point: Vector3) -> Color:
 	var fibre := point.y + point.x * 0.35 + 0.0035 * sin(point.z * 30.0 + point.x * 9.0)
 	var wave := sin(fibre * 660.0 + 1.2 * sin(point.z * 12.0))
 	var pore := smoothstep(0.38, 0.96, wave)
-	var light := 0.94 - 0.22 * pore + 0.055 * sin(fibre * 210.0 - point.z * 13.0)
+	var light := 0.98 - 0.10 * pore + 0.04 * sin(fibre * 210.0 - point.z * 13.0)
 	return Color(light, light * (1.0 - 0.06 * pore), light * (1.0 - 0.09 * pore))
 
 
@@ -62,7 +78,7 @@ static func _wood(parts: Dictionary, color: Color, outline: Array[Vector4], powe
 		for j in steps:
 			rings.append(outline[i].lerp(outline[i + 1], float(j) / steps))
 	rings.append(outline[-1])
-	VmGeo.loft(parts, VmGeo.MATTE, color, rings, Vector3.ZERO, Vector3.ZERO, 30, power, _wood_tint)
+	VmGeo.loft(parts, "walnut", color, rings, Vector3.ZERO, Vector3.ZERO, 30, power, _wood_tint)
 
 
 ## The index lies at the top of the grip. In cross-section the knuckles sit
@@ -70,10 +86,110 @@ static func _wood(parts: Dictionary, color: Color, outline: Array[Vector4], powe
 static func _right_grip(center: Vector3, tilt: float, radius: float) -> Dictionary:
 	var axis := Vector3(0, cos(tilt), sin(tilt))
 	var forward := Vector3(0, sin(tilt), -cos(tilt))
-	var angle := deg_to_rad(44.0)
+	var angle := deg_to_rad(19.0)
 	var radial := Vector3.RIGHT * cos(angle) + forward * sin(angle)
 	var tangent := -Vector3.RIGHT * sin(angle) + forward * cos(angle)
-	return VmHands.wrap_pose(center, axis, -radial, tangent, radius, 0.0)
+	var grasp := VmHands.wrap_pose(center, axis, -radial, tangent, radius, 0.13)
+	# Bring the thumb around the backstrap to meet the support palm.
+	grasp["thumb_mount"] = Transform3D(Basis(Vector3.BACK, 1.32) * Basis(Vector3.UP, 0.45),
+		Vector3(0.030, -0.004, -0.016))
+	grasp["pose"]["thumb"] = Vector2(0.32, 0.68)
+	return grasp
+
+
+static func _trigger_hand(mats: Dictionary, parent: Node3D, center: Vector3, tilt: float, radius: float, splay: float, sleeves: bool) -> void:
+	# The other fingers wrap around the handle. Aim the index separately
+	# through the guard, with its distal pad resting against the trigger.
+	var grasp := _right_grip(center, -tilt, radius)
+	grasp["index_splay"] = splay
+	grasp["pose"]["index"] = Vector2(-0.49, 0.785)
+	grasp["dip"]["index"] = 1.075
+	_hand(mats, parent, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, grasp, true, {}, sleeves)
+
+
+## Cup the lower half of the fore-end. The index lies forward, with the
+## thumb riding up the left side; the forearm then drops under the magazine.
+static func _cradle(center: Vector3, radius: float) -> Dictionary:
+	var grasp := VmHands.wrap_pose(center, Vector3(0.51, 0, 0.86), Vector3(0.33, 0.94, 0),
+		Vector3(0.94, -0.33, 0), radius, 0.14)
+	# The thumb runs along the handguard instead of pointing straight up.
+	# First lay the proximal phalanx on the left face, then extend the pad.
+	var anchor := Vector3(-0.019, -0.006, -0.021)
+	var wrist := Transform3D(grasp["basis"], grasp["origin"])
+	var pad := center + Vector3(-radius - 0.005, 0.012, -0.026)
+	var direction := (wrist.affine_inverse() * pad - anchor).normalized()
+	var bend := (wrist.basis.inverse() * Vector3.FORWARD).normalized()
+	var x := bend.cross(direction).normalized()
+	var mount := Basis(x, -direction.cross(x), -direction)
+	grasp["thumb_mount"] = Transform3D(mount, anchor)
+	grasp["pose"]["thumb"] = Vector2(0.0, direction.angle_to(bend) * 0.75)
+	grasp["dip"]["thumb"] = 0.11
+	return grasp
+
+
+## Short machined rings and socket heads are lofted into the parent surface.
+## The extra edge bevel catches light without a separate decal or material.
+static func _collar(parts: Dictionary, center: Vector3, radius: float, depth: float, color: Color,
+		axis := Vector3.ZERO, key := VmGeo.METAL, sides := 16) -> void:
+	var half := depth * 0.5
+	var b := minf(half * 0.47, radius * 0.12)
+	VmGeo.loft(parts, key, color, [
+		Vector4(-half, 0.0, radius - b, radius - b), Vector4(-half + b, 0.0, radius, radius),
+		Vector4(half - b, 0.0, radius, radius), Vector4(half, 0.0, radius - b, radius - b)],
+		center, axis, sides)
+
+
+static func _socket(parts: Dictionary, center: Vector3, radius := 0.004, key := VmGeo.METAL) -> void:
+	var axis := Vector3(0.0, -PI * 0.5, 0.0)
+	_collar(parts, center, radius, 0.0028, Color("#55616a"), axis, key, 10)
+	_collar(parts, center - Vector3(0.0014, 0, 0), radius * 0.56, 0.0008, Color("#171c21"), axis, key, 6)
+
+
+static func _stamp(parts: Dictionary, center: Vector3, color: Color, key := VmGeo.METAL) -> void:
+	# The same small double-stripe maker's mark as the glove closure.
+	for i in 2:
+		VmGeo.box(parts, key, color, Vector3(0.0008, 0.009, 0.0032),
+			center + Vector3(0, 0, i * 0.005), Vector3(-0.40, 0, 0))
+
+
+static func _rifle_fittings(parts: Dictionary) -> void:
+	# Retainer collars, gas tube and vents along the two-piece walnut fore-end.
+	for z: float in [-0.333, -0.182]:
+		_collar(parts, Vector3(0, 0.041, z), 0.015, 0.012, PARKER)
+		_collar(parts, Vector3(0, 0.041, z - 0.005), 0.0153, 0.0018, Color("#757b7a"))
+	VmGeo.bevel(parts, VmGeo.METAL, PARKER, Vector3(0.030, 0.042, 0.016),
+		Vector3(0, 0.030, -0.359), Vector3(-0.26, 0, 0), 0.004)
+	VmGeo.bevel(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.037, 0.021, 0.184), Vector3(0, 0.018, -0.260))
+	for j in 5:
+		VmGeo.bevel(parts, VmGeo.METAL, Color("#15191b"), Vector3(0.002, 0.0085, 0.023),
+			Vector3(-0.019, 0.021, -0.327 + 0.032 * j), Vector3.ZERO, 0.001)
+	# Notched rear sight, markings, hinge nut, two protective ears.
+	VmGeo.bevel(parts, VmGeo.METAL, Color("#303738"), Vector3(0.029, 0.005, 0.055),
+		Vector3(0, 0.068, -0.127), Vector3(-0.10, 0, 0), 0.001)
+	for sign_x: float in [-1.0, 1.0]:
+		VmGeo.bevel(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.0105, 0.009, 0.006),
+			Vector3(sign_x * 0.009, 0.075, -0.102), Vector3.ZERO, 0.001)
+	for j in 6:
+		VmGeo.box(parts, VmGeo.METAL, Color("#a9ada7"), Vector3(0.005 + 0.004 * (j % 2), 0.0008, 0.0016),
+			Vector3(-0.003, 0.0696 + j * 0.00064, -0.139 + j * 0.0064))
+	_socket(parts, Vector3(-0.015, 0.056, -0.15))
+	# Folded sheet-metal side rail, catch, proof marks and dust-cover release.
+	VmGeo.bevel(parts, VmGeo.METAL, Color("#21272b"), Vector3(0.004, 0.018, 0.132),
+		Vector3(-0.021, -0.004, 0.051), Vector3.ZERO, 0.0015)
+	VmGeo.bevel(parts, VmGeo.METAL, Color("#5b6263"), Vector3(0.004, 0.010, 0.112),
+		Vector3(-0.023, -0.002, 0.052), Vector3.ZERO, 0.0014)
+	VmGeo.bevel(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.004, 0.007, 0.084),
+		Vector3(-0.024, -0.005, 0.054), Vector3.ZERO, 0.001)
+	for z: float in [-0.004, 0.106]:
+		_socket(parts, Vector3(-0.025, -0.004, z), 0.0056)
+	_stamp(parts, Vector3(-0.0203, 0.005, -0.060), Color("#b8a580"))
+	for j in 6:
+		VmGeo.box(parts, VmGeo.METAL, Color("#959c99"), Vector3(0.0006, 0.0037, 0.0015 + (j % 3) * 0.00045),
+			Vector3(-0.0203, 0.005, -0.042 + j * 0.0042))
+	VmGeo.bevel(parts, VmGeo.METAL, Color("#202428"), Vector3(0.024, 0.016, 0.013), Vector3(0, 0.033, 0.151))
+	VmGeo.bevel(parts, VmGeo.METAL, STEEL, Vector3(0.015, 0.010, 0.010), Vector3(0, 0.033, 0.157))
+	VmGeo.bevel(parts, VmGeo.METAL, PARKER, Vector3(0.014, 0.014, 0.052), Vector3(0, 0.019, 0.175))
+	_collar(parts, Vector3(0, 0.026, 0.184), 0.004, 0.0015, STEEL, Vector3(PI * 0.5, 0, 0), VmGeo.METAL, 10)
 
 
 static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false) -> Node3D:
@@ -115,7 +231,9 @@ static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false
 	VmGeo.bevel(parts, VmGeo.METAL, STEEL, Vector3(0.020, 0.030, 0.022), Vector3(0, 0.028, -0.455), Vector3.ZERO, 0.003)
 	VmGeo.torus(parts, VmGeo.METAL, STEEL, 0.011, 0.0025, Vector3(0, 0.048, -0.455), Vector3(PI * 0.5, 0, 0))
 	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.002, 0.020, Vector3(0, 0.046, -0.455), Vector3.ZERO, 6)
-	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.010, 0.045, Vector3(0, 0.012, -0.520), Vector3(PI * 0.5 + 0.35, 0, 0), 10)
+	_collar(parts, Vector3(0, 0.012, -0.519), 0.0105, 0.046, STEEL_DARK)
+	_collar(parts, Vector3(0, 0.012, -0.496), 0.0125, 0.009, PARKER)
+	_rifle_fittings(parts)
 	# Wood handguards with palm swell and groove ribs, gas block cap.
 	_wood(parts, WOOD, [
 		Vector4(-0.355, -0.004, 0.020, 0.020), Vector4(-0.321, -0.005, 0.024, 0.021),
@@ -134,7 +252,7 @@ static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false
 	VmGeo.loft(parts, VmGeo.MATTE, BAKELITE, [
 		Vector4(-0.047, 0.002, 0.0165, 0.018), Vector4(-0.032, 0.000, 0.018, 0.019),
 		Vector4(0.003, 0.000, 0.019, 0.019), Vector4(0.032, 0.001, 0.018, 0.018),
-		Vector4(0.048, 0.003, 0.0195, 0.020)], grip_center, Vector3(PI * 0.5 + 0.30, 0, 0), 12, 0.76)
+		Vector4(0.048, 0.003, 0.0195, 0.020)], grip_center, Vector3(PI * 0.5 - 0.30, 0, 0), 12, 0.76)
 	_wood(parts, WOOD, [
 		Vector4(0.147, -0.004, 0.018, 0.026), Vector4(0.174, 0.000, 0.019, 0.022),
 		Vector4(0.205, -0.006, 0.018, 0.022), Vector4(0.238, -0.009, 0.019, 0.030),
@@ -172,12 +290,11 @@ static func build_rifle(mats: Dictionary, hands := true, moving_sleeves := false
 	handle_node.set_meta("home", handle_node.position)
 	root.add_child(handle_node)
 	if hands:
-		var fire_solve := _right_grip(grip_center, 0.30, 0.019)
-		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
-		var sup_solve := VmHands.wrap_pose(Vector3(0, -0.006, -0.260), Vector3(0, 0, 1), Vector3(0.85, -0.5, 0), Vector3(0.5, 0.85, 0), 0.025)
+		_trigger_hand(mats, root, grip_center, 0.30, 0.019, 0.395, moving_sleeves)
+		var sup_solve := _cradle(Vector3(0, -0.006, -0.231), 0.025)
 		# The support forearm settles below the wrist that cups the handguard.
 		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS,
-			sup_solve, true, {}, moving_sleeves, Vector2(-0.034, -0.042))
+			sup_solve, true, {}, moving_sleeves, CRADLE_BEND)
 		_attach_spare(support, mag_node)
 	var muzzle := Vector3(0, 0.012, -0.545)
 	root.add_child(VmGeo.flash(mats, muzzle, 1.0))
@@ -191,11 +308,11 @@ static func build_pistol(mats: Dictionary, hands := true, moving_sleeves := fals
 	var parts := {}
 	# Frame, dust cover, grip with panels, trigger group, controls.
 	VmGeo.bevel(parts, VmGeo.MATTE, POLYMER, Vector3(0.028, 0.030, 0.150), Vector3(0, -0.008, 0.010), Vector3.ZERO, 0.005)
-	VmGeo.bevel(parts, VmGeo.MATTE, POLYMER, Vector3(0.036, 0.095, 0.036), Vector3(0, -0.062, 0.062), Vector3(0.26, 0, 0), 0.010)
+	VmGeo.bevel(parts, VmGeo.MATTE, POLYMER, Vector3(0.036, 0.095, 0.036), Vector3(0, -0.062, 0.062), Vector3(-0.26, 0, 0), 0.010)
 	for side in [-1.0, 1.0]:
-		VmGeo.box(parts, VmGeo.MATTE, Color("#2b3236"), Vector3(0.002, 0.070, 0.030), Vector3(side * 0.0155, -0.062, 0.062), Vector3(0.26, 0, 0))
+		VmGeo.box(parts, VmGeo.MATTE, Color("#2b3236"), Vector3(0.002, 0.070, 0.030), Vector3(side * 0.0155, -0.062, 0.062), Vector3(-0.26, 0, 0))
 		for i in 4:
-			VmGeo.box(parts, VmGeo.MATTE, STEEL_DARK, Vector3(0.0025, 0.003, 0.032), Vector3(side * 0.016, -0.038 - i * 0.016, 0.056 + i * 0.004), Vector3(0.26, 0, 0))
+			VmGeo.box(parts, VmGeo.MATTE, STEEL_DARK, Vector3(0.0025, 0.003, 0.032), Vector3(side * 0.016, -0.038 - i * 0.016, 0.056 + i * 0.004), Vector3(-0.26, 0, 0))
 	VmGeo.box(parts, VmGeo.MATTE, STEEL_DARK, Vector3(0.008, 0.006, 0.055), Vector3(0, -0.038, 0.005))
 	VmGeo.box(parts, VmGeo.MATTE, STEEL_DARK, Vector3(0.008, 0.028, 0.006), Vector3(0, -0.026, -0.020))
 	VmGeo.box(parts, VmGeo.MATTE, STEEL_DARK, Vector3(0.008, 0.028, 0.006), Vector3(0, -0.026, 0.032))
@@ -214,6 +331,19 @@ static func build_pistol(mats: Dictionary, hands := true, moving_sleeves := fals
 		var angle := TAU * i / 8.0
 		VmGeo.cyl(parts, VmGeo.MATTE, Color("#15191c"), 0.0022, 0.004, Vector3(cos(angle) * 0.0125, 0.020 + sin(angle) * 0.0125, -0.252), Vector3(PI * 0.5, 0, 0), 6)
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.004, 0.014, 0.006), Vector3(0, 0.042, -0.095))
+	# Sight paint, stepped suppressor and the recessed takedown lever.
+	for z: float in [-0.254, -0.223, -0.149, -0.123]:
+		_collar(parts, Vector3(0, 0.020, z), 0.0165, 0.0055, Color("#232a2e"))
+	_collar(parts, Vector3(0, 0.020, -0.265), 0.0073, 0.002, Color("#121619"))
+	_collar(parts, Vector3(0, 0.045, -0.0917), 0.0015, 0.001, Color("#f6c06c"), Vector3.ZERO, VmGeo.METAL, 8)
+	_socket(parts, Vector3(-0.0175, -0.003, 0.008), 0.004)
+	for j in 4:
+		VmGeo.box(parts, VmGeo.METAL, Color("#737a7e"), Vector3(0.0014, 0.004, 0.001),
+			Vector3(-0.0172, -0.002, 0.019 + j * 0.004))
+	VmGeo.bevel(parts, VmGeo.MATTE, Color("#303439"), Vector3(0.030, 0.018, 0.032),
+		Vector3(0, -0.008, 0.073), Vector3(-0.12, 0, 0), 0.003)
+	VmGeo.bevel(parts, VmGeo.MATTE, Color("#282d30"), Vector3(0.015, 0.022, 0.016),
+		Vector3(0, 0.006, 0.077), Vector3(-0.22, 0, 0), 0.002)
 	root.add_child(VmGeo.merge(parts, mats))
 	# Slide with rear serrations and ejection port; cycles on fire / reload.
 	var slide := {}
@@ -229,12 +359,26 @@ static func build_pistol(mats: Dictionary, hands := true, moving_sleeves := fals
 	VmGeo.bevel(slide, VmGeo.METAL, PARKER, Vector3(0.021, 0.004, 0.010), Vector3(0, 0.036, 0.064), Vector3.ZERO, 0.001)
 	for side: float in [-1.0, 1.0]:
 		VmGeo.bevel(slide, VmGeo.METAL, STEEL_DARK, Vector3(0.006, 0.006, 0.008), Vector3(side * 0.007, 0.040, 0.064), Vector3.ZERO, 0.001)
+		_collar(slide, Vector3(side * 0.007, 0.040, 0.0681), 0.0015, 0.0008, Color("#c5e7d1"), Vector3.ZERO, VmGeo.METAL, 8)
+	VmGeo.bevel(slide, VmGeo.METAL, Color("#22282c"), Vector3(0.014, 0.016, 0.002),
+		Vector3(0.0, 0.0205, 0.079), Vector3.ZERO, 0.001)
+	_collar(slide, Vector3(0, 0.020, 0.08), 0.0031, 0.0018, Color("#555c61"), Vector3.ZERO, VmGeo.METAL, 10)
+	VmGeo.bevel(slide, VmGeo.METAL, Color("#22292d"), Vector3(0.021, 0.005, 0.043),
+		Vector3(0.003, 0.0337, -0.017), Vector3.ZERO, 0.001)
+	VmGeo.bevel(slide, VmGeo.METAL, Color("#6b716f"), Vector3(0.018, 0.003, 0.037),
+		Vector3(0.003, 0.0352, -0.017), Vector3.ZERO, 0.001)
+	_stamp(slide, Vector3(-0.0142, 0.019, -0.082), Color("#bea371"))
+	for j in 5:
+		VmGeo.box(slide, VmGeo.METAL, Color("#899498"), Vector3(0.0008, 0.0032, 0.001 + (j % 2) * 0.0008),
+			Vector3(-0.0142, 0.018, -0.067 + j * 0.0036))
+	VmGeo.bevel(slide, VmGeo.METAL, Color("#2e363b"), Vector3(0.0008, 0.0012, 0.123),
+		Vector3(-0.0141, 0.013, -0.027), Vector3.ZERO, 0.0003)
 	var slide_node := VmGeo.pivot_node(slide, mats, Vector3(0, 0.020, 0.020), "Slide")
 	slide_node.set_meta("home", slide_node.position)
 	root.add_child(slide_node)
 	var mag := {}
 	var grip_center := Vector3(0, -0.062, 0.062)
-	var grip_rot := Vector3(0.26, 0, 0)
+	var grip_rot := Vector3(-0.26, 0, 0)
 	var grip_basis := Basis.from_euler(grip_rot)
 	VmGeo.bevel(mag, VmGeo.METAL, STEEL, Vector3(0.024, 0.091, 0.030), grip_center, grip_rot, 0.004)
 	VmGeo.bevel(mag, VmGeo.MATTE, PARKER, Vector3(0.038, 0.008, 0.039),
@@ -243,9 +387,10 @@ static func build_pistol(mats: Dictionary, hands := true, moving_sleeves := fals
 	mag_node.set_meta("home", mag_node.position)
 	root.add_child(mag_node)
 	if hands:
-		var fire_solve := _right_grip(grip_center, 0.26, 0.018)
-		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
-		var sup_solve := VmHands.wrap_pose(Vector3(0.004, -0.062, 0.052), Vector3(0, -0.966, -0.259), Vector3(1, 0, 0), Vector3(0, 0.259, -0.966), 0.044)
+		_trigger_hand(mats, root, grip_center, 0.26, 0.018, 0.47, moving_sleeves)
+		var sup_solve := VmHands.wrap_pose(Vector3(0.003, -0.067, 0.059), Vector3(0, -0.966, 0.259), Vector3(1, 0, 0), Vector3(0, -0.259, -0.966), 0.031, 0.29)
+		sup_solve["thumb_mount"] = Transform3D(Basis(Vector3.UP, 0.46), Vector3(-0.033, -0.002, -0.024))
+		sup_solve["pose"]["thumb"] = Vector2(0.26, -0.54)
 		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS, sup_solve, true, {}, moving_sleeves)
 		_attach_spare(support, mag_node)
 	var muzzle := Vector3(0, 0.020, -0.268)
@@ -565,16 +710,43 @@ static func build_grenade(mats: Dictionary, is_smoke: bool) -> Node3D:
 		Vector4(0.018, 0.0, r + 0.0014, r + 0.0014),
 		Vector4(0.044, 0.0, r + 0.0014, r + 0.0014)],
 		Vector3.ZERO, Vector3(-PI * 0.5, 0.0, 0.0), 16)
+	var axis := Vector3(PI * 0.5, 0.0, 0.0)
+	# Label borders and broad tactile silhouettes distinguish the two slots
+	# in peripheral vision, even if the player cannot tell the colours apart.
+	for y: float in [0.017, 0.045]:
+		_collar(body, Vector3(0, y, 0), r + 0.0018, 0.0028, Color("#20282d"), axis, VmGeo.MATTE)
+	for y: float in [h - 0.008, -h + 0.008]:
+		_collar(body, Vector3(0, y, 0), r + 0.0021, 0.0058, PARKER, axis)
+	for j in 12:
+		var a := j * TAU / 12.0
+		if is_smoke:
+			VmGeo.box(body, VmGeo.MATTE, Color("#405044"), Vector3(0.0028, 0.010, 0.0017),
+				Vector3(cos(a) * (r + 0.001), 0.031, sin(a) * (r + 0.001)), Vector3(0, -a, 0))
+		else:
+			VmGeo.bevel(body, VmGeo.MATTE, Color("#222a2e"), Vector3(0.002, 0.034, 0.0062),
+				Vector3(cos(a) * r, -0.010, sin(a) * r), Vector3(0, -a, 0), 0.0008)
+			VmGeo.box(body, VmGeo.MATTE, Color("#1f3541"), Vector3(0.0018, 0.011, 0.005),
+				Vector3(cos(a) * (r + 0.0016), 0.031, sin(a) * (r + 0.0016)), Vector3(0, -a, 0))
+	if is_smoke:
+		_collar(body, Vector3(0, -0.043, 0), r + 0.0007, 0.004, band_col, axis, VmGeo.MATTE)
+	else:
+		_collar(body, Vector3(0, -0.039, 0), r + 0.0013, 0.008, PARKER, axis)
+	_collar(body, Vector3(0, h - 0.001, 0), r * 0.84, 0.007, STEEL, axis)
 	# Top fuse collar, safety spoon lever, and gold pull-pin ring.
 	VmGeo.bevel(body, VmGeo.METAL, cap_col, Vector3(0.022, 0.024, 0.022), Vector3(0.0, h + 0.012, 0.0), Vector3.ZERO, 0.003)
 	VmGeo.bevel(body, VmGeo.METAL, Color("#889296"), Vector3(0.010, 0.066, 0.005), Vector3(0.0, h - 0.014, r + 0.005), Vector3(0.08, 0.0, 0.0), 0.0015)
-	VmGeo.torus(body, VmGeo.METAL, Color("#d4b464"), 0.013, 0.0024, Vector3(-0.020, h + 0.014, -0.002), Vector3(0.0, 0.25, 0.0))
+	VmGeo.bevel(body, VmGeo.METAL, Color("#9ba4a1"), Vector3(0.011, 0.005, r + 0.008),
+		Vector3(0.0, h + 0.020, r * 0.51), Vector3(0.17, 0.0, 0.0), 0.0015)
+	_socket(body, Vector3(-0.0114, h + 0.010, 0.004), 0.0042)
+	VmGeo.torus(body, VmGeo.METAL, Color("#d4b464"), 0.013, 0.0024, Vector3(-0.021, h + 0.014, -0.002), Vector3(0.99, 0.25, -0.32))
 	var mesh := VmGeo.merge(body, mats)
 	mesh.name = "Canister"
 	root.add_child(mesh)
 	# Upright right-hand canister grip (reuses _right_grip convention so forearm exits bottom-right cleanly).
-	var solve := _right_grip(Vector3(0.0, -0.018, 0.0), 0.14, r * 0.96)
-	_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, solve, true, {"thumb": Vector2(0.18, 0.42)}, true)
+	var solve := _right_grip(Vector3(0.0, -0.018, 0.0), 0.0, r)
+	solve["thumb_mount"] = Transform3D(Basis(Vector3.BACK, 1.42) * Basis(Vector3.UP, 1.20),
+		Vector3(0.027, -0.005, -0.017))
+	_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, solve, true, {"thumb": Vector2(-0.03, 0.43)}, true)
 	# Left support hand poised cleanly on the lower-left ready to pull the safety ring (never crosses right forearm).
 	var lfinger := Vector3(0.76, 0.34, -0.55).normalized()
 	var lz := -lfinger
@@ -602,19 +774,33 @@ static func build_c4(mats: Dictionary) -> Node3D:
 	var root := Node3D.new()
 	root.name = "C4Pack"
 	var body := {}
-	# Olive-tan demolition charge block + tape bands + keypad screen + blinking red LED.
+	# Sand-coloured pack with textile edge binding, keypad and status display.
 	VmGeo.bevel(body, VmGeo.MATTE, Color("#7d745a"), Vector3(0.165, 0.056, 0.108), Vector3.ZERO, Vector3.ZERO, 0.006)
 	for sx: float in [-0.048, 0.048]:
 		VmGeo.bevel(body, VmGeo.MATTE, Color("#303638"), Vector3(0.022, 0.060, 0.112), Vector3(sx, 0.0, 0.0), Vector3.ZERO, 0.002)
 	# Digital keypad housing on top face.
 	VmGeo.bevel(body, VmGeo.MATTE, PARKER, Vector3(0.088, 0.014, 0.074), Vector3(0.0, 0.032, 0.004), Vector3.ZERO, 0.002)
-	VmGeo.bevel(body, VmGeo.MATTE, Color("#9ec493"), Vector3(0.068, 0.004, 0.022), Vector3(0.0, 0.039, -0.016), Vector3.ZERO, 0.001)
+	VmGeo.bevel(body, VmGeo.MATTE, Color("#1d3739"), Vector3(0.068, 0.004, 0.022), Vector3(0.0, 0.039, -0.016), Vector3.ZERO, 0.001)
+	for n in 7:
+		var x := -0.026 + n * 0.0075
+		VmGeo.box(body, VmGeo.MATTE, Color("#99daa7"), Vector3(0.004, 0.001, 0.0018), Vector3(x, 0.0414, -0.016))
+	# Folded webbing on the corners and a stitched border along the straps.
+	for side: float in [-1.0, 1.0]:
+		VmGeo.bevel(body, VmGeo.MATTE, Color("#524a3c"), Vector3(0.014, 0.052, 0.110),
+			Vector3(0.076 * side, 0, 0), Vector3.ZERO, 0.003)
+		for j in 10:
+			VmGeo.box(body, VmGeo.MATTE, Color("#968369"), Vector3(0.0012, 0.0008, 0.005),
+				Vector3(0.056 * side, 0.0302, -0.048 + j * 0.0105))
+		for z: float in [-0.026, 0.034]:
+			_collar(body, Vector3(0.038 * side, 0.0391, z), 0.0024, 0.0014, STEEL, Vector3(PI * 0.5, 0, 0), VmGeo.MATTE, 8)
 	# Red status LED + keypad grid buttons + booster wire.
 	VmGeo.bevel(body, VmGeo.MATTE, Color("#e83832"), Vector3(0.012, 0.008, 0.012), Vector3(0.032, 0.041, -0.028), Vector3.ZERO, 0.002)
 	for row in 3:
 		for col in 3:
 			VmGeo.bevel(body, VmGeo.MATTE, Color("#566064"), Vector3(0.013, 0.005, 0.010),
 				Vector3(-0.022 + col * 0.022, 0.040, 0.006 + row * 0.014), Vector3.ZERO, 0.001)
+			VmGeo.box(body, VmGeo.MATTE, Color("#cecdbf"), Vector3(0.0026 + 0.0012 * col, 0.0008, 0.0016),
+				Vector3(-0.022 + col * 0.022, 0.0427, 0.006 + row * 0.014))
 	VmGeo.bevel(body, VmGeo.METAL, Color("#c44634"), Vector3(0.006, 0.006, 0.058), Vector3(-0.060, 0.030, -0.010), Vector3(0.0, 0.25, 0.0), 0.001)
 	var mesh := VmGeo.merge(body, mats)
 	mesh.name = "Pack"
@@ -629,15 +815,61 @@ static func build_c4(mats: Dictionary) -> Node3D:
 	return root
 
 
+static func _scope_fittings(parts: Dictionary) -> void:
+	var scope_z := 0.098
+	# Rubber eyecup with an inset, anti-reflective ocular behind the lip.
+	_collar(parts, Vector3(0, scope_z, 0.155), 0.019, 0.001, Color("#193951"), Vector3.ZERO, "glass", 32)
+	VmGeo.torus(parts, VmGeo.MATTE, Color("#1b2022"), 0.0216, 0.0034,
+		Vector3(0, scope_z, 0.1555), Vector3(PI * 0.5, 0, 0), 32, 8)
+	VmGeo.torus(parts, VmGeo.METAL, Color("#445158"), 0.0185, 0.00062,
+		Vector3(0, scope_z, 0.156), Vector3(PI * 0.5, 0, 0), 32, 6)
+	_collar(parts, Vector3(0, scope_z, 0.127), 0.0250, 0.024, Color("#24292e"), Vector3.ZERO, VmGeo.MATTE, 24)
+	for j in 24:
+		var a := TAU * j / 24.0
+		VmGeo.bevel(parts, VmGeo.MATTE, Color("#374047"), Vector3(0.0027, 0.0034, 0.020),
+			Vector3(cos(a) * 0.0249, scope_z + sin(a) * 0.0249, 0.127), Vector3(0, 0, a), 0.0007)
+	for z: float in [0.095, 0.101, 0.143]:
+		_collar(parts, Vector3(0, scope_z, z), 0.0247, 0.0035, PARKER)
+	_collar(parts, Vector3(0, scope_z, 0.103), 0.0242, 0.0012, Color("#ad824d"), Vector3.ZERO, VmGeo.MATTE, 24)
+	for z: float in [-0.258, -0.223]:
+		_collar(parts, Vector3(0, scope_z, z), 0.0287, 0.005, PARKER, Vector3.ZERO, VmGeo.MATTE, 24)
+
+	# Split mount rings, cross bolts, engraved turret indexing and thumb dial.
+	for z: float in [-0.115, 0.045]:
+		_collar(parts, Vector3(0, scope_z, z), 0.0213, 0.024, Color("#353f46"), Vector3.ZERO, VmGeo.MATTE, 20)
+		VmGeo.bevel(parts, VmGeo.MATTE, Color("#41474d"), Vector3(0.052, 0.008, 0.023), Vector3(0, scope_z, z))
+		_socket(parts, Vector3(-0.017, 0.075, z), 0.0051)
+		for i: float in [-1.0, 1.0]:
+			_collar(parts, Vector3(-0.022, 0.102, z + i * 0.006), 0.003, 0.0028, STEEL,
+				Vector3(PI * 0.5, 0, 0), VmGeo.METAL, 8)
+	_collar(parts, Vector3(0, 0.121, -0.035), 0.0145, 0.024, PARKER, Vector3(PI * 0.5, 0, 0))
+	_collar(parts, Vector3(0, 0.133, -0.035), 0.0157, 0.007, Color("#292f33"), Vector3(PI * 0.5, 0, 0))
+	_collar(parts, Vector3(-0.018, 0.098, -0.035), 0.0138, 0.021, PARKER, Vector3(0, PI * 0.5, 0))
+	_socket(parts, Vector3(-0.029, 0.098, -0.035), 0.0074)
+	for j in 16:
+		var a := TAU * j / 16.0
+		VmGeo.box(parts, VmGeo.MATTE, Color("#a6a393"), Vector3(0.0011, 0.003 + (j % 2) * 0.003, 0.0011),
+			Vector3(cos(a) * 0.0146, 0.125, -0.035 + sin(a) * 0.0146))
+	for z: float in [-0.183, -0.136, -0.073, -0.007, 0.087, 0.129]:
+		_socket(parts, Vector3(-0.023, -0.007, z), 0.0056)
+	for i in 6:
+		VmGeo.bevel(parts, VmGeo.MATTE, Color("#1b2022"), Vector3(0.0016, 0.008, 0.012),
+			Vector3(-0.021, -0.011, -0.397 + 0.024 * i), Vector3(-0.19, 0, 0), 0.0007)
+	_stamp(parts, Vector3(-0.0234, -0.010, 0.039), Color("#e1c483"))
+	VmGeo.bevel(parts, VmGeo.MATTE, Color("#344132"), Vector3(0.0019, 0.0067, 0.286),
+		Vector3(-0.0234, -0.028, -0.037), Vector3.ZERO, 0.0009)
+	for j in 12:
+		VmGeo.box(parts, VmGeo.METAL, STEEL, Vector3(0.034, 0.005, 0.010), Vector3(0, 0.059, -0.131 + j * 0.019))
+
+
 static func build_awp(mats: Dictionary, hands := true, moving_sleeves := false) -> Node3D:
 	var root := Node3D.new()
 	root.name = "SniperAWP"
 	var parts := {}
-	var awp_green := Color("#465a3c")
-	var awp_green_dark := Color("#33422c")
-	var scope_body := Color("#1c2125")
+	var awp_green := Color("#596641")
+	var awp_green_dark := Color("#3b4932")
+	var scope_body := Color("#31383e")
 	var scope_lens := Color("#0d2538")
-	var scope_glint := Color("#2c688a")
 	# Iconic Arctic Warfare Police olive-drab chassis, forend & thumbhole sniper stock.
 	VmGeo.bevel(parts, VmGeo.MATTE, awp_green, Vector3(0.046, 0.068, 0.360), Vector3(0.0, -0.012, -0.025), Vector3.ZERO, 0.006)
 	VmGeo.bevel(parts, VmGeo.MATTE, awp_green, Vector3(0.042, 0.044, 0.250), Vector3(0.0, -0.014, -0.310), Vector3.ZERO, 0.005)
@@ -657,7 +889,7 @@ static func build_awp(mats: Dictionary, hands := true, moving_sleeves := false) 
 	VmGeo.loft(parts, VmGeo.MATTE, awp_green_dark, [
 		Vector4(-0.046, 0.002, 0.017, 0.019), Vector4(-0.024, 0.0, 0.019, 0.020),
 		Vector4(0.024, 0.0, 0.019, 0.020), Vector4(0.048, 0.003, 0.020, 0.021)],
-		grip_center, Vector3(PI * 0.5 + 0.28, 0.0, 0.0), 12, 0.76)
+		grip_center, Vector3(PI * 0.5 - 0.28, 0.0, 0.0), 12, 0.76)
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.010, 0.006, 0.072), Vector3(0.0, -0.074, 0.046))
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.010, 0.028, 0.006), Vector3(0.0, -0.060, 0.012))
 	VmGeo.box(parts, VmGeo.METAL, STEEL_DARK, Vector3(0.006, 0.022, 0.008), Vector3(0.0, -0.056, 0.036), Vector3(0.24, 0.0, 0.0))
@@ -673,15 +905,12 @@ static func build_awp(mats: Dictionary, hands := true, moving_sleeves := false) 
 		VmGeo.bevel(parts, VmGeo.MATTE, POLYMER, Vector3(0.032, 0.040, 0.024), Vector3(0.0, 0.082, rz), Vector3.ZERO, 0.003)
 	VmGeo.cyl(parts, VmGeo.MATTE, scope_body, 0.017, 0.300, Vector3(0.0, 0.098, -0.045), Vector3(PI * 0.5, 0.0, 0.0), 14)
 	VmGeo.cyl(parts, VmGeo.MATTE, scope_body, 0.0235, 0.072, Vector3(0.0, 0.098, 0.116), Vector3(PI * 0.5, 0.0, 0.0), 14)
-	VmGeo.torus(parts, VmGeo.MATTE, POLYMER, 0.0215, 0.0032, Vector3(0.0, 0.098, 0.151), Vector3(PI * 0.5, 0.0, 0.0))
-	VmGeo.cyl(parts, VmGeo.METAL, scope_lens, 0.0185, 0.004, Vector3(0.0, 0.098, 0.1545), Vector3(PI * 0.5, 0.0, 0.0), 14)
-	VmGeo.torus(parts, VmGeo.METAL, scope_glint, 0.0145, 0.0014, Vector3(0.0, 0.098, 0.1568), Vector3(PI * 0.5, 0.0, 0.0))
+	_scope_fittings(parts)
 	VmGeo.loft(parts, VmGeo.MATTE, scope_body, [
 		Vector4(-0.270, 0.098, 0.028, 0.028), Vector4(-0.210, 0.098, 0.028, 0.028),
 		Vector4(-0.175, 0.098, 0.018, 0.018)], Vector3.ZERO, Vector3.ZERO, 14)
 	VmGeo.cyl(parts, VmGeo.METAL, scope_lens, 0.024, 0.004, Vector3(0.0, 0.098, -0.272), Vector3(PI * 0.5, 0.0, 0.0), 14)
 	# Scope elevation & windage turrets.
-	VmGeo.cyl(parts, VmGeo.METAL, PARKER, 0.011, 0.022, Vector3(0.0, 0.120, -0.035), Vector3.ZERO, 10)
 	VmGeo.cyl(parts, VmGeo.METAL, PARKER, 0.010, 0.020, Vector3(0.022, 0.098, -0.035), Vector3(0.0, 0.0, PI * 0.5), 10)
 	root.add_child(VmGeo.merge(parts, mats))
 
@@ -696,18 +925,18 @@ static func build_awp(mats: Dictionary, hands := true, moving_sleeves := false) 
 
 	# Bolt handle on the right side (lifts & pulls back during the 1.455s bolt cycle and reload rack!).
 	var handle := {}
-	VmGeo.cyl(handle, VmGeo.METAL, STEEL, 0.0045, 0.042, Vector3(0.020, 0.0, 0.0), Vector3(0.0, 0.0, PI * 0.5), 8)
-	VmGeo.sph(handle, VmGeo.METAL, STEEL_DARK, 0.0105, Vector3(0.044, -0.006, 0.0), 10, 6)
-	var handle_node := VmGeo.pivot_node(handle, mats, Vector3(0.022, 0.034, 0.095), "Handle")
+	var bolt := Vector3(0.022, 0.034, 0.095)
+	VmGeo.cyl(handle, VmGeo.METAL, STEEL, 0.0045, 0.042, bolt + Vector3(0.020, 0, 0), Vector3(0, 0, PI * 0.5), 8)
+	VmGeo.sph(handle, VmGeo.METAL, STEEL_DARK, 0.0105, bolt + Vector3(0.044, -0.006, 0), 10, 6)
+	var handle_node := VmGeo.pivot_node(handle, mats, bolt, "Handle")
 	handle_node.set_meta("home", handle_node.position)
 	root.add_child(handle_node)
 
 	if hands:
-		var fire_solve := _right_grip(grip_center, 0.28, 0.020)
-		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
-		var sup_solve := VmHands.wrap_pose(Vector3(0.0, -0.022, -0.235), Vector3(0, 0, 1), Vector3(0.85, -0.5, 0), Vector3(0.5, 0.85, 0), 0.026)
+		_trigger_hand(mats, root, grip_center, 0.28, 0.020, 0.34, moving_sleeves)
+		var sup_solve := _cradle(Vector3(0.0, -0.021, -0.235), 0.029)
 		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS,
-			sup_solve, true, {}, moving_sleeves, Vector2(-0.034, -0.042))
+			sup_solve, true, {}, moving_sleeves, CRADLE_BEND)
 		_attach_spare(support, mag_node)
 
 	var muzzle := Vector3(0.0, 0.026, -0.755)
@@ -716,16 +945,53 @@ static func build_awp(mats: Dictionary, hands := true, moving_sleeves := false) 
 	return root
 
 
+static func _carbine_fittings(parts: Dictionary) -> void:
+	# Machined channel in the carrying handle and the knurled windage dial.
+	var dark := Color("#1d2328")
+	for sx: float in [-0.0095, 0.0095]:
+		VmGeo.bevel(parts, VmGeo.MATTE, Color("#4f595e"), Vector3(0.003, 0.003, 0.194),
+			Vector3(sx, 0.087, -0.015), Vector3.ZERO, 0.0006)
+	VmGeo.box(parts, VmGeo.MATTE, dark, Vector3(0.011, 0.0015, 0.182), Vector3(0, 0.0867, -0.012))
+	_collar(parts, Vector3(-0.014, 0.079, 0.101), 0.0085, 0.0062, STEEL_DARK, Vector3(0, PI * 0.5, 0))
+	_socket(parts, Vector3(-0.017, 0.079, 0.101), 0.0049)
+	_collar(parts, Vector3(0, 0.067, 0.107), 0.0156, 0.007, PARKER, Vector3(PI * 0.5, 0, 0))
+	for j in 16:
+		var a := j * TAU / 16.0
+		VmGeo.box(parts, VmGeo.METAL, Color("#5b666b"), Vector3(0.0015, 0.0058, 0.0017),
+			Vector3(0.0155 * cos(a), 0.067, 0.107 + 0.0155 * sin(a)), Vector3(0, -a, 0))
+	# Upper / lower seam, pivot heads, safety markings and a stamped side panel.
+	VmGeo.bevel(parts, VmGeo.MATTE, dark, Vector3(0.0026, 0.002, 0.220),
+		Vector3(-0.0188, 0.011, -0.005), Vector3.ZERO, 0.0006)
+	VmGeo.bevel(parts, VmGeo.MATTE, Color("#444e53"), Vector3(0.001, 0.0016, 0.232),
+		Vector3(-0.0190, 0.015, -0.002), Vector3.ZERO, 0.0004)
+	for z: float in [-0.102, 0.094]:
+		_socket(parts, Vector3(-0.020, 0.004, z), 0.0052)
+	_stamp(parts, Vector3(-0.0194, 0.027, -0.095), Color("#c4a672"))
+	VmGeo.bevel(parts, VmGeo.MATTE, Color("#293135"), Vector3(0.0015, 0.014, 0.066),
+		Vector3(-0.0195, 0.028, 0.045), Vector3.ZERO, 0.0007)
+	for j in 11:
+		VmGeo.box(parts, VmGeo.MATTE, Color("#757e7e"), Vector3(0.0008, 0.0045, 0.001 + (j % 3) * 0.0006),
+			Vector3(-0.0204, 0.029, 0.022 + j * 0.004))
+	for j in 3:
+		var a := 0.40 + j * 1.17
+		VmGeo.box(parts, VmGeo.MATTE, Color("#bd8a53") if j == 2 else Color("#9da5a3"),
+			Vector3(0.001, 0.0027, 0.0055), Vector3(-0.0182, -0.010 + 0.012 * sin(a), 0.056 + 0.012 * cos(a)),
+			Vector3(-a, 0, 0))
+	_collar(parts, Vector3(0, 0.020, 0.139), 0.0198, 0.012, PARKER)
+	_collar(parts, Vector3(0, 0.020, 0.147), 0.0170, 0.004, Color("#667174"))
+
+
 static func build_m4a1s(mats: Dictionary, hands := true, moving_sleeves := false) -> Node3D:
 	var root := Node3D.new()
 	root.name = "RifleM4A1S"
 	var parts := {}
-	var m4_upper := Color("#23292f")
-	var m4_lower := Color("#1d2228")
-	var m4_poly := Color("#161a1e")
-	var m4_rib := Color("#252c33")
+	var m4_upper := Color("#3b444c")
+	var m4_lower := Color("#323b40")
+	var m4_poly := Color("#24292d")
+	var m4_rib := Color("#3b4248")
 	var m4_dark := Color("#0f1215")
 	var m4_bolt := Color("#65727e")
+	_carbine_fittings(parts)
 
 	# Upper & lower anodized matte-charcoal AR-15 receivers + flared magwell + steel pins.
 	VmGeo.bevel(parts, VmGeo.MATTE, m4_upper, Vector3(0.038, 0.033, 0.262), Vector3(0.0, 0.028, -0.008), Vector3.ZERO, 0.005)
@@ -801,7 +1067,7 @@ static func build_m4a1s(mats: Dictionary, hands := true, moving_sleeves := false
 	VmGeo.loft(parts, VmGeo.MATTE, m4_poly, [
 		Vector4(-0.046, 0.002, 0.016, 0.018), Vector4(-0.020, 0.000, 0.018, 0.020),
 		Vector4(0.016, 0.001, 0.018, 0.020), Vector4(0.048, 0.003, 0.019, 0.021)],
-		grip_center, Vector3(PI * 0.5 + 0.34, 0.0, 0.0), 12, 0.76)
+		grip_center, Vector3(PI * 0.5 - 0.34, 0.0, 0.0), 12, 0.76)
 	VmGeo.cyl(parts, VmGeo.METAL, STEEL_DARK, 0.0175, 0.012, Vector3(0.0, 0.020, 0.128), Vector3(PI * 0.5, 0.0, 0.0), 12)
 	VmGeo.cyl(parts, VmGeo.MATTE, m4_upper, 0.0148, 0.215, Vector3(0.0, 0.020, 0.236), Vector3(PI * 0.5, 0.0, 0.0), 12)
 	# Collapsible CAR-15 / M4 buttstock with connected adjustment housing, angled sling strut & ribbed buttpad.
@@ -816,7 +1082,11 @@ static func build_m4a1s(mats: Dictionary, hands := true, moving_sleeves := false
 	var sil := {}
 	var sil_home := Vector3(0.0, 0.024, -0.502)
 	VmGeo.cyl(sil, VmGeo.METAL, STEEL_DARK, 0.0190, 0.024, sil_home + Vector3(0.0, 0.0, -0.012), Vector3(PI * 0.5, 0.0, 0.0), 14)
-	VmGeo.cyl(sil, VmGeo.MATTE, Color("#1a1f24"), 0.0172, 0.204, sil_home + Vector3(0.0, 0.0, -0.124), Vector3(PI * 0.5, 0.0, 0.0), 16)
+	VmGeo.cyl(sil, VmGeo.MATTE, Color("#293032"), 0.0172, 0.204, sil_home + Vector3(0.0, 0.0, -0.124), Vector3(PI * 0.5, 0.0, 0.0), 16)
+	for j in 12:
+		var a := j * TAU / 12.0
+		VmGeo.bevel(sil, VmGeo.MATTE, Color("#424a4e"), Vector3(0.0022, 0.0038, 0.038),
+			sil_home + Vector3(0.0171 * cos(a), 0.0171 * sin(a), -0.051), Vector3(0, 0, a), 0.0006)
 	for sz: float in [-0.026, -0.078, -0.168, -0.222]:
 		VmGeo.torus(sil, VmGeo.METAL, Color("#343e47"), 0.0173, 0.0014, sil_home + Vector3(0.0, 0.0, sz), Vector3(PI * 0.5, 0.0, 0.0), 16, 6)
 	VmGeo.cyl(sil, VmGeo.METAL, PARKER, 0.0160, 0.006, sil_home + Vector3(0.0, 0.0, -0.227), Vector3(PI * 0.5, 0.0, 0.0), 16)
@@ -848,11 +1118,10 @@ static func build_m4a1s(mats: Dictionary, hands := true, moving_sleeves := false
 	root.add_child(handle_node)
 
 	if hands:
-		var fire_solve := _right_grip(grip_center, 0.34, 0.019)
-		_hand(mats, root, "HandFire", VmHands.RIGHT, {"index": 2, "thumb": 2}, fire_solve, true, {"index": Vector2(0.50, 0.85)}, moving_sleeves)
-		var sup_solve := VmHands.wrap_pose(Vector3(0.0, 0.018, -0.252), Vector3(0, 0, 1), Vector3(0.85, -0.5, 0), Vector3(0.5, 0.85, 0), 0.0245)
+		_trigger_hand(mats, root, grip_center, 0.34, 0.019, 0.56, moving_sleeves)
+		var sup_solve := _cradle(Vector3(0.0, 0.021, -0.235), 0.026)
 		var support := _hand(mats, root, "HandSupport", VmHands.LEFT, SUPPORT_JOINTS,
-			sup_solve, true, {}, moving_sleeves, Vector2(-0.034, -0.042))
+			sup_solve, true, {}, moving_sleeves, CRADLE_BEND)
 		_attach_spare(support, mag_node)
 
 	var muzzle_sil := Vector3(0.0, 0.024, -0.742)
