@@ -1638,8 +1638,8 @@ func _architectural_details() -> void:
 	_balcony(1600.0, 1420.0, 246.0, 124.0, 30.0, -90.0) # Long A east facade balcony
 	_balcony(-114.0, 960.0, 264.0, 120.0, 28.0, 90.0)   # Mid east balcony overlooking Catwalk
 	_balcony(770.0, 2772.0, 270.0, 132.0, 28.0, 180.0)  # A Short north wall balcony
-	_ac_unit(1260.0, 1860.0, 226.0, -90.0)              # Long A west upper facade
-	_ac_unit(-522.0, 960.0, 228.0, 90.0)                # Mid west upper facade
+	_ac_unit(1258.2, 1960.0, 226.0, -90.0)              # Long A west upper facade
+	_ac_unit(-532.5, 1056.0, 228.0, 90.0)                # Mid west upper facade
 	_ac_unit(-760.0, 2562.0, 206.0, 180.0)              # CT Mid north facade
 	_ac_unit(390.0, 2772.0, 252.0, 180.0)               # A Short NW facade
 	_ac_unit(-1354.0, 2510.0, 214.0, 90.0)              # B Site pillar upper face
