@@ -29,6 +29,7 @@ func _run() -> void:
 	root.add_child(world)
 	await physics_frame
 	await physics_frame
+	_check_lighting()
 	_check_spawns()
 	_check_watertight_grid()
 	_check_cs2_elevations()
@@ -38,6 +39,21 @@ func _run() -> void:
 		push_error(problem)
 	print("DUST2_CHECK errors=", errors.size())
 	quit(0 if errors.is_empty() else 1)
+
+
+func _check_lighting() -> void:
+	var next := 1
+	for finish: String in Dust2.LightLayout.SPANS:
+		var span: Array = Dust2.LightLayout.SPANS[finish]
+		var boxes: Array = world._boxes.get(finish, [])
+		_expect(span[0] == next and boxes.size() == span[1] and hash(boxes) == span[2],
+			"Light atlas out of date for %s. Run art/dust2/bake_light.py" % finish)
+		next += span[1]
+	_expect(Dust2.LIGHT_INDEX.get_width() == 12 and Dust2.LIGHT_INDEX.get_height() == next,
+		"Missing per-face light rectangles")
+	_expect(Dust2.LIGHT_MAP.get_size() == Vector2(2048, 2048), "Wrong light atlas dimensions")
+	_expect(world.has_node("CourtyardDetails"), "Missing courtyard mesh")
+	print("LIGHT_CHECK receivers=", next - 1, " finishes=", Dust2.LightLayout.SPANS.size())
 
 
 func _expect(ok: bool, problem: String) -> void:

@@ -2,16 +2,19 @@ class_name Dust2World
 extends TrialWorld
 
 ## Dust2 — 1:1 scale recreation of the latest CS2 Dust2 built entirely from
-## original procedural Godot geometry, custom 1-tap dominant-axis PBR shaders,
+## original procedural Godot geometry, world-space materials, static lighting,
 ## and original procedural Moroccan desert textures (zero Valve assets).
 ## Calibrated to official CS2 de_dust2 coordinates (1 HU = 0.0254 m):
 ##   Godot +X = Source +X (East: B -> Mid -> Long A)
 ##   Godot +Y = Source +Z (Up)
 ##   Godot -Z = Source +Y (North: T Spawn -> CT Spawn / A / B)
 
+const Courtyard = preload("res://art/dust2/courtyard.gd")
 const Props = preload("res://art/dust2/dust2_props.gd")
 const SHADER_WORLD = preload("res://art/dust2/dust2_world.gdshader")
-const SHADER_WORLD_INDOOR = preload("res://art/dust2/dust2_world_indoor.gdshader")
+const LIGHT_MAP = preload("res://art/dust2/textures/courtyard_light.png")
+const LIGHT_INDEX = preload("res://art/dust2/textures/courtyard_uv.png")
+const LightLayout = preload("res://art/dust2/courtyard_layout.gd")
 const SHADER_UV = preload("res://art/dust2/dust2_uv.gdshader")
 const SHADER_STENCIL = preload("res://art/dust2/dust2_stencil.gdshader")
 const SHADER_SUNBEAM = preload("res://art/dust2/dust2_sunbeam.gdshader")
@@ -321,9 +324,9 @@ const _NO_SHADOW_FINISHES := [
 
 # Same-shader batch merges via MultiMesh per-instance COLOR (cuts 10+ draw calls with identical visual output!)
 const _BATCH_MERGE := {
-	"plaster": {"target": "plaster", "color": Color("#cfc0a8")},
-	"plaster_warm": {"target": "plaster", "color": Color("#bd8e6c")},
-	"plaster_pale": {"target": "plaster", "color": Color("#d8cebb")},
+	"plaster": {"target": "plaster", "color": Color("#c7bcb0")},
+	"plaster_warm": {"target": "plaster", "color": Color("#bb8871")},
+	"plaster_pale": {"target": "plaster", "color": Color("#bdd1d0")},
 	"metal_rust": {"target": "flat_accent", "color": Color("#3a3530")},
 	"ac_unit": {"target": "flat_accent", "color": Color("#ada699")},
 	"site_paint": {"target": "flat_accent", "color": Color("#a63624")},
@@ -331,6 +334,7 @@ const _BATCH_MERGE := {
 	"tunnel_liner": {"target": "sandstone", "color": Color("#d8d0c0")},
 }
 
+var _ornament := Courtyard.new()
 var _cylinders: Dictionary = {}
 var _roof_verts := PackedVector3Array()
 var _roof_normals := PackedVector3Array()
@@ -358,26 +362,29 @@ func _ready() -> void:
 	_long_and_a_site()
 	_architectural_details()
 	_build_dust_batches()
+	_add_courtyard_detail()
 
 
 # =============================================================================
 # 0. CS2 MOROCCAN DESERT PBR MATERIALS & SUN-BLEACHED DAYLIGHT
 # =============================================================================
 func _world_mat(alb: Texture2D, nra: Texture2D, tint: String, uv_scale: float, n_str: float,
-		macro_var: float = 0.075, bot_dust: float = 0.0, top_shade: float = 0.0, indoor_glow: float = 0.0) -> ShaderMaterial:
+		macro_var: float = 0.075, bot_dust: float = 0.0, top_shade: float = 0.0) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
-	m.shader = SHADER_WORLD_INDOOR if indoor_glow > 0.001 else SHADER_WORLD
+	m.shader = SHADER_WORLD
+	m.set_shader_parameter("climate", CLIMATE)
+	m.set_shader_parameter("limewash", 0.62 if alb == TEX_STONE_ALB else 0.0)
+	m.set_shader_parameter("pavement", 0.56 if alb == TEX_COBBLE_ALB or alb == TEX_ROAD_ALB else 0.0)
+	m.set_shader_parameter("light_map", LIGHT_MAP)
+	m.set_shader_parameter("light_index", LIGHT_INDEX)
 	m.set_shader_parameter("albedo_tex", alb)
 	m.set_shader_parameter("nra_tex", nra)
 	m.set_shader_parameter("tint_color", Color(tint))
 	m.set_shader_parameter("uv_scale", uv_scale)
 	m.set_shader_parameter("normal_strength", n_str)
 	m.set_shader_parameter("macro_variation", macro_var)
-	if indoor_glow > 0.001:
-		m.set_shader_parameter("indoor_lamp_glow", indoor_glow)
-	else:
-		m.set_shader_parameter("bottom_dust_strength", bot_dust)
-		m.set_shader_parameter("top_shade_strength", top_shade)
+	m.set_shader_parameter("bottom_dust_strength", bot_dust)
+	m.set_shader_parameter("top_shade_strength", top_shade)
 	return m
 
 
@@ -385,6 +392,8 @@ func _uv_mat(alb: Texture2D, nra: Texture2D, tint: String, uv_scale: Vector2, n_
 		rough_scale: float = 1.0, metallic: float = 0.0, bot_dust: float = 0.22) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = SHADER_UV
+	m.set_shader_parameter("light_map", LIGHT_MAP)
+	m.set_shader_parameter("light_index", LIGHT_INDEX)
 	m.set_shader_parameter("albedo_tex", alb)
 	m.set_shader_parameter("nra_tex", nra)
 	m.set_shader_parameter("tint_color", Color(tint))
@@ -416,25 +425,25 @@ func _register_finish(name: String, mat: Material) -> void:
 
 
 func _palette() -> void:
-	# 1-tap dominant-axis matte world surfaces (specular_disabled -> ~2x faster fragment throughput!)
-	_register_finish("sand_floor", _world_mat(TEX_SAND_ALB, TEX_SAND_NRA, "#c5b496", 0.30, 0.55, 0.08))
-	_register_finish("asphalt_road", _world_mat(TEX_ROAD_ALB, TEX_ROAD_NRA, "#b2a99a", 0.28, 0.72, 0.08))
-	_register_finish("cobble", _world_mat(TEX_COBBLE_ALB, TEX_COBBLE_NRA, "#c2b59e", 0.38, 0.72, 0.07))
-	_register_finish("tunnel_floor", _world_mat(TEX_TFLOOR_ALB, TEX_TFLOOR_NRA, "#b2aca1", 0.36, 0.75, 0.06, 0.0, 0.0, 0.48))
-	_register_finish("sandstone", _world_mat(TEX_STONE_ALB, TEX_STONE_NRA, "#cab99c", 0.32, 0.78, 0.07, 0.38, 0.14))
+	# World-space finishes share a static contact and luminaire atlas.
+	_register_finish("sand_floor", _world_mat(TEX_SAND_ALB, TEX_SAND_NRA, "#beb8ae", 0.24, 0.48, 0.17))
+	_register_finish("asphalt_road", _world_mat(TEX_ROAD_ALB, TEX_ROAD_NRA, "#a9afb8", 0.24, 0.68, 0.155))
+	_register_finish("cobble", _world_mat(TEX_COBBLE_ALB, TEX_COBBLE_NRA, "#b8b6b4", 0.29, 0.51, 0.13))
+	_register_finish("tunnel_floor", _world_mat(TEX_TFLOOR_ALB, TEX_TFLOOR_NRA, "#c7c6c8", 0.29, 0.51, 0.09))
+	_register_finish("sandstone", _world_mat(TEX_STONE_ALB, TEX_STONE_NRA, "#c8bdb4", 0.30, 0.56, 0.113, 0.21, 0.28))
 	# Plaster ivory/warm/pale all share ONE merged MultiMesh tinted via per-instance COLOR!
-	_register_finish("plaster", _world_mat(TEX_PLASTER_ALB, TEX_PLASTER_NRA, "#ffffff", 0.24, 0.50, 0.065, 0.14, 0.52))
+	_register_finish("plaster", _world_mat(TEX_PLASTER_ALB, TEX_PLASTER_NRA, "#ffffff", 0.20, 0.36, 0.127, 0.11, 0.91))
 	_boxes["plaster_warm"] = []
 	_boxes["plaster_pale"] = []
 	_boxes["tunnel_liner"] = []
-	_register_finish("stone_trim", _world_mat(TEX_TRIM_ALB, TEX_TRIM_NRA, "#beb098", 0.40, 0.75, 0.055, 0.16))
-	_register_finish("stone_trim_flat", _world_mat(TEX_TRIM_ALB, TEX_TRIM_NRA, "#b7a991", 0.40, 0.72, 0.05, 0.14))
+	_register_finish("stone_trim", _world_mat(TEX_TRIM_ALB, TEX_TRIM_NRA, "#bfbab5", 0.40, 0.75, 0.055, 0.16))
+	_register_finish("stone_trim_flat", _world_mat(TEX_TRIM_ALB, TEX_TRIM_NRA, "#c4beb3", 0.40, 0.72, 0.05, 0.14))
 	_register_finish("scaff_wood", _world_mat(TEX_SCAFF_ALB, TEX_SCAFF_NRA, "#bda98d", 0.46, 0.78, 0.065, 0.15))
 	_register_finish("wood_beam", _world_mat(TEX_SCAFF_ALB, TEX_SCAFF_NRA, "#7d6042", 0.52, 0.72, 0.05))
 	_register_finish("roof_terrace", _world_mat(TEX_COBBLE_ALB, TEX_COBBLE_NRA, "#baac94", 0.24, 0.52, 0.07))
 	_register_finish("skyline", _world_mat(TEX_PLASTER_ALB, TEX_PLASTER_NRA, "#bea98b", 0.14, 0.24, 0.08, 0.0, 0.30))
 
-	# 1-tap local-UV detailed prop surfaces (retains GGX metallic specular on crates, doors, shutters, containers & drums!)
+	# Local UVs preserve hardware details on individual cargo faces.
 	_register_finish("crate_wood", _uv_mat(TEX_CRATE_W_ALB, TEX_CRATE_W_NRA, "#dad0bf", Vector2.ONE, 0.90, 0.98, 0.06, 0.24))
 	_register_finish("crate_olive", _uv_mat(TEX_CRATE_O_ALB, TEX_CRATE_O_NRA, "#d6d9d0", Vector2.ONE, 0.90, 0.98, 0.08, 0.20))
 	_register_finish("wood_door", _uv_mat(TEX_DOOR_ALB, TEX_DOOR_NRA, "#d4c9ba", Vector2.ONE, 0.95, 0.96, 0.10, 0.24))
@@ -459,6 +468,7 @@ func _palette() -> void:
 	_materials["palm_trunk"] = p_trunk
 	var p_fronds := _flat_mat("#ffffff", 0.82, 0.0)
 	p_fronds.disable_receive_shadows = true
+	p_fronds.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_materials["palm_fronds"] = p_fronds
 	var m_dome := _flat_mat("#c2b39a", 0.92, 0.0)
 	m_dome.disable_receive_shadows = true
@@ -469,38 +479,20 @@ func _palette() -> void:
 
 
 func _lighting() -> void:
-	var sky: Sky = null
-	if "shared_sky" in self and get("shared_sky") != null:
-		sky = get("shared_sky")
-	else:
-		sky = Sky.new()
-		sky.sky_material = ProceduralSkyMaterial.new()
-		if "shared_sky" in self:
-			set("shared_sky", sky)
-	var sky_mat := sky.sky_material as ProceduralSkyMaterial
-	if sky_mat != null:
-		sky_mat.sky_top_color = Color("#2f6fb3")
-		sky_mat.sky_horizon_color = Color("#e8dcc5")
-		sky_mat.sky_curve = 0.15
-		sky_mat.ground_horizon_color = Color("#e0d2b6")
-		sky_mat.ground_bottom_color = Color("#a89372")
-		sky_mat.ground_curve = 0.06
-		sky_mat.sun_angle_max = 3.2
-		sky_mat.sun_curve = 0.12
-
+	_prepare_sky(1.0)
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
-	env.sky = sky
+	env.sky = shared_sky
 	# Balanced Moroccan desert ambient (AMBIENT_SOURCE_COLOR avoids per-pixel sky cubemap lookup for max FPS!)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#cbc4b6")
-	env.ambient_light_energy = 0.52
+	env.ambient_light_color = Color("#adc7e6")
+	env.ambient_light_energy = 0.585
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.86
+	env.tonemap_exposure = 0.89
 	env.tonemap_white = 5.0
 	env.fog_enabled = true
-	env.fog_light_color = Color("#dfd3bc")
-	env.fog_density = 0.00072
+	env.fog_light_color = Color("#c9d8e2")
+	env.fog_density = 0.00182
 	env.fog_sky_affect = 0.08
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
@@ -508,15 +500,16 @@ func _lighting() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-47.0, -36.0, 0.0)
-	sun.light_color = Color("#ffefd6")
-	sun.light_energy = 0.98
+	sun.light_color = Color("#ffeed7")
+	sun.light_energy = 0.89
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1 = 0.22
 	sun.directional_shadow_max_distance = 88.0
 	sun.directional_shadow_fade_start = 0.85
-	sun.shadow_bias = 0.035
-	sun.shadow_normal_bias = 1.1
+	sun.shadow_reverse_cull_face = true
+	sun.shadow_bias = 0.025
+	sun.shadow_normal_bias = 0.7
 	add_child(sun)
 
 
@@ -527,6 +520,7 @@ func _build_dust_batches() -> void:
 	# Consolidate same-shader finishes into merged MultiMeshes tinted by per-instance COLOR
 	var merged_xf: Dictionary = {}
 	var merged_col: Dictionary = {}
+	var light_rows: Dictionary = {}
 	for finish in _boxes:
 		var transforms: Array = _boxes[finish]
 		if transforms.is_empty():
@@ -540,14 +534,36 @@ func _build_dust_batches() -> void:
 		if not merged_xf.has(target):
 			merged_xf[target] = []
 			merged_col[target] = []
+			light_rows[target] = []
 		var dst_xf: Array = merged_xf[target]
 		var dst_col: Array = merged_col[target]
+		var rows: Array = light_rows[target]
+		var start := 0
+		if LightLayout.SPANS.has(finish):
+			var span: Array = LightLayout.SPANS[finish]
+			# Refuse stale atlas coordinates when the layout changes.
+			if transforms.size() == span[1] and hash(transforms) == span[2]:
+				start = span[0]
+			else:
+				push_warning("Rebake courtyard light for " + finish)
 		var jitter: bool = finish in _DUST_JITTERED
 		for index in transforms.size():
 			dst_xf.append(transforms[index])
+			rows.append(start + index if start else 0)
 			if jitter:
 				var value := 1.0 + (float(absi(hash(finish + str(index))) % 997) / 997.0 - 0.5) * 0.044
-				dst_col.append(Color(base_col.r * value, base_col.g * value, base_col.b * value))
+				var tint := base_col
+				if finish == "plaster":
+					var pos: Vector3 = transforms[index].origin
+					# The upper storeys carry neighbourhood colour. Keep the lower
+					# shooting lanes light and neutral even in shadow.
+					if pos.x < -26.0 and pos.z < -21.0:
+						tint = Color("#99b8bb") if pos.z < -39.0 else Color("#b5c5c1")
+					elif pos.x > 28.0 and pos.z < -24.0:
+						tint = Color("#c99e80") if pos.z > -49.0 else Color("#cdb393")
+					elif pos.z > 38.0 and pos.x < -7.0:
+						tint = Color("#caba95")
+				dst_col.append(Color(tint.r * value, tint.g * value, tint.b * value))
 			else:
 				dst_col.append(base_col)
 
@@ -557,11 +573,14 @@ func _build_dust_batches() -> void:
 		var batch := MultiMesh.new()
 		batch.transform_format = MultiMesh.TRANSFORM_3D
 		batch.use_colors = true
+		batch.use_custom_data = true
+		var rows: Array = light_rows[finish]
 		batch.mesh = unit_uv if finish in _UV_BOX_FINISHES else unit
 		batch.instance_count = transforms.size()
 		for index in transforms.size():
 			batch.set_instance_transform(index, transforms[index])
 			batch.set_instance_color(index, colors[index])
+			batch.set_instance_custom_data(index, Color(rows[index], 0, 0, 0))
 		var instance := MultiMeshInstance3D.new()
 		instance.multimesh = batch
 		instance.material_override = _materials[finish]
@@ -808,6 +827,18 @@ func _wall_ring(poly: Array[Vector2], outward_left: bool, z0: float, z1: float, 
 				_rot_slab(w_mid.x, w_mid.y, wz, 56.0, 4.5, 64.0, yaw, "window_shutter", false)
 				_rot_slab(w_mid.x, w_mid.y, wz - 6.0, 64.0, 8.5, 6.5, yaw, "stone_trim_flat", false)
 				_rot_slab(w_mid.x, w_mid.y, wz + 64.0, 66.0, 8.5, 7.0, yaw, "wood_beam", false)
+				# Select isolated upper sills. Never drape fabric over a callout.
+				var right := Vector3(e_cur.x, 0, -e_cur.y)
+				if not outward_left:
+					right = -right
+				var front := right.cross(Vector3.UP)
+				var sill := source_to_world(wp.x, wp.y, wz - 1.0) + front * 0.19
+				var key := absi(roundi(wp.x * 3 + wp.y))
+				if (mid.y < -550 or mid.y > 1730 or mid.x > 820 or mid.x < -1850 or not outward_left) and absf(wp.x + 439) > 80:
+					if key % 5 == 0 or (mid.y < -625 and wp.x > -910 and wp.x < -740):
+						_ornament.flowers(sill, right, key)
+					elif key % 7 == 1 and not (mid.y > 2750 and wp.x > 1000) and absf(wp.x + 1580) > 90:
+						_ornament.rug(sill, right, Courtyard.JADE if wp.x < 0 else Courtyard.CLAY, 1.22)
 			# Protruding Moroccan cedar ceiling vigas (rafter beam ends) just below roof parapet!
 			if seg_len >= 240.0:
 				var viga_count := mini(8, int(seg_len / 68.0))
@@ -927,6 +958,11 @@ func _door_leaf(x0: float, y0: float, x1: float, y1: float, z0: float, height: f
 	var cx := (x0 + x1) * 0.5
 	var cy := (y0 + y1) * 0.5
 	_rot_slab(cx, cy, z0, length, thick, height, yaw, "wood_door", true)
+	var tangent := Vector3(dx, 0, -dy).normalized()
+	var mid := source_to_world(cx, cy, z0 + height * 0.487)
+	for side: float in [-1.0, 1.0]:
+		var latch := mid + (tangent * length * 0.34 + tangent.cross(Vector3.UP) * (thick * 0.5 + 0.35)) * U * side
+		_ornament.knocker(latch, tangent * side)
 
 
 ## Moroccan stepped/corbeled stone archway portal (corbels strictly above clear_z -> zero headroom/door impact!).
@@ -1032,12 +1068,17 @@ func _stencil(key: String, sx: float, sy: float, sz: float, width_u: float, heig
 func _caged_lamp(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float) -> void:
 	_slab(x0 - 3, x1 + 3, y0 - 3, y1 + 3, z0 + 2, z1 + 3, "metal_rust", false)
 	_slab(x0, x1, y0, y1, z0, z1, "lamp", false)
+	for i in 4:
+		var sy := lerpf(y0, y1, (i + 0.5) * 0.25)
+		_slab(x0 - 0.6, x1 + 0.6, sy - 0.48, sy + 0.48, z0 - 0.35, z0 + 0.6, "metal_rust", false)
 
 
 ## High-mounted weathered outdoor AC condenser unit (visual facade articulation, high above gameplay).
 func _ac_unit(sx: float, sy: float, sz: float, yaw_deg: float) -> void:
 	var rad := deg_to_rad(yaw_deg)
 	var n := Vector2(-sin(rad), cos(rad))
+	var panel_pos := source_to_world(sx + n.x * 9.5, sy + n.y * 9.5, sz + 12.0)
+	_ornament.fan(panel_pos, Vector3(-cos(rad), 0, sin(rad)))
 	_rot_slab(sx, sy, sz, 34.0, 16.0, 24.0, yaw_deg, "ac_unit", false)
 	_rot_slab(sx + n.x * 8.2, sy + n.y * 8.2, sz + 3.5, 22.0, 2.0, 17.0, yaw_deg, "metal_rust", false)
 	# Wall support brackets underneath
@@ -1180,8 +1221,8 @@ func _t_spawn_and_suicide() -> void:
 	_crate(-510, -455, -185, -75, 8, 56, "crate_wood")
 	_crate(-510, -468, -140, -85, 56, 94, "crate_olive")
 	# Weathered painted directional wall stencils (centered cleanly on sandstone masonry below belt trim!)
-	_stencil("a_long", -181, -454.5, 138, 114, 46, 0.0)
-	_stencil("b_tunnels", -735, -645.0, 137, 118, 34, 0.0)
+	_stencil("a_long", -181, -452.2, 116, 92, 40, 0.0)
+	_stencil("b_tunnels", -735, -643.0, 219, 76, 35, 0.0)
 
 
 # =============================================================================
@@ -1362,7 +1403,7 @@ func _b_site() -> void:
 	_ramp_y(-1163, -1155, 2340, 2580, 14, 86, "wood_beam", false, true, 10.0)
 	_crate(-1105, -1053, 2577, 2714, 10, 134, "crate_wood")
 
-	_stencil("b", -1348, 2465, 175, 76, 76, 90.0)
+	_stencil("b", -1346, 2465, 133, 76, 76, -90.0)
 	_stencil("b", -1585, 2870, 218, 76, 76, 0.0)
 
 
@@ -1470,7 +1511,7 @@ func _ct_spawn_and_short() -> void:
 	_slab(538, 628, 2298, 2414, -120, -48, "stone_trim", true)
 	_crate(538, 628, 2298, 2414, -48, 12, "crate_wood")
 	_crate(538, 628, 2298, 2414, 12, 67, "crate_olive")
-	_stencil("short", 625, 2412, 154, 118, 58, 180.0)
+	_stencil("short", 282.65, 2292, 166, 88, 39, 90.0)
 
 
 # =============================================================================
@@ -1578,7 +1619,7 @@ func _long_and_a_site() -> void:
 	# Iconic bold weathered spray-paint A Site & Goose wall murals!
 	_stencil("a", 1185, 3074, 245, 92, 92, 0.0)
 	_stencil("goose", 1445, 3074, 224, 156, 78, 0.0)
-	_stencil("a_site", 1256, 1650, 148, 136, 68, -90.0)
+	_stencil("a_site", 1220.6, 1650, 112, 109, 46, 90.0)
 
 
 # =============================================================================
@@ -1674,12 +1715,12 @@ func _architectural_details() -> void:
 
 	# Iconic Moroccan Date Palm Trees framing Dust2's skyline (strictly outside playable bounds -> 0 collision!)
 	_palm(1740, 3190, 120, 22.0, 1.15)    # A Goose east palm
-	_palm(1020, 3195, 125, 145.0, 1.05)   # A Site north-west palm
+	_palm(1020, 3195, 125, 145.0, 1.20)   # A Site north-west palm
 	_palm(1880, 2360, 20, 74.0, 1.12)     # Long A / Car backdrop palm
 	_palm(1895, 1120, 20, 210.0, 1.08)    # Long A east palm
 	_palm(1890, 240, 40, 315.0, 1.10)     # Pit Plat outer palm
 	_palm(-2260, 2940, 40, 48.0, 1.15)    # B Site west palm
-	_palm(-1720, 2980, 40, 185.0, 1.05)   # B Site north palm
+	_palm(-1720, 2980, 40, 185.0, 1.24)   # B Site north palm
 	_palm(-1180, 2820, 20, 260.0, 1.08)   # B Window / CT Mid backdrop palm
 	_palm(-2280, 1600, 40, 12.0, 1.02)    # Outside Upper Tunnels west palm
 	_palm(-2310, -480, 110, 95.0, 1.14)   # T Plat west palm
@@ -1687,3 +1728,36 @@ func _architectural_details() -> void:
 	_palm(-620, -1210, 110, 290.0, 1.18)  # T Spawn center-south palm
 	_palm(540, -960, 20, 35.0, 1.10)      # Outside Long south-east palm
 	_palm(-140, 2670, -60, 125.0, 1.22)   # CT Spawn north palm peering over CT Mid!
+
+
+func _add_courtyard_detail() -> void:
+	# Right vectors point across each facade as seen from its street.
+	const EAST := Vector3.RIGHT
+	const WEST := Vector3.LEFT
+	const SOUTH := Vector3.BACK
+	const NORTH := Vector3.FORWARD
+	_ornament.portal(source_to_world(-1351, 2203, 151), SOUTH, 4.61, 1.86, Courtyard.JADE)
+	_ornament.portal(source_to_world(-1288, 2203, 151), NORTH, 4.61, 1.86, Courtyard.JADE)
+	_ornament.portal(source_to_world(-416, 1593, 27), EAST, 4.79, 2.27, Courtyard.CLAY)
+	_ornament.portal(source_to_world(-416, 1657, 27), WEST, 4.79, 2.27, Courtyard.CLAY)
+	_ornament.portal(source_to_world(638, 268, 141), EAST, 4.38, 1.42, Courtyard.CLAY)
+	_ornament.portal(source_to_world(638, 782, 141), WEST, 4.38, 1.42, Courtyard.CLAY)
+	_ornament.portal(source_to_world(-440, -446, 125), EAST, 3.52, 1.56, Courtyard.JADE)
+	_ornament.portal(source_to_world(-1984, 1801, 201), WEST, 3.26, 1.66, Courtyard.JADE)
+	_ornament.mosaic(source_to_world(-1694, 2873, 339), EAST, 9.64, Courtyard.JADE)
+	_ornament.mosaic(source_to_world(-735, -643, 302), EAST, 11.25, Courtyard.JADE)
+	_ornament.mosaic(source_to_world(1306, 3078, 329), EAST, 13.84, Courtyard.CLAY)
+	_ornament.mosaic(source_to_world(1610, 1329, 316), SOUTH, 14.45, Courtyard.CLAY)
+	_ornament.mosaic(source_to_world(1434, 182, 315), WEST, 7.96, Courtyard.CLAY)
+	_ornament.rug(source_to_world(-1700, 2866, 195), EAST, Courtyard.JADE, 1.32)
+	_ornament.rug(source_to_world(795, 2749, 309), EAST, Courtyard.CLAY, 1.67)
+	_ornament.flowers(source_to_world(721, 2749, 312), EAST, 1443)
+	_ornament.flowers(source_to_world(-1545, 2870, 399), EAST, 155)
+	_ornament.flowers(source_to_world(1195, 3075, 433), EAST, 4)
+	_ornament.flowers(source_to_world(-450, -450, 259), EAST, 23)
+	_ornament.flowers(source_to_world(-155, 928, 302), SOUTH, 527)
+	_ornament.tower(source_to_world(-1410, 3270, 64), 15.28, 3.62, Color("#c49276"), Courtyard.JADE)
+	_ornament.tower(source_to_world(1350, 3510, 68), 17.8, 4.27, Color("#e1c59e"), Courtyard.CLAY)
+	_ornament.tower(source_to_world(1140, -265, 20), 16.45, 3.89, Color("#e4d2af"), Courtyard.JADE)
+	_ornament.mount(self)
+	_ornament = null

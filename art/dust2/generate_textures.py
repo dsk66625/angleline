@@ -140,7 +140,7 @@ def gen_sand_floor() -> None:
     grit_lo = tile_noise(SIZE, 96, 139)
     pebbles = np.clip((grit_hi * 0.62 + grit_lo * 0.38 - 0.72) / 0.22, 0.0, 1.0) ** 1.4
 
-    height = np.clip(0.48 + 0.085 * ripple + 0.035 * ripple2 + 0.16 * (med - 0.5) + 0.12 * (fine - 0.5) + 0.14 * pebbles, 0.0, 1.0)
+    height = np.clip(0.48 + 0.027 * ripple + 0.017 * ripple2 + 0.16 * (med - 0.5) + 0.12 * (fine - 0.5) + 0.14 * pebbles, 0.0, 1.0)
 
     c_light = rgb_hex("#d4c5a8")
     c_mid = rgb_hex("#c6b494")
@@ -148,7 +148,7 @@ def gen_sand_floor() -> None:
     c_pebble = rgb_hex("#9c8f7b")
 
     albedo = mix(c_trough[None, None, :], c_mid[None, None, :], np.clip(0.32 + 0.68 * macro, 0, 1)[..., None])
-    albedo = mix(albedo, c_light[None, None, :], np.clip(ripple * 0.24 + (med - 0.5) * 0.30 + (fine - 0.5) * 0.20, 0, 1)[..., None])
+    albedo = mix(albedo, c_light[None, None, :], np.clip(ripple * 0.11 + (med - 0.5) * 0.55 + (fine - 0.5) * 0.20, 0, 1)[..., None])
     albedo = mix(albedo, c_pebble[None, None, :], (pebbles * 0.55)[..., None])
 
     roughness = np.clip(0.92 - 0.04 * ripple - 0.05 * pebbles + 0.05 * (fine - 0.5), 0.80, 0.98)
@@ -249,12 +249,12 @@ def _block_pattern(size: int, row_heights: list[int], cols_per_row: list[int], m
 def gen_cobble() -> None:
     rows = [64, 64, 64, 64, 64, 64, 64, 64]
     cols = [6, 7, 6, 7, 6, 7, 6, 7]
-    bevel, mortar, tone, hue = _block_pattern(SIZE, rows, cols, mortar_px=4, seed=307)
+    bevel, mortar, tone, hue = _block_pattern(SIZE, rows, cols, mortar_px=2, seed=307)
     surf = fbm(SIZE, 16, 4, 311)
     micro = fbm(SIZE, 64, 2, 317)
     dust = fbm(SIZE, 6, 3, 331)
 
-    height = np.clip(0.18 + 0.62 * bevel + 0.14 * (surf - 0.5) + 0.06 * (micro - 0.5) - 0.18 * mortar, 0.0, 1.0)
+    height = np.clip(0.18 + 0.36 * bevel + 0.19 * (surf - 0.5) + 0.06 * (micro - 0.5) - 0.18 * mortar, 0.0, 1.0)
 
     c_stone = rgb_hex("#c8bba3")
     c_warm = rgb_hex("#cfbb99")
@@ -263,13 +263,13 @@ def gen_cobble() -> None:
 
     base = mix(c_cool[None, None, :], c_warm[None, None, :], np.clip(0.5 + 0.42 * hue, 0, 1)[..., None])
     base = mix(base, c_stone[None, None, :], 0.38)
-    base *= (1.0 + 0.065 * tone + 0.07 * (surf - 0.5))[..., None]
+    base *= (1.0 + 0.05 * tone + 0.11 * (surf - 0.5))[..., None]
     # Soft sandy mortar fill + subtle surface sand dusting (no harsh cartoon black grid!)
     albedo = mix(base, c_mortar[None, None, :], np.clip(mortar * 0.68, 0, 1)[..., None])
     albedo = mix(albedo, rgb_hex("#d0c1a5")[None, None, :], (np.clip(dust - 0.48, 0, 1) * 0.42)[..., None])
 
     roughness = np.clip(0.84 + 0.10 * mortar + 0.06 * (micro - 0.5) - 0.05 * tone, 0.72, 0.98)
-    ao = np.clip(0.97 - 0.24 * mortar - 0.08 * (1.0 - bevel), 0.68, 1.0)
+    ao = np.clip(0.97 - 0.13 * mortar - 0.05 * (1.0 - bevel), 0.68, 1.0)
     save_pbr("cobble", albedo, height, roughness, ao, normal_strength=3.4)
 
 
@@ -307,13 +307,13 @@ def gen_sandstone() -> None:
     # Multi-height courses (authentic medieval/Moroccan ashlar masonry, NOT uniform bricks!)
     rows = [76, 52, 72, 56, 76, 52, 72, 56]
     cols = [4, 5, 4, 5, 4, 5, 4, 5]
-    bevel, mortar, tone, hue = _block_pattern(SIZE, rows, cols, mortar_px=4, seed=503)
+    bevel, mortar, tone, hue = _block_pattern(SIZE, rows, cols, mortar_px=2, seed=503)
     surf = fbm(SIZE, 12, 4, 509)
     pitting = fbm(SIZE, 48, 3, 521)
     weath = fbm(SIZE, 4, 3, 541)
 
     pits = np.clip((0.34 - pitting) / 0.22, 0.0, 1.0) * (1.0 - mortar)
-    height = np.clip(0.22 + 0.58 * bevel + 0.14 * (surf - 0.5) - 0.24 * mortar - 0.16 * pits, 0.0, 1.0)
+    height = np.clip(0.22 + 0.38 * bevel + 0.20 * (surf - 0.5) - 0.24 * mortar - 0.16 * pits, 0.0, 1.0)
 
     c_sand = rgb_hex("#ccb99b")
     c_warm = rgb_hex("#d3b893")
@@ -322,12 +322,12 @@ def gen_sandstone() -> None:
 
     base = mix(c_pale[None, None, :], c_warm[None, None, :], np.clip(0.5 + 0.45 * hue, 0, 1)[..., None])
     base = mix(base, c_sand[None, None, :], 0.45)
-    base *= (1.0 + 0.075 * tone + 0.09 * (surf - 0.5) + 0.06 * (weath - 0.5))[..., None]
+    base *= (1.0 + 0.046 * tone + 0.115 * (surf - 0.5) + 0.06 * (weath - 0.5))[..., None]
     base *= (1.0 - 0.10 * pits)[..., None]
     albedo = mix(base, c_mortar[None, None, :], np.clip(mortar * 0.70, 0, 1)[..., None])
 
     roughness = np.clip(0.88 + 0.08 * mortar + 0.05 * pits + 0.05 * (surf - 0.5), 0.76, 0.99)
-    ao = np.clip(0.97 - 0.26 * mortar - 0.12 * pits - 0.07 * (1.0 - bevel), 0.64, 1.0)
+    ao = np.clip(0.97 - 0.16 * mortar - 0.12 * pits - 0.07 * (1.0 - bevel), 0.64, 1.0)
     save_pbr("sandstone", albedo, height, roughness, ao, normal_strength=3.6)
 
 
@@ -345,7 +345,7 @@ def gen_plaster() -> None:
     spall = np.clip((fbm(SIZE, 12, 4, 641) - 0.72) / 0.14, 0.0, 1.0) ** 1.6
 
     height = np.clip(
-        0.64 + 0.14 * (trowel - 0.5) + 0.08 * (fine - 0.5) + 0.05 * (grit - 0.5) - 0.22 * spall,
+        0.64 + 0.15 * (trowel - 0.5) + 0.038 * (fine - 0.5) + 0.012 * (grit - 0.5) - 0.10 * spall,
         0.0, 1.0
     )
 
@@ -354,8 +354,8 @@ def gen_plaster() -> None:
     c_spall = np.array([0.74, 0.67, 0.57], dtype=np.float32)
 
     albedo = mix(c_mottle[None, None, :], c_stucco[None, None, :], np.clip(0.32 + 0.68 * macro + 0.18 * (trowel - 0.5) + 0.06 * (grit - 0.5), 0, 1)[..., None])
-    albedo *= (0.94 + 0.09 * streaks)[..., None]
-    albedo = mix(albedo, c_spall[None, None, :], (spall * 0.55)[..., None])
+    albedo *= (0.95 + 0.065 * streaks)[..., None]
+    albedo = mix(albedo, c_spall[None, None, :], (spall * 0.25)[..., None])
 
     roughness = np.clip(0.90 + 0.06 * (fine - 0.5) + 0.05 * spall, 0.80, 0.99)
     ao = np.clip(0.97 - 0.16 * spall - 0.05 * (1.0 - trowel), 0.68, 1.0)
@@ -466,10 +466,24 @@ def _gen_crate(name: str, wood_a: str, wood_b: str, frame_col: str, metal_col: s
     frame_c = mix(frame_c, rgb_hex("#cbb38a")[None, None, :], (edge_wear * 0.45)[..., None])
 
     albedo = np.where((is_frame | is_diag | is_mid_bar)[..., None], frame_c, panel_col)
-    # Subtle military cargo stencil stripe across center-top of inner panel
-    stripe = (y > 0.22) & (y < 0.28) & (x > 0.24) & (x < 0.76) & (~is_frame) & (~is_diag) & (~is_mid_bar)
-    stripe_broken = stripe & (wear > 0.36)
-    albedo = np.where(stripe_broken[..., None], mix(albedo, cs[None, None, :], 0.48), albedo)
+    # Rough sawn planks. The small shipping mark belongs to the recessed panel.
+    saw = fbm_aniso(SIZE, 180, 6, 2, seed + 111) if diagonal else fbm_aniso(SIZE, 7, 154, 2, seed + 111)
+    albedo *= (1.0 + .21 * (saw-.5) + .19 * (wear-.5))[..., None]
+    lip = np.minimum(inner_dx, inner_dy)
+    albedo *= np.where((lip > -.009) & (lip < 0), 1.24, 1.)[..., None]
+    albedo *= np.where(is_diag | is_mid_bar, 1.13, 1.)[..., None]
+    # Handling marks and varying-width serial bars stencilled into the wood.
+    mark = Image.new('L', (SIZE, SIZE))
+    ink = ImageDraw.Draw(mark)
+    for x0 in [337, 369]:
+        ink.polygon([(x0,108),(x0-12,125),(x0-5,125),(x0-5,150),(x0+5,150),(x0+5,125),(x0+12,125)],fill=255)
+    ink.rectangle((320,156,386,161), fill=255)
+    x0=85
+    for w in [4,2,6,3,2,4,7,2,3,5,3,6,3,4]:
+        ink.rectangle((x0,377,x0+w,402),fill=255)
+        x0 += w+3
+    stencil = np.asarray(mark) / 255. * np.clip((wear-.28)*4 + (saw-.5),0,1)
+    albedo = mix(albedo, cs[None,None,:], (stencil*.86)[...,None])
     # Metal corner brackets & rivets
     bracket_c = cm[None, None, :] * (0.85 + 0.3 * wear)[..., None]
     albedo = np.where(is_bracket[..., None], bracket_c, albedo)
@@ -743,8 +757,8 @@ def _weather_stencil(img: Image.Image, seed: int) -> Image.Image:
 
 
 def _draw_arrow(draw: ImageDraw.ImageDraw, x0: int, y0: int, x1: int, y1: int, col: tuple, thick: int = 16, head: int = 38) -> None:
-    draw.line([(x0, y0), (x1, y1)], fill=col, width=thick)
     ang = math.atan2(y1 - y0, x1 - x0)
+    draw.line([(x0, y0), (x1-head*.65*math.cos(ang), y1-head*.65*math.sin(ang))], fill=col, width=thick)
     p1 = (x1 - head * math.cos(ang - 0.55), y1 - head * math.sin(ang - 0.55))
     p2 = (x1 - head * math.cos(ang + 0.55), y1 - head * math.sin(ang + 0.55))
     draw.polygon([(x1, y1), p1, p2], fill=col)
@@ -754,7 +768,6 @@ def gen_stencils() -> None:
     """Pack all 7 weathered spray-paint stencils into ONE 1024x1024 RGBA atlas (1 draw call total!)."""
     red = (168, 44, 28, 245)
     dark_red = (138, 36, 24, 235)
-    charcoal = (74, 48, 30, 235)
     atlas = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
 
     # 1. Site A bold boxed stencil -> (0, 0, 256, 256)
@@ -780,41 +793,51 @@ def gen_stencils() -> None:
     d.line([(54, 194), (458, 186)], fill=dark_red, width=14)
     atlas.paste(_weather_stencil(im, 2021), (512, 0))
 
-    # 4. Directional A LONG -> (0, 256, 512, 512)
-    im = Image.new("RGBA", (512, 256), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    f_dir = _load_bold_font(92)
-    d.text((214, 96), "A LONG", fill=charcoal, font=f_dir, anchor="mm")
-    _draw_arrow(d, 96, 182, 422, 182, charcoal, thick=18, head=44)
-    atlas.paste(_weather_stencil(im, 2031), (0, 256))
-
-    # 5. Directional <- B TUNNELS -> (512, 256, 1024, 512)
-    im = Image.new("RGBA", (512, 256), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    f_dir2 = _load_bold_font(78)
-    d.text((264, 96), "B TUNNELS", fill=charcoal, font=f_dir2, anchor="mm")
-    _draw_arrow(d, 420, 182, 92, 182, charcoal, thick=18, head=44)
-    atlas.paste(_weather_stencil(im, 2041), (512, 256))
-
-    # 6. Directional A SITE -> (0, 512, 512, 768)
-    im = Image.new("RGBA", (512, 256), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.text((228, 96), "A SITE", fill=red, font=f_dir, anchor="mm")
-    _draw_arrow(d, 96, 182, 422, 182, red, thick=18, head=44)
-    atlas.paste(_weather_stencil(im, 2051), (0, 512))
-
-    # 7. SHORT ^ -> (512, 512, 1024, 768)
-    im = Image.new("RGBA", (512, 256), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.text((210, 134), "SHORT", fill=charcoal, font=f_dir, anchor="mm")
-    _draw_arrow(d, 420, 208, 420, 56, charcoal, thick=18, head=42)
-    atlas.paste(_weather_stencil(im, 2061), (512, 512))
+    # Enamel navigation plaques: one bold station letter and a high-contrast
+    # arrow, with a cream border, mounting bolts and weathered paint.
+    for i, (zone, label, direction, tint) in enumerate([
+        ('A', 'LONG', 'right', (137,55,40)),
+        ('B', 'TUNNELS', 'left', (19,74,82)),
+        ('A', 'SITE', 'right', (137,55,40)),
+        ('A', 'SHORT', 'right', (137,55,40)),
+    ]):
+        im = Image.new("RGBA", (512, 256))
+        d = ImageDraw.Draw(im)
+        milk = (244,225,184)
+        d.rounded_rectangle((5,10,507,246),radius=15,fill=(40,37,33))
+        d.rounded_rectangle((9,14,503,240),radius=12,fill=tint,outline=milk,width=6)
+        for px in [25,487]:
+            for py in [31,221]:
+                d.ellipse((px-4,py-4,px+4,py+4), fill=(164,157,133))
+        x = 397 if direction=='left' else 110
+        d.rectangle((x-68,45,x+68,208), fill=milk)
+        d.text((x,124),zone,font=_load_bold_font(148),anchor="mm",fill=tint)
+        m = 178 if direction=='left' else 333
+        d.text((m,87),label,font=_load_bold_font(54 if len(label)>5 else 72),anchor="mm",fill=milk)
+        step = -111 if direction=='left' else 111
+        _draw_arrow(d,m-step,167,m+step,167,milk,thick=16,head=53)
+        # Keep the sign opaque enough to read at the other end of the street.
+        color = np.array(im)
+        worn = np.asarray(_weather_stencil(im,2101+i))
+        color[:,:,:3] = worn[:,:,:3]
+        color[:,:,3] = np.clip(color[:,:,3]*.83 + worn[:,:,3]*.17, 0, 255).astype(np.uint8)
+        atlas.paste(Image.fromarray(color), ((i % 2)*512, 256 + (i//2)*256))
 
     atlas.save(OUT_DIR / "stencils_atlas.png", optimize=True)
 
 
+def gen_climate() -> None:
+    """Tileable low-frequency wear field shared by walls, paving and the sky."""
+    shape = fbm(SIZE, 5, 7, 2350, .61)
+    flakes = fbm(SIZE, 21, 5, 2352, .72)
+    streaks = fbm_aniso(SIZE, 39, 4, 4, 2354, .64)
+    climate = np.stack((shape, flakes, streaks), axis=2)
+    Image.fromarray(np.clip(128 + (climate - .5)*398, 0, 255).astype(np.uint8)).save(OUT_DIR / 'climate.png')
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    gen_climate()
     gen_sand_floor()
     gen_asphalt_road()
     gen_cobble()

@@ -222,47 +222,32 @@ static func build_palm_meshes() -> Dictionary:
 		prev_col = col
 
 	var crown := Vector3(sin(PI * 0.72) * 0.72, total_h - 0.15, (1.0 - cos(PI * 0.55)) * 0.34)
-	var tier_specs := [
-		{"count": 7, "yaw_off": 0.0, "len": 3.45, "lift": 1.35, "drop": 1.45, "col_base": Color("#466135"), "col_tip": Color("#6d8448")},
-		{"count": 6, "yaw_off": 0.45, "len": 3.05, "lift": 0.55, "drop": 2.05, "col_base": Color("#4b5f34"), "col_tip": Color("#8b7f4a")},
-	]
-	for tier in tier_specs:
-		var count: int = tier["count"]
-		var flen: float = tier["len"]
-		var lift: float = tier["lift"]
-		var drop: float = tier["drop"]
-		var c0: Color = tier["col_base"]
-		var c1: Color = tier["col_tip"]
-		for f in count:
-			var yaw: float = tier["yaw_off"] + float(f) / float(count) * TAU + sin(float(f) * 2.3) * 0.12
-			var dir := Vector3(cos(yaw), 0.0, sin(yaw))
-			var side := Vector3(-sin(yaw), 0.0, cos(yaw))
-			var segs := 5
-			var prev_c := crown
-			var prev_l := crown
-			var prev_r := crown
-			for s in range(1, segs + 1):
-				var t := float(s) / float(segs)
-				var arch_y := lift * sin(t * PI * 0.75) - drop * (t * t)
-				var w := maxf(sin(pow(t, 0.72) * PI) * 0.62, 0.05)
-				var spine := crown + dir * (t * flen) + Vector3.UP * arch_y
-				var droop_v := Vector3.DOWN * (w * 0.32)
-				var pt_l := spine - side * w + droop_v
-				var pt_r := spine + side * w + droop_v
-				var col := c0.lerp(c1, t)
-				if s == 1:
-					fronds.push_tri(prev_c, pt_l, spine, Vector3.UP, col)
-					fronds.push_tri(prev_c, spine, pt_r, Vector3.UP, col)
-					fronds.push_tri(prev_c, spine, pt_l, Vector3.DOWN, col)
-					fronds.push_tri(prev_c, pt_r, spine, Vector3.DOWN, col)
-				else:
-					fronds.push_quad(prev_c, prev_l, pt_l, spine, Vector3.UP, col)
-					fronds.push_quad(prev_c, spine, pt_r, prev_r, Vector3.UP, col)
-					fronds.push_quad(prev_c, spine, pt_l, prev_l, Vector3.DOWN, col)
-					fronds.push_quad(prev_c, prev_r, pt_r, spine, Vector3.DOWN, col)
-				prev_c = spine
-				prev_l = pt_l
-				prev_r = pt_r
+	# Feathered crowns. A narrow central rachis holds V-shaped, tapering pinnae;
+	# open gaps give the backlit silhouette a fringe without alpha or billboards.
+	for f in 17:
+		var yaw := float(f) * 2.3999632
+		var dir := Vector3(cos(yaw), 0.0, sin(yaw))
+		var side := Vector3(-sin(yaw), 0.0, cos(yaw))
+		var tier := float(f) / 16.0
+		var span := 2.33 + sin(tier * PI * 0.83) * 1.21 + cos(yaw * 3.0) * 0.25
+		var lift := 2.59 - 1.41 * tier + sin(yaw * 4.0) * 0.21
+		var fall := 0.12 + 2.18 * tier
+		var base := Color("#315039").lerp(Color("#677339"), tier)
+		var last := crown
+		for k in 7:
+			var t := (k + 1.0) / 7.0
+			var next := crown + dir * span * t + Vector3.UP * (lift * sin(t * 2.23) - fall * t * t)
+			var width := 0.09 + 0.57 * sin(pow(t, 0.72) * 3.0)
+			var spine := side * (0.048 - t * 0.033)
+			fronds.push_quad(last - spine, last + spine, next + spine, next - spine, Vector3.UP, base.lightened(0.13))
+			for sign_side: float in [-1.0, 1.0]:
+				var out := side * sign_side * width + dir * (0.25 + t * 0.50) - Vector3.UP * (0.14 + width * 0.58)
+				var tip := last.lerp(next, 0.52) + out
+				var middle := tip.lerp(next, 0.20) + Vector3.UP * 0.045
+				var tint := base.lerp(Color("#9ca750"), t * 0.55 + sin(yaw + t * 16.0) * 0.11)
+				fronds.push_tri(last, next, middle, Vector3.UP, tint)
+				fronds.push_tri(last, middle, tip, Vector3.UP, tint.lightened(0.06))
+			last = next
 
 	return {
 		"trunk": trunk.build(),
