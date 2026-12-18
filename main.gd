@@ -3115,40 +3115,46 @@ func _update_player_stats(spread: float) -> void:
 
 
 func _update_ammo(actor: TrialFighter = local_player) -> void:
-	var info := "观战模式"
+	var title := "观战模式"
+	var detail := ""
+	var magazine := ""
 	var uinfo := ""
 	if actor != null:
 		if actor.weapon == Fighter.KNIFE:
-			info = "3  近战刀    左划 34 / 右捅 55"
+			title = "3  近战刀"
+			detail = "左划 34 / 右捅 55"
 		elif actor.weapon == Fighter.FLASH:
-			info = "4  闪光弹    %d 颗（左远/右近）" % actor.grenades[0]
+			title = "4  闪光弹"
+			detail = "%d 颗（左远/右近）" % actor.grenades[0]
 		elif actor.weapon == Fighter.SMOKE:
-			info = "5  烟雾弹    %d 颗（左远/右近）" % actor.grenades[1]
+			title = "5  烟雾弹"
+			detail = "%d 颗（左远/右近）" % actor.grenades[1]
 		elif actor.weapon == Fighter.C4:
-			info = "6  C4 炸药包    包点左键/E 安放"
+			title = "6  C4 炸药包"
+			detail = "包点左键/E 安放"
 		elif actor.weapon == Fighter.AWP:
-			var scope_tag := "" if actor.zoom_level == 0 else ("  2×镜" if actor.zoom_level >= 2 else "  1×镜")
-			info = "1  AWP 狙击枪    %02d / %02d%s" % [actor.rounds[Fighter.AWP], Fighter.CAPACITY[Fighter.AWP], scope_tag]
-			if actor.reloading > 0.0:
-				info += "  换弹"
+			title = "1  AWP 狙击枪"
+			if actor.zoom_level > 0:
+				detail = "2×镜" if actor.zoom_level >= 2 else "1×镜"
 		elif actor.weapon == Fighter.M4A1S:
-			var sil_tag := "消音" if actor.m4_silenced else "无消音"
-			info = "1  M4A1-S（%s）    %02d / %02d" % [sil_tag, actor.rounds[Fighter.M4A1S], Fighter.CAPACITY[Fighter.M4A1S]]
-			if actor.silencer_timer > 0.0:
-				info += "  装消音" if actor.silencer_target_attached() else "  拆消音"
-			elif actor.reloading > 0.0:
-				info += "  换弹"
+			title = "1  M4A1-S（%s）" % ("消音" if actor.m4_silenced else "无消音")
 		else:
-			var label := "1  AK-47" if actor.weapon == Fighter.RIFLE else "2  USP-S"
-			info = "%s    %02d / %02d" % [label, actor.rounds[actor.weapon], Fighter.CAPACITY[actor.weapon]]
-			if actor.reloading > 0.0:
-				info += "  换弹"
-		uinfo = "4 闪光×%d  ·  5 烟雾×%d  ·  B 选枪" % [actor.grenades[0], actor.grenades[1]]
+			title = "1  AK-47" if actor.weapon == Fighter.RIFLE else "2  USP-S"
+		if Fighter.is_gun(actor.weapon):
+			magazine = "    %02d / %02d" % [actor.rounds[actor.weapon], Fighter.CAPACITY[actor.weapon]]
+			if actor.weapon == Fighter.M4A1S and actor.silencer_timer > 0.0:
+				detail = "装消音" if actor.silencer_target_attached() else "拆消音"
+			elif actor.reloading > 0.0:
+				detail += "换弹" if detail.is_empty() else "  换弹"
+		uinfo = "4 闪光×%d · 5 烟雾×%d · B 选枪" % [actor.grenades[0], actor.grenades[1]]
 		if actor.has_c4:
-			uinfo += "  ·  6 C4"
+			uinfo += " · 6 C4"
+	var info := title + magazine
+	if not detail.is_empty():
+		info += ("    " if magazine.is_empty() else "  ") + detail
 	if info != _last_info:
 		_last_info = info
-		hud.ammo_label.text = info
+		hud.set_weapon_info(info, actor, title, detail)
 	if uinfo != _last_util_info:
 		_last_util_info = uinfo
 		hud.util_label.text = uinfo

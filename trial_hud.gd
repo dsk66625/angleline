@@ -25,6 +25,7 @@ signal quit_requested
 
 const Reticle = preload("res://crosshair.gd")
 const Radar = preload("res://radar_hud.gd")
+const Readouts = preload("res://hud_readouts.gd")
 const Dust2Arena = preload("res://dust2_world.gd")
 const DuelMatch = preload("res://duel_match.gd")
 const GREEN := Color("#cdff7a")
@@ -36,8 +37,8 @@ const TEAM_B_COLOR := Color("#8ad2df")
 const DAMAGE_FLASH_SECONDS := 0.28
 const KILLFEED_SECONDS := 3.5
 const TEAM_KILLFEED_SECONDS := 4.5
-const PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · Ctrl 蹲 · Shift 静步 · 1-3 武器 · B 选枪 · Q 切枪 · 4/5 闪烟 · N 小地图 · Esc 设置"
-const DUST2_PRACTICE_KEYS := "WASD 移动 · 空格/滚轮跳 · 1-3 武器 · B 选枪 · Q 切枪 · 4/5 闪烟 · N 小地图 · F2 复位 · F3 换点 · Esc 设置"
+const PRACTICE_KEYS := "WASD 移动 · 空格/滚轮 跳 · Ctrl 蹲 · Shift 静步 · 1-3 武器 · B 选枪 · Q 切枪 · 4/5 闪烟 · N 小地图 · Esc 设置"
+const DUST2_PRACTICE_KEYS := "WASD 移动 · 空格/滚轮 跳 · 1-3 武器 · B 选枪 · Q 切枪 · 4/5 闪烟 · N 小地图 · F2 复位 · F3 换点 · Esc 设置"
 const MP_KEYS := "WASD 移动 · 1-3 武器 · B 选枪 · Q 切枪 · 4/5 闪烟 · 6/E 安拆C4 · N 小地图 · M 选边 · Tab 计分板 · Esc 房间"
 enum Page { GENERAL, CROSSHAIR, DUEL }
 const CAPS := [0, 60, 120, 144, 165, 240, 360, 480, -1]
@@ -117,7 +118,8 @@ class _ScopeReticle extends Control:
 
 var frame_label: Label
 var rig_label: Label
-var ammo_label: Label
+var ammo_label: Readouts.WeaponName
+var _magazine: Readouts.Meter
 var util_label: Label
 var status_label: Label
 var hit_label: Label
@@ -138,6 +140,8 @@ var _flash_fade_max := 1.0
 var _bomb_panel: PanelContainer
 var _bomb_label: Label
 var _bomb_bar: ProgressBar
+var _bomb_fill: StyleBoxFlat
+var _bomb_back: StyleBoxFlat
 var _veil: ColorRect
 var _center: CenterContainer
 var _sense: LineEdit
@@ -214,13 +218,14 @@ var _hosting := false
 var _room_in := false
 var _score_panel: PanelContainer
 var _round_label: Label
-var _score_label: Label
+var _score_line: Readouts.Score
 var _round_result: Label
-var _health_label: Label
+var _health: Readouts.Meter
 var _spec_panel: PanelContainer
 var _spec_label: Label
 var _damage_edge: ColorRect
 var _killfeed: PanelContainer
+var _killfeed_offset: MarginContainer
 var _kill_label: Label
 var _combat_epoch := -1
 var _combat_health := 0
@@ -255,7 +260,7 @@ var _sb_b_title: Label
 var _sb_a_rows: VBoxContainer
 var _sb_b_rows: VBoxContainer
 var _sb_footer: Label
-var _keys: Label
+var _keys: Readouts.KeyHints
 var _settings_profile: Label
 var _settings_error: Label
 var _general_page: VBoxContainer
@@ -316,6 +321,10 @@ func fit_render_size(render_size: Vector2i) -> void:
 	_root.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	_root.scale = Vector2.ONE * ui_scale
 	_root.size = Vector2(render_size) / ui_scale
+	# Keep the equipment panel clear of the scope magnification badge on 4:3.
+	var compact := _root.size.x < 1060.0
+	ammo_label.fit(compact)
+	util_label.add_theme_font_size_override("font_size", 12 if compact else 13)
 	if _scope_mask != null and _scope_mask.material is ShaderMaterial:
 		(_scope_mask.material as ShaderMaterial).set_shader_parameter("aspect", float(render_size.x) / maxf(float(render_size.y), 1.0))
 	if _scope_reticle != null and _scope_reticle.visible:
@@ -354,8 +363,10 @@ func _panel(parent: Node, fill: Color, outline: Color, x: float, y: float) -> Pa
 
 
 func _build_in_game() -> void:
+	var hud_theme := Readouts.make_theme()
 	_marker_layer = Control.new()
 	_root.add_child(_marker_layer)
+	_marker_layer.theme = hud_theme
 	_marker_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_marker_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for _i in 15:
@@ -383,12 +394,14 @@ func _build_in_game() -> void:
 	_flash_overlay.hide()
 	var overlay := MarginContainer.new()
 	_root.add_child(overlay)
+	overlay.theme = hud_theme
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["left", "top", "right", "bottom"]:
-		overlay.add_theme_constant_override("margin_" + side, 22)
+		overlay.add_theme_constant_override("margin_" + side, 16)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var layout := VBoxContainer.new()
 	overlay.add_child(layout)
+	layout.add_theme_constant_override("separation", 8)
 	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var top := HBoxContainer.new()
 	var bottom := HBoxContainer.new()
@@ -408,12 +421,18 @@ func _build_in_game() -> void:
 
 	var top_left := VBoxContainer.new()
 	top_left.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	top_left.add_theme_constant_override("separation", 6)
+	top_left.add_theme_constant_override("separation", 1)
 	top_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(top_left)
 	radar = Radar.new()
 	top_left.add_child(radar)
-	var title := _panel(top_left, Color("#19272bd9"), Color("#53696a"), 10, 6)
+	var title := PanelContainer.new()
+	var title_bg := _box(Color("#0c1a21dc"), GREEN, 8, 4)
+	title_bg.set_corner_radius_all(0)
+	title_bg.set_border_width_all(0)
+	title_bg.border_width_left = 3
+	title.add_theme_stylebox_override("panel", title_bg)
+	top_left.add_child(title)
 	title.custom_minimum_size.x = Radar.RADAR_SIZE + 8
 	title.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -421,7 +440,9 @@ func _build_in_game() -> void:
 	title_stack.add_theme_constant_override("separation", 1)
 	title.add_child(title_stack)
 	title_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	title_stack.add_child(_label("角线   ANGLELINE", 14, GREEN))
+	var brand := _label("角线    ANGLELINE", 14, GREEN)
+	brand.add_theme_font_override("font", overlay.theme.get_font("figures", "Control"))
+	title_stack.add_child(brand)
 	status_label = _label("离线练习", 12, PAPER)
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title_stack.add_child(status_label)
@@ -431,65 +452,70 @@ func _build_in_game() -> void:
 	top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_right.add_theme_constant_override("separation", 6)
 	top.add_child(top_right)
-	frame_label = _label("", 15, PAPER)
+	frame_label = _label("", 14, PAPER)
 	top_right.add_child(frame_label)
+	frame_label.size_flags_horizontal = Control.SIZE_SHRINK_END
 	frame_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	frame_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	frame_label.add_theme_color_override("font_shadow_color", Color("#11181a"))
-	frame_label.add_theme_constant_override("shadow_offset_y", 1)
+	frame_label.add_theme_font_override("font", overlay.theme.get_font("figures", "Control"))
+	frame_label.add_theme_color_override("font_outline_color", Color("#0d171edd"))
+	frame_label.add_theme_constant_override("outline_size", 3)
 	_build_killfeed(top_right)
 
-	var telemetry := _panel(bottom, Color("#19272bd9"), Color("#53696a"), 13, 8)
-	telemetry.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var telemetry := _instrument_row(bottom, false)
+	_health = Readouts.Meter.new(true)
+	telemetry.add_child(_health)
 	var stats := VBoxContainer.new()
 	telemetry.add_child(stats)
 	stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_health_label = _label("", 19, Color.WHITE)
-	stats.add_child(_health_label)
-	_health_label.hide()
-	rig_label = _label("", 16, PAPER)
+	stats.alignment = BoxContainer.ALIGNMENT_CENTER
+	rig_label = _label("", 16, Readouts.WHITE)
 	stats.add_child(rig_label)
-	position_label = _label("", 13, MUTED)
+	position_label = _label("", 13, Readouts.HINT)
 	stats.add_child(position_label)
 	_spacer(bottom)
-	var kit := _panel(bottom, Color("#19272bd9"), Color("#53696a"), 16, 8)
-	kit.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var kit := _instrument_row(bottom, true)
 	var kit_stack := VBoxContainer.new()
 	kit_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	kit_stack.add_theme_constant_override("separation", 2)
+	kit_stack.alignment = BoxContainer.ALIGNMENT_CENTER
 	kit.add_child(kit_stack)
-	ammo_label = _label("", 22, GREEN)
+	ammo_label = Readouts.WeaponName.new()
 	kit_stack.add_child(ammo_label)
-	ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	util_label = _label("4 闪光×1  ·  5 烟雾×1", 13, MUTED)
+	util_label = _label("", 13, Readouts.HINT)
 	util_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	kit_stack.add_child(util_label)
-	var key_panel := _panel(layout, Color("#19272bd9"), Color("#53696a"), 9, 4)
-	key_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	key_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_keys = _label(PRACTICE_KEYS, 13, PAPER)
-	_keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	key_panel.add_child(_keys)
+	_magazine = Readouts.Meter.new(false)
+	kit.add_child(_magazine)
+	_keys = Readouts.KeyHints.new()
+	_keys.text = PRACTICE_KEYS
+	layout.add_child(_keys)
 
 	var score_anchor := CenterContainer.new()
 	_root.add_child(score_anchor)
+	score_anchor.theme = overlay.theme
 	score_anchor.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	score_anchor.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	score_anchor.offset_top = 22
+	score_anchor.offset_top = 16
 	score_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_score_panel = _panel(score_anchor, Color("#19272bf0"), Color("#53696a"), 18, 7)
+	_score_panel = _panel(score_anchor, Color("#0b181ef0"), Color("#203a42ae"), 0, 5)
 	_score_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var score_stack := VBoxContainer.new()
 	score_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	score_stack.add_theme_constant_override("separation", 1)
+	score_stack.add_theme_constant_override("separation", 3)
 	_score_panel.add_child(score_stack)
-	_round_label = _label("", 13, MUTED)
-	_score_label = _label("", 21, PAPER)
-	_round_result = _label("", 15, GREEN)
-	for label in [_round_label, _score_label, _round_result]:
+	_round_label = _label("", 13, Readouts.HINT)
+	_score_line = Readouts.Score.new()
+	_round_result = _label("", 14, GREEN)
+	for label in [_round_label, _round_result]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		score_stack.add_child(label)
+		label.add_theme_stylebox_override("normal", _box(Color.TRANSPARENT, Color.TRANSPARENT, 12, 0))
+	score_stack.add_child(_round_label)
+	score_stack.add_child(_score_line)
+	score_stack.add_child(_round_result)
 	_score_panel.hide()
+	_score_panel.resized.connect(_place_killfeed)
+	_root.resized.connect(_place_killfeed)
 
 	crosshair = Reticle.new()
 	_root.add_child(crosshair)
@@ -497,6 +523,7 @@ func _build_in_game() -> void:
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hit_label = _label("", 15, GREEN)
 	_root.add_child(hit_label)
+	hit_label.theme = hud_theme
 	hit_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	hit_label.offset_top = 29
 	hit_label.offset_left = -110
@@ -508,12 +535,19 @@ func _build_in_game() -> void:
 
 	var bomb_anchor := CenterContainer.new()
 	_root.add_child(bomb_anchor)
+	bomb_anchor.theme = hud_theme
 	bomb_anchor.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	bomb_anchor.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	bomb_anchor.offset_top = 38
 	bomb_anchor.offset_bottom = 104
 	bomb_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bomb_panel = _panel(bomb_anchor, Color("#152226e8"), TEAM_A_COLOR, 16, 8)
+	_bomb_panel = PanelContainer.new()
+	bomb_anchor.add_child(_bomb_panel)
+	_bomb_back = _box(Color("#0c1a21e8"), TEAM_A_COLOR, 14, 7)
+	_bomb_back.set_corner_radius_all(0)
+	_bomb_back.set_border_width_all(0)
+	_bomb_back.border_width_left = 3
+	_bomb_panel.add_theme_stylebox_override("panel", _bomb_back)
 	_bomb_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var bomb_stack := VBoxContainer.new()
 	bomb_stack.custom_minimum_size.x = 260
@@ -527,12 +561,35 @@ func _build_in_game() -> void:
 	_bomb_bar.min_value = 0.0
 	_bomb_bar.max_value = 1.0
 	_bomb_bar.show_percentage = false
-	_bomb_bar.custom_minimum_size.y = 10
+	_bomb_bar.custom_minimum_size.y = 6
 	_bomb_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bomb_bar.add_theme_stylebox_override("background", _box(Color("#0d1518"), Color("#3e5456"), 0, 0))
-	_bomb_bar.add_theme_stylebox_override("fill", _box(TEAM_A_COLOR, TEAM_A_COLOR, 0, 0))
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color("#425960")
+	_bomb_fill = StyleBoxFlat.new()
+	_bomb_fill.bg_color = TEAM_A_COLOR
+	_bomb_bar.add_theme_stylebox_override("background", track)
+	_bomb_bar.add_theme_stylebox_override("fill", _bomb_fill)
 	bomb_stack.add_child(_bomb_bar)
 	_bomb_panel.hide()
+
+
+func _instrument_row(parent: HBoxContainer, right: bool) -> HBoxContainer:
+	var plate := Readouts.SidePanel.new(right)
+	parent.add_child(plate)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 12)
+	plate.add_child(row)
+	return row
+
+
+func set_weapon_info(summary: String, actor: TrialFighter, title: String, detail: String) -> void:
+	var item := actor.weapon if actor != null else -1
+	ammo_label.show_item(summary, item, title, detail)
+	if TrialFighter.is_gun(item):
+		_magazine.update(actor.rounds[item], TrialFighter.CAPACITY[item])
+	else:
+		_magazine.hide()
 
 
 func _build_team_modal() -> void:
@@ -912,13 +969,12 @@ func set_bomb_prompt(text: String, progress: float = -1.0, is_defuse: bool = fal
 		return
 	_bomb_label.text = text
 	_bomb_bar.visible = progress >= 0.0
+	var col := TEAM_B_COLOR if is_defuse and progress >= 0.0 else TEAM_A_COLOR
+	if _bomb_back.border_color != col:
+		_bomb_fill.bg_color = col
+		_bomb_back.border_color = col
 	if progress >= 0.0:
 		_bomb_bar.value = clampf(progress, 0.0, 1.0)
-		var col := TEAM_B_COLOR if is_defuse else TEAM_A_COLOR
-		_bomb_bar.add_theme_stylebox_override("fill", _box(col, col, 0, 0))
-		_bomb_panel.add_theme_stylebox_override("panel", _box(Color("#152226e8"), col, 16, 8))
-	else:
-		_bomb_panel.add_theme_stylebox_override("panel", _box(Color("#152226e8"), TEAM_A_COLOR, 16, 8))
 	_bomb_panel.show()
 
 
@@ -943,12 +999,28 @@ func _build_damage_edge() -> void:
 
 
 func _build_killfeed(column: VBoxContainer) -> void:
-	_killfeed = _panel(column, Color("#19272bf0"), Color("#617775"), 12, 5)
+	_killfeed_offset = MarginContainer.new()
+	_killfeed_offset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(_killfeed_offset)
+	_killfeed = _panel(_killfeed_offset, Color("#0e1a20e8"), Color("#304047bd"), 10, 5)
 	_killfeed.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_killfeed.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_kill_label = _label("", 15, PAPER)
+	_kill_label = _label("", 14, PAPER)
 	_killfeed.add_child(_kill_label)
 	_killfeed.hide()
+	_killfeed.resized.connect(_place_killfeed)
+	_killfeed.visibility_changed.connect(_place_killfeed)
+
+
+func _place_killfeed() -> void:
+	# At 4:3 a long pair of names can reach the score. Only shift the feed
+	# when needed, so the top right stays compact on wider screens.
+	if _score_panel == null or not _killfeed.visible:
+		return
+	var free_width := (_root.size.x - _score_panel.size.x) * 0.5 - 24.0
+	var drop := ceili(_score_panel.size.y + 8.0) if _killfeed.size.x > free_width else 0
+	if _killfeed_offset.get_theme_constant("margin_top") != drop:
+		_killfeed_offset.add_theme_constant_override("margin_top", drop)
 
 
 func _spacer(parent: Container) -> void:
@@ -1518,7 +1590,7 @@ func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 	var playing := not state.is_empty()
 	_score_panel.visible = playing
 	if not playing:
-		_health_label.hide()
+		_health.hide()
 		_clear_combat_feedback()
 		_room_result.hide()
 		_start_match_button.hide()
@@ -1529,15 +1601,14 @@ func set_duel_state(state: Dictionary, local_slot: int, is_host: bool) -> void:
 	if state.get("mode", "bot") == "team":
 		_set_team_state(state, local_slot, is_host)
 		return
-	_health_label.show()
 	var score = state["score"]
 	var health: int = state["hp"][local_slot]
 	_update_combat_feedback(state, local_slot, health)
 	var arena_label := "Dust2" if state.get("map", "D01") == "DUST2" else "D/01"
 	_round_label.text = "%s   ·   第 %d 回合   ·   先赢 %d 回合" % [arena_label, state["round"], int(state.get("win_score", DuelMatch.WIN_SCORE))]
-	_score_label.text = "我方  %d    —    %d  对手" % [score[local_slot], score[1 - local_slot]]
-	_health_label.text = "生命  %d" % health
-	_health_label.modulate = Color("#ffac92") if health <= 30 else GREEN
+	_round_label.add_theme_color_override("font_color", Readouts.HINT)
+	_score_line.set_sides("我方", "对手", score[local_slot], score[1 - local_slot], local_slot == DuelMatch.TEAM_B)
+	_health.update(health, DuelMatch.MAX_HP)
 	var phase: String = state["phase"]
 	var winner: int = state["winner"]
 	var result := ""
@@ -1591,10 +1662,10 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 	var my_alive := bool(me.get("alive", false))
 	var my_hp := int(me.get("hp", 0))
 
-	_health_label.visible = my_team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]
-	if _health_label.visible:
-		_health_label.text = ("生命  %d" % my_hp) if my_alive else "已阵亡（观战中）"
-		_health_label.modulate = Color("#ffac92") if my_hp <= 30 or not my_alive else GREEN
+	if my_team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
+		_health.update(my_hp, DuelMatch.MAX_HP, not my_alive)
+	else:
+		_health.hide()
 	_update_team_combat_feedback(state, my_hp, my_alive)
 
 	# Partition players into rosters sorted (humans first, then bots).
@@ -1627,10 +1698,10 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 			list_spec.append(entry)
 
 	# Top HUD score banner (with Dust2 Bomb clock / C4 alert!).
-	_round_label.add_theme_color_override("font_color", MUTED)
+	_round_label.add_theme_color_override("font_color", Readouts.HINT)
 	if phase == "waiting":
 		_round_label.text = "%s   ·   热身选边   ·   先赢 %d 回合" % [arena_label, target_win]
-		_score_label.text = "%s (%d人)    热身    (%d人) %s" % [label_a, list_a.size(), list_b.size(), label_b]
+		_score_line.set_sides("%s  %d人" % [label_a, list_a.size()], "%d人  %s" % [list_b.size(), label_b])
 	else:
 		if is_bomb and bstate == "planted":
 			var fuse_s := ceili(float(int(bomb.get("fuse_ticks", 0))) / 128.0)
@@ -1641,8 +1712,8 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 			_round_label.text = "%s   ·   第 %d 回合   ·   剩余 %s" % [arena_label, int(state["round"]), clk]
 		else:
 			_round_label.text = "%s   ·   第 %d 回合   ·   先赢 %d 回合" % [arena_label, int(state["round"]), target_win]
-		_score_label.text = "%s (%d/%d)   %d  —  %d   (%d/%d) %s" % [
-			short_a, alive_a, list_a.size(), int(score[0]), int(score[1]), alive_b, list_b.size(), short_b]
+		_score_line.set_sides("%s   %d/%d" % [short_a, alive_a, list_a.size()],
+			"%d/%d   %s" % [alive_b, list_b.size(), short_b], int(score[0]), int(score[1]))
 
 	var result := ""
 	if phase == "waiting":
