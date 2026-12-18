@@ -424,6 +424,10 @@ func tick(dt: float, player: TrialFighter, look_delta: Vector2) -> void:
 		if _weapon == TrialFighter.KNIFE:
 			var kdep := _knife_deploy_pose(p)
 			pos += kdep[0]
+			# Extend the wrist during the ring spin. Otherwise the tip sweeps
+			# within 12 mm of the camera and grows beyond the edge of the frame.
+			var extension := smoothstep(0.07, 0.30, p) * (1.0 - smoothstep(0.37, 0.64, p))
+			pos += Vector3(-0.027, -0.021, -0.166) * extension
 			knife_q = kdep[1] * knife_q
 		else:
 			var left := pow(1.0 - p, 2.0)
