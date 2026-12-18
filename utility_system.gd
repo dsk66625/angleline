@@ -20,36 +20,36 @@ const SMOKE_TOTAL_TICKS := SMOKE_HOLD_TICKS + SMOKE_FADE_TICKS
 const SMOKE_RADIUS := 4.1
 const SMOKE_HEIGHT_OFFSET := 1.35
 
-# 28-puff dense overlapping tactical plume (unit sphere offsets + puff scale + vertical shade).
+# 28-puff dense overlapping tactical plume (unit sphere offsets + puff scale).
 const SMOKE_PUFFS := [
-	[Vector3(0.0, 0.08, 0.0), 0.60, 0.90],
-	[Vector3(0.44, -0.08, 0.14), 0.54, 0.94],
-	[Vector3(-0.44, -0.08, -0.12), 0.54, 0.94],
-	[Vector3(0.14, -0.08, 0.44), 0.54, 0.92],
-	[Vector3(-0.16, -0.08, -0.44), 0.54, 0.92],
-	[Vector3(0.35, -0.04, -0.35), 0.50, 0.95],
-	[Vector3(-0.35, -0.04, 0.35), 0.50, 0.95],
-	[Vector3(0.32, 0.24, 0.24), 0.48, 1.00],
-	[Vector3(-0.32, 0.24, -0.24), 0.48, 1.00],
-	[Vector3(0.24, 0.24, -0.32), 0.48, 0.98],
-	[Vector3(-0.24, 0.24, 0.32), 0.48, 0.98],
-	[Vector3(0.0, 0.38, 0.0), 0.52, 1.04],
-	[Vector3(0.58, -0.16, -0.10), 0.46, 0.88],
-	[Vector3(-0.58, -0.16, 0.10), 0.46, 0.88],
-	[Vector3(0.08, -0.16, 0.58), 0.46, 0.88],
-	[Vector3(-0.08, -0.16, -0.58), 0.46, 0.88],
-	[Vector3(0.44, 0.12, -0.44), 0.44, 0.96],
-	[Vector3(-0.44, 0.12, 0.44), 0.44, 0.96],
-	[Vector3(0.0, -0.18, 0.0), 0.58, 0.84],
-	[Vector3(0.52, 0.06, 0.34), 0.42, 0.94],
-	[Vector3(-0.52, 0.06, -0.34), 0.42, 0.94],
-	[Vector3(-0.34, 0.06, 0.52), 0.42, 0.94],
-	[Vector3(0.34, 0.06, -0.52), 0.42, 0.94],
-	[Vector3(0.18, 0.44, 0.16), 0.38, 1.03],
-	[Vector3(-0.18, 0.44, -0.16), 0.38, 1.03],
-	[Vector3(-0.18, 0.42, 0.20), 0.36, 1.01],
-	[Vector3(0.20, 0.42, -0.18), 0.36, 1.01],
-	[Vector3(0.0, 0.20, 0.38), 0.42, 0.97],
+	[Vector3(0.0, 0.08, 0.0), 0.60],
+	[Vector3(0.44, -0.08, 0.14), 0.54],
+	[Vector3(-0.44, -0.08, -0.12), 0.54],
+	[Vector3(0.14, -0.08, 0.44), 0.54],
+	[Vector3(-0.16, -0.08, -0.44), 0.54],
+	[Vector3(0.35, -0.04, -0.35), 0.50],
+	[Vector3(-0.35, -0.04, 0.35), 0.50],
+	[Vector3(0.32, 0.24, 0.24), 0.48],
+	[Vector3(-0.32, 0.24, -0.24), 0.48],
+	[Vector3(0.24, 0.24, -0.32), 0.48],
+	[Vector3(-0.24, 0.24, 0.32), 0.48],
+	[Vector3(0.0, 0.38, 0.0), 0.52],
+	[Vector3(0.58, -0.16, -0.10), 0.46],
+	[Vector3(-0.58, -0.16, 0.10), 0.46],
+	[Vector3(0.08, -0.16, 0.58), 0.46],
+	[Vector3(-0.08, -0.16, -0.58), 0.46],
+	[Vector3(0.44, 0.12, -0.44), 0.44],
+	[Vector3(-0.44, 0.12, 0.44), 0.44],
+	[Vector3(0.0, -0.18, 0.0), 0.58],
+	[Vector3(0.52, 0.06, 0.34), 0.42],
+	[Vector3(-0.52, 0.06, -0.34), 0.42],
+	[Vector3(-0.34, 0.06, 0.52), 0.42],
+	[Vector3(0.34, 0.06, -0.52), 0.42],
+	[Vector3(0.18, 0.44, 0.16), 0.38],
+	[Vector3(-0.18, 0.44, -0.16), 0.38],
+	[Vector3(-0.18, 0.42, 0.20), 0.36],
+	[Vector3(0.20, 0.42, -0.18), 0.36],
+	[Vector3(0.0, 0.20, 0.38), 0.42],
 ]
 
 var projectiles: Array[Dictionary] = []
@@ -67,7 +67,6 @@ var _c4_beep_timer := 0.0
 var _c4_led_flash := 0.0
 
 var _puff_mesh: SphereMesh
-var _smoke_shader: Shader
 var _flash_body_mesh: CylinderMesh
 var _smoke_body_mesh: CylinderMesh
 var _band_mesh: CylinderMesh
@@ -90,55 +89,6 @@ func _build_shared_assets() -> void:
 	_puff_mesh.height = SMOKE_RADIUS * 2.0
 	_puff_mesh.radial_segments = 18
 	_puff_mesh.rings = 12
-
-	_smoke_shader = Shader.new()
-	_smoke_shader.code = """
-		shader_type spatial;
-		render_mode unshaded, cull_back, depth_draw_opaque;
-		uniform float fade_alpha : hint_range(0.0, 1.0) = 1.0;
-		uniform vec3 cloud_center = vec3(0.0);
-		varying vec3 v_world;
-		varying vec3 v_wnorm;
-
-		float billow(vec3 p) {
-			float n1 = sin(p.x * 1.15 + p.z * 0.85) * cos(p.y * 1.35 - p.x * 0.65);
-			float n2 = sin(p.z * 2.35 - p.y * 1.90 + p.x * 1.10) * 0.5;
-			float n3 = cos(p.x * 3.80 + p.y * 3.10 - p.z * 2.75) * 0.25;
-			return (n1 + n2 + n3) * 0.55;
-		}
-
-		void vertex() {
-			vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-			float w = billow(wpos * 0.55 + vec3(0.0, -TIME * 0.35, 0.0));
-			VERTEX += NORMAL * (w * 0.22);
-			v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-			v_wnorm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-		}
-
-		void fragment() {
-			vec3 rel = (v_world - cloud_center) / 4.2;
-			float h = clamp(rel.y * 0.55 + 0.52, 0.0, 1.0);
-			float radial = clamp(length(rel.xz), 0.0, 1.2);
-			float n = billow(v_world * 0.82 + vec3(TIME * 0.14, -TIME * 0.28, TIME * 0.10));
-			float n_fine = billow(v_world * 2.15 + vec3(-TIME * 0.22, -TIME * 0.42, 0.0));
-			// Smooth cloud-wide sun direction (not per-sphere hard Lambert!) so puffs merge seamlessly.
-			vec3 sun_dir = normalize(vec3(0.45, 0.78, 0.42));
-			vec3 macro_n = normalize(mix(normalize(rel + vec3(0.0, 0.25, 0.0)), v_wnorm, 0.28));
-			float lit = clamp(dot(macro_n, sun_dir) * 0.5 + 0.5, 0.0, 1.0);
-			float fresnel = pow(1.0 - clamp(abs(dot(normalize(NORMAL), VIEW)), 0.0, 1.0), 1.6);
-			vec3 shadow_col = vec3(0.50, 0.52, 0.53);
-			vec3 mid_col = vec3(0.69, 0.70, 0.68);
-			vec3 top_col = vec3(0.84, 0.83, 0.79);
-			vec3 col = mix(shadow_col, mid_col, clamp(h * 0.8 + lit * 0.35, 0.0, 1.0));
-			col = mix(col, top_col, smoothstep(0.42, 0.96, lit * 0.65 + h * 0.45));
-			col += vec3(0.065, 0.062, 0.056) * n + vec3(0.032) * n_fine;
-			col = mix(col, top_col * 0.96, fresnel * 0.22 * (0.4 + 0.6 * radial));
-			ALBEDO = col * COLOR.rgb;
-			if (fade_alpha < 0.995) {
-				ALPHA = clamp(fade_alpha * (1.0 - fresnel * 0.35), 0.0, 1.0);
-			}
-		}
-	"""
 
 	_flash_body_mesh = CylinderMesh.new()
 	_flash_body_mesh.top_radius = 0.042
@@ -306,7 +256,6 @@ func _ensure_smoke_visual(id: int, pos: Vector3) -> Dictionary:
 		return _smoke_nodes[id]
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
 	mm.mesh = _puff_mesh
 	mm.instance_count = SMOKE_PUFFS.size()
 	var rng := RandomNumberGenerator.new()
@@ -317,14 +266,10 @@ func _ensure_smoke_visual(id: int, pos: Vector3) -> Dictionary:
 		var spec: Array = SMOKE_PUFFS[i]
 		var offset: Vector3 = spin * (spec[0] as Vector3) * SMOKE_RADIUS
 		var scale_f: float = float(spec[1])
-		var shade: float = float(spec[2])
 		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * scale_f), offset))
-		# Subtle warm desert-grey per-puff tint modulation.
-		var shade_mix := lerpf(0.92, 1.03, clampf((shade - 0.82) / 0.22, 0.0, 1.0))
-		var col := Color(shade_mix, shade_mix, shade_mix * 0.99, 1.0)
-		mm.set_instance_color(i, col)
 	var mat := ShaderMaterial.new()
-	mat.shader = _smoke_shader
+	mat.shader = preload("res://art/effects/smoke.gdshader")
+	mat.set_shader_parameter("noise_map", preload("res://art/dust2/textures/climate.png"))
 	mat.set_shader_parameter("fade_alpha", 1.0)
 	mat.set_shader_parameter("cloud_center", pos)
 	var inst := MultiMeshInstance3D.new()
@@ -481,6 +426,7 @@ func _update_smoke_visual(s: Dictionary) -> void:
 		var u := clampf(float(ticks - SMOKE_HOLD_TICKS) / float(SMOKE_FADE_TICKS), 0.0, 1.0)
 		inst.scale = Vector3.ONE * lerpf(1.0, 1.12, u)
 		mat.set_shader_parameter("fade_alpha", 1.0 - u)
+	mat.set_shader_parameter("cloud_radius", inst.scale.x * SMOKE_RADIUS)
 
 
 ## Visual tick for pop flashes and C4 LED/beep cadence. Returns true on a C4 beep pulse.
