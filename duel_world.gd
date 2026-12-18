@@ -56,7 +56,6 @@ static func callout_at(pos: Vector3) -> String:
 
 func _ready() -> void:
 	_palette()
-	_materials["floor"].uv1_scale = Vector3(13.3, 17.3, 1)
 	_lighting()
 	_perimeter()
 	_lanes()
@@ -77,11 +76,11 @@ func _sym(center: Vector3, size: Vector3, finish: String, solid: bool = false) -
 		_box(twin, size, finish, solid)
 
 
-func _sym_sign(caption: String, center: Vector3, pixel: float, tint: Color, rotation_y: float = 0.0) -> void:
-	_sign(caption, center, pixel, tint, rotation_y)
+func _sym_sign(caption: String, center: Vector3, height: float, tint: Color, rotation_y: float = 0.0) -> void:
+	_sign(caption, center, height, tint, rotation_y)
 	var twin := Vector3(-center.x, center.y, -center.z)
 	if twin.distance_squared_to(center) > 0.0001:
-		_sign(caption, twin, pixel, tint, rotation_y + PI)
+		_sign(caption, twin, height, tint, rotation_y + PI)
 
 
 ## A walkable ramp rising toward -Z. center_top is the midpoint of the walking
@@ -94,12 +93,20 @@ func _ramp(center_top: Vector3, width: float, run: float, rise: float, finish: S
 	var basis := Basis(Vector3.RIGHT, angle)
 	var center := center_top - (basis * Vector3.UP) * thickness * 0.5
 	var transforms: Array = _boxes[finish]
-	transforms.append(Transform3D(basis.scaled(size), center))
+	# Scale in ramp space to match the existing rotated BoxShape3D.
+	transforms.append(Transform3D(basis.scaled_local(size), center))
 	_ramp_body(center, basis, size, finish)
 	var twin_center := Vector3(-center.x, center.y, -center.z)
 	var twin_basis := Basis(Vector3.RIGHT, -angle)
-	transforms.append(Transform3D(twin_basis.scaled(size), twin_center))
+	transforms.append(Transform3D(twin_basis.scaled_local(size), twin_center))
 	_ramp_body(twin_center, twin_basis, size, finish)
+	# Paint follows the inclined walking surface and both landings.
+	var strip := Vector3(0.068, 0.009, length - 0.08)
+	for edge: float in [-1.0, 1.0]:
+		var local := Vector3(edge * (width * 0.5 - 0.11), 0.004, 0)
+		var stripe := center_top + basis * local
+		_boxes["yellow"].append(Transform3D(basis.scaled_local(strip), stripe))
+		_boxes["yellow"].append(Transform3D(twin_basis.scaled_local(strip), Vector3(-stripe.x, stripe.y, -stripe.z)))
 
 
 func _ramp_body(center: Vector3, basis: Basis, size: Vector3, finish: String = "floor") -> void:
@@ -120,6 +127,7 @@ func _perimeter() -> void:
 		_box(Vector3(x, 2.25, 0), Vector3(0.6, 4.5, 34.6), "concrete", true)
 		_box(Vector3(x, 4.49, 0), Vector3(0.8, 0.2, 34.8), "charcoal")
 		_box(Vector3(x * 0.977, 0.46, 0), Vector3(0.08, 0.92, 34.0), "steel")
+		_box(Vector3(x * 0.977, 1.01, 0), Vector3(0.08, 0.10, 34.0), "yellow")
 	for z in [-17.0, 17.0]:
 		_box(Vector3(0, 2.25, z), Vector3(26.6, 4.5, 0.6), "concrete", true)
 		_box(Vector3(0, 4.49, z), Vector3(26.8, 0.2, 0.8), "charcoal")
@@ -139,6 +147,17 @@ func _lanes() -> void:
 		_sym(Vector3(x, 3.06, 9.15), Vector3(0.72, 0.12, 2.8), "charcoal")
 		_sym(Vector3(x, 2.7, 7.0), Vector3(0.66, 0.6, 1.6), "steel", true)
 		_sym(Vector3(x * 0.945, 2.7, 7.0), Vector3(0.05, 0.5, 1.5), "yellow")
+		_sym(Vector3(x, 2.40, 7.0), Vector3(0.28, 0.022, 1.18), "lamp")
+		var yaw := PI * 0.5 if x < 0 else -PI * 0.5
+		_sym_sign("LOW" if x < 0 else "HIGH", Vector3(x * 0.94, 2.7, 7.0), 0.224, BLUE_INK, yaw)
+		for z in [4.6, 9.15]:
+			var length := 3.2 if z < 6.0 else 2.7
+			_sym(Vector3(x, 0.23, z), Vector3(0.616, 0.46, length - 0.014), "steel")
+			_sym(Vector3(x, 0.48, z), Vector3(0.618, 0.055, length - 0.014), "yellow")
+			_sym(Vector3(x, 2.73, z), Vector3(0.624, 0.11, length - 0.014), "teal")
+		_sym(Vector3(x, 1.43, 10.505), Vector3(0.54, 2.78, 0.035), "steel")
+		_sym(Vector3(x, 2.35, 10.53), Vector3(0.54, 0.41, 0.03), "yellow")
+		_sym_sign("L" if x < 0 else "H", Vector3(x, 2.35, 10.553), 0.27, BLUE_INK)
 
 
 func _mid() -> void:
@@ -153,12 +172,27 @@ func _mid() -> void:
 	# into an S. The east gap (1.5 m) links mid to the high-line ground floor.
 	_sym(Vector3(1.9, 1.1, 8.0), Vector3(4.6, 2.2, 0.5), "cream", true)
 	_sym(Vector3(1.9, 2.24, 8.0), Vector3(4.7, 0.08, 0.58), "charcoal")
-	_sym_sign("MID   /   01", Vector3(1.9, 1.45, 8.28), 0.008, Color("#324e52"))
+	_sym(Vector3(1.9, 0.31, 8.0), Vector3(4.59, 0.62, 0.526), "steel")
+	_sym(Vector3(1.9, 0.68, 8.0), Vector3(4.59, 0.09, 0.53), "yellow")
+	_sym_sign("MID/01", Vector3(1.9, 1.48, 8.26), 0.49, BLUE_INK)
+	_sym_sign("< LOW", Vector3(0.95, 0.34, 8.27), 0.181, WHITE_INK)
+	_sym_sign("HIGH >", Vector3(2.85, 0.34, 8.27), 0.181, WHITE_INK)
+	for x in [0.064, 3.736]:
+		_sym(Vector3(x, 1.45, 8.26), Vector3(0.070, 1.42, 0.034), "deep")
+		_sym(Vector3(x, 1.946, 8.28), Vector3(0.07, 0.24, 0.012), "orange")
 	# Head-glitch crates: crouch eye 1.17 hides behind 1.2 m, stand peeks.
 	_sym(Vector3(3.4, 0.6, 4.6), Vector3(1.2, 1.2, 1.2), "cream", true)
 	_sym(Vector3(-3.4, 0.6, 4.6), Vector3(1.2, 1.2, 1.2), "cream", true)
 	_sym(Vector3(3.4, 1.24, 4.6), Vector3(1.26, 0.08, 1.26), "charcoal")
 	_sym(Vector3(-3.4, 1.24, 4.6), Vector3(1.26, 0.08, 1.26), "charcoal")
+	for x in [-3.4, 3.4]:
+		for z in [-4.6, 4.6]:
+			_case_trim(Vector3(x, 0.6, z), Vector3(1.2, 1.2, 1.2))
+	_sym_sign("01", Vector3(1.35, 1.32, 1.665), 0.45, WHITE_INK)
+	_sym(Vector3(1.35, 0.86, 1.659), Vector3(1.68, 0.081, 0.026), "orange")
+	for x in [-1.81, -0.91, 0.0, 0.91, 1.81]:
+		_sym(Vector3(x, 0.3, 2.31), Vector3(0.58, 0.12, 0.03), "gasket")
+		_sym(Vector3(2.31, 0.3, x), Vector3(0.03, 0.12, 0.58), "gasket")
 	for z in [-3.1, 3.1]:
 		_box(Vector3(0, 0.012, z), Vector3(6.4, 0.024, 0.1), "chalk")
 	for x in [-3.1, 3.1]:
@@ -184,7 +218,20 @@ func _corridor() -> void:
 	_sym(Vector3(-9.15, 0.75, 6.8), Vector3(0.3, 1.5, 0.3), "cream", true)
 	_sym(Vector3(-10.85, 1.505, 6.8), Vector3(2.2, 0.02, 0.26), "lamp")
 	_sym(Vector3(-10.85, 2.34, 6.8), Vector3(3.78, 0.08, 1.28), "charcoal")
-	_sym_sign("LOW   /   LINE", Vector3(-10.85, 1.9, 7.41), 0.006, Color("#e9e5d0"))
+	_sym_sign("LOW / LINE", Vector3(-10.85, 1.9, 7.423), 0.297, WHITE_INK)
+	_sym(Vector3(-10.85, 1.538, 7.406), Vector3(3.7, 0.076, 0.022), "yellow")
+	# The baffles keep their pale reverse liners. On approach, the sequential
+	# marks and chevrons indicate which edge to peek around.
+	var baffles := [Vector3(-11.1, 1.1, 12.0), Vector3(-7.9, 1.1, 8.5), Vector3(-11.1, 1.1, 5.0)]
+	for i in baffles.size():
+		var p: Vector3 = baffles[i]
+		var towards := -1.0 if i == 1 else 1.0
+		_sym(p + Vector3(0, -0.97, 0.404), Vector3(3.16, 0.26, 0.029), "trim")
+		_sym(p + Vector3(1.36 * towards, 0, 0.407), Vector3(0.15, 2.17, 0.035), "orange")
+		_sym_sign("L/0%d" % (i + 1), p + Vector3(-0.35 * towards, 0.32, 0.413), 0.37, WHITE_INK)
+		_sym_sign("<<" if i == 1 else ">>", p + Vector3(0.74 * towards, -0.39, 0.413), 0.264, AMBER_INK)
+		for y in [0.75, 0.84, 0.93]:
+			_sym(p + Vector3(-0.92 * towards, y, 0.407), Vector3(0.66, 0.041, 0.026), "trim")
 	for z in [14.5, 10.2, 6.8, 3.4, 1.0]:
 		_sym(Vector3(-9.5, 0.012, z), Vector3(0.09, 0.024, 0.7), "chalk")
 
@@ -199,24 +246,29 @@ func _walkway() -> void:
 	_sym(Vector3(10.85, 0.975, 2.4), Vector3(3.7, 0.15, 4.8), "steel", true)
 	_sym(Vector3(9.02, 0.99, 9.5), Vector3(0.05, 0.2, 5.8), "charcoal")
 	_sym(Vector3(9.02, 0.99, 2.4), Vector3(0.05, 0.2, 4.8), "charcoal")
-	_sym(Vector3(10.85, 1.058, 4.87), Vector3(3.66, 0.016, 0.12), "yellow")
-	_sym(Vector3(10.85, 1.058, 6.53), Vector3(3.66, 0.016, 0.12), "yellow")
+	_sym(Vector3(10.85, 1.058, 4.73), Vector3(3.66, 0.016, 0.12), "yellow")
+	_sym(Vector3(10.85, 1.058, 6.67), Vector3(3.66, 0.016, 0.12), "yellow")
 	_sym(Vector3(10.85, 1.058, 0.08), Vector3(3.66, 0.016, 0.12), "yellow")
 	for z in [1.0, 4.2, 7.2, 11.8]:
 		_sym(Vector3(9.2, 0.45, z), Vector3(0.24, 0.9, 0.24), "charcoal", true)
 	# Parapet tops at 2.35 m: crouch eye on deck 2.24 m hides, stand 2.70 m peeks.
 	# Shooting gaps are 1.2 m wide at z 2.0..3.2 and 8.6..9.6.
-	_sym(Vector3(9.15, 1.7, 1.15), Vector3(0.3, 1.3, 1.7), "concrete", true)
-	_sym(Vector3(9.15, 1.7, 3.85), Vector3(0.3, 1.3, 1.3), "concrete", true)
-	_sym(Vector3(9.15, 1.7, 7.8), Vector3(0.3, 1.3, 1.6), "concrete", true)
-	_sym(Vector3(9.15, 1.7, 10.6), Vector3(0.3, 1.3, 2.0), "concrete", true)
-	_sign("HIGH   /   LINE", Vector3(12.66, 2.6, 9.5), 0.008, Color("#324e52"), -PI * 0.5)
-	_sign("HIGH   /   LINE", Vector3(-12.66, 2.6, -9.5), 0.008, Color("#324e52"), PI * 0.5)
+	for span in [[1.15, 1.7], [3.85, 1.3], [7.8, 1.6], [10.6, 2.0]]:
+		var z: float = span[0]
+		var run: float = span[1]
+		_sym(Vector3(9.15, 1.7, z), Vector3(0.3, 1.3, run), "concrete", true)
+		_sym(Vector3(9.15, 2.307, z), Vector3(0.32, 0.094, run - 0.006), "yellow")
+		_sym(Vector3(9.15, 1.182, z), Vector3(0.32, 0.255, run - 0.006), "steel")
+	_sym_sign("HIGH / LINE", Vector3(12.63, 2.6, 6.0), 0.411, BLUE_INK, -PI * 0.5)
+	for offset in [0.0, 1.9, 5.0, 7.3]:
+		_sym(Vector3(11.92, 1.055, 2.3 + offset), Vector3(0.086, 0.01, 1.4), "chalk")
 
 
 func _spawn_zone() -> void:
 	_sym(Vector3(3.0, 0.6, 12.2), Vector3(1.4, 1.2, 1.0), "cream", true)
 	_sym(Vector3(3.0, 1.24, 12.2), Vector3(1.46, 0.08, 1.06), "charcoal")
+	for side in [-1.0, 1.0]:
+		_case_trim(Vector3(3.0 * side, 0.6, 12.2 * side), Vector3(1.4, 1.2, 1.0))
 	# Team accents: A (host, +Z) orange, B (guest, -Z) mint.
 	_box(Vector3(0, 0.012, 16.1), Vector3(8.0, 0.024, 0.3), "orange")
 	_box(Vector3(0, 0.012, -16.1), Vector3(8.0, 0.024, 0.3), "mint")
@@ -227,28 +279,38 @@ func _spawn_zone() -> void:
 		_box(Vector3(0, 0.013, z + 0.7), Vector3(1.6, 0.026, 0.08), "chalk")
 		_box(Vector3(-0.7, 0.013, z), Vector3(0.08, 0.026, 1.6), "chalk")
 		_box(Vector3(0.7, 0.013, z), Vector3(0.08, 0.026, 1.6), "chalk")
-	_sign("A   /   SPAWN", Vector3(0, 2.7, 16.64), 0.012, Color("#324e52"), PI)
-	_sign("B   /   SPAWN", Vector3(0, 2.7, -16.64), 0.012, Color("#324e52"))
-	_sign("D   /   01", Vector3(0, 3.5, 16.64), 0.02, Color("#324e52"), PI)
-	_sign("FOLD", Vector3(0, 3.5, -16.64), 0.02, Color("#324e52"))
+	_sym(Vector3(0, 3.11, 16.64), Vector3(8.0, 1.98, 0.142), "deep")
+	_sym_sign("D/01  FOLD", Vector3(0, 3.376, 16.534), 0.636, WHITE_INK, PI)
+	_sign("A / SPAWN", Vector3(0, 2.51, 16.534), 0.313, AMBER_INK, PI)
+	_sign("B / SPAWN", Vector3(0, 2.51, -16.534), 0.313, Color("#96f1de"))
+	for side in [-1, 1]:
+		var tint := "orange" if side == 1 else "mint"
+		for x in [-3.86, 3.86]:
+			_box(Vector3(x, 3.11, 16.55 * side), Vector3(0.27, 1.98, 0.04), tint)
+			_box(Vector3(x, 0.008, 14.1 * side), Vector3(0.081, 0.016, 3.76), tint)
+		_yard.lettering("A" if side == 1 else "B", Vector3(0, 0.008, 14.5 * side), 0.89,
+			WHITE_INK, 0.0 if side == 1 else PI, true)
 
 
 func _skyline() -> void:
-	_sym(Vector3(-20, 5.0, -10), Vector3(8, 10, 14), "deep")
-	_sym(Vector3(19, 3.5, 8), Vector3(7, 7, 10), "steel")
-	_sym(Vector3(-18, 8.0, 14), Vector3(5, 5, 8), "charcoal")
-	_sym(Vector3(22, 6.5, -14), Vector3(9, 13, 12), "deep")
+	var port := Dockyard.new()
+	for side in [-1.0, 1.0]:
+		port.shed(Vector3(-20 * side, 5.0, -10 * side), Vector3(8, 10, 14))
+		port.shed(Vector3(20 * side, 4.0, -5 * side), Vector3(7, 8, 9), Dockyard.DECK)
+		port.crane(Vector3(5 * side, 0, -44 * side), -side, 13.8)
+		port.floodlights(Vector3(14.8 * side, 0, -16 * side))
+	port.build(self)
 
 
 ## Matte liners in the eye-height part of the wall, shared by both spawns.
 ## A small emission term keeps the same grey readable on the sunless side.
 func _sightline_panels() -> void:
 	var liner := StandardMaterial3D.new()
-	liner.albedo_color = Color("#85908e")
+	liner.albedo_color = Color("#72858c")
 	liner.roughness = 0.96
 	liner.emission_enabled = true
 	liner.emission = Color("#b1bab6")
-	liner.emission_energy_multiplier = 0.48
+	liner.emission_energy_multiplier = 0.31
 	_materials["liner"] = liner
 	_boxes["liner"] = []
 	# Back walls at the ends of the outer lanes. Leave the spawn markings clear.
