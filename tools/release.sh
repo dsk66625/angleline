@@ -97,6 +97,10 @@ shared_gates() {
   local prefix="$1" driver="$2"
   shift 2
   queue_gate "${prefix}duel-bot" '^DUEL_BOT_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}duel_bot_check.gd"
+  queue_gate "${prefix}room-bot" '^ROOM_BOT_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}room_bot_check.gd"
+  queue_gate "${prefix}multiplayer-stats" '^MULTIPLAYER_STATS_CHECK errors=0' "$@" --script "${driver}multiplayer_stats_check.gd"
+  queue_gate "${prefix}scoreboard" '^SCOREBOARD_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}scoreboard_check.gd"
+  queue_gate "${prefix}netcode" '^NETCODE_CHECK errors=0 ' "$@" --script "${driver}netcode_check.gd"
   queue_gate "${prefix}combat-feedback" '^COMBAT_FEEDBACK_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}combat_feedback_check.gd"
   queue_gate "${prefix}avatar" '^AVATAR_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}avatar_check.gd"
   queue_gate "${prefix}vm-action" '^VM_ACTION_CHECK errors=0[[:space:]]*$' "$@" --script "${driver}vm_action_check.gd"
@@ -129,6 +133,7 @@ queue_gate audio '^AUDIO_CHECK variants=6 voices=10 errors=0' "${SOURCE[@]}" --s
 queue_gate audio-mix '^AUDIO_MIX_CHECK errors=0[[:space:]]*$' "$GODOT" --headless --path . --quit-after 2400 --script res://audio_mix_check.gd
 shared_gates '' res:// "${SOURCE[@]}"
 wait_duel_gate
+gate latency-source '^LATENCY_CHECK PASS' python -B tools/check_latency.py --out "$QA/latency-source"
 gate leaks '^LEAK_CHECK PASS' python tools/check_leaks.py --out "$QA/leaks"
 
 echo "[release] 2/5 同步版本号"
@@ -175,6 +180,7 @@ gate packed-contents '^PACK_CONTENTS PASS' "${PACKED[@]}" --script "$ROOT/tools/
 shared_gates packed- "$ROOT/" "${PACKED[@]}"
 popd >/dev/null
 wait_duel_gate
+gate latency-packed '^LATENCY_CHECK PASS' python -B tools/check_latency.py --out "$QA/latency-packed" --pack "$EXE"
 gate packed-leaks '^LEAK_CHECK PASS' python tools/check_leaks.py --main-pack "$PCK" --out "$QA/packed-leaks"
 
 echo "[release] 4/5 组装并压缩"

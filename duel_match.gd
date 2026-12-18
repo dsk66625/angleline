@@ -6,6 +6,7 @@ const TEAM_SPEC := -1
 const TEAM_A := 0
 const TEAM_B := 1
 const MAX_HP := 100
+const ASSIST_DAMAGE := 40
 const WIN_SCORE := 5
 const VALID_WIN_SCORES := [5, 8, 13]
 const VALID_GAME_MODES := ["elim", "bomb"]
@@ -58,6 +59,9 @@ var winner := -1
 var remaining := 0
 var _ticks_left := 0
 var players: Dictionary = {}
+# Host-only. Publish damage at round end so Tab cannot reveal an opponent's remaining HP.
+var _round_damage: Dictionary = {}
+var _contributors: Dictionary = {} # victim id -> attacker id -> actual HP removed
 var kills: Array = []
 var bomb: Dictionary = {}
 var _kill_seq := 0
@@ -154,6 +158,7 @@ func begin(next_map_id: String = "D01") -> void:
 	map_id = next_map_id if next_map_id in ["D01", "DUST2"] else "D01"
 	win_score = WIN_SCORE
 	players.clear()
+	_clear_round_damage()
 	score = [0, 0]
 	round_number = 0
 	_kill_seq = 0
@@ -175,6 +180,7 @@ func close() -> void:
 	remaining = 0
 	_ticks_left = 0
 	players.clear()
+	_clear_round_damage()
 	kills.clear()
 	_clear_bomb()
 	_kill_seq = 0
@@ -263,6 +269,7 @@ func open_room(next_map_id: String = "D01", next_win_score: int = WIN_SCORE, nex
 	remaining = 0
 	_ticks_left = 0
 	players.clear()
+	_clear_round_damage()
 	kills.clear()
 	_clear_bomb()
 	_kill_seq = 0
@@ -354,6 +361,8 @@ func add_player(peer_id: int, raw_name: String = "", initial_team: int = TEAM_SP
 		"alive": false,
 		"hp": 0,
 		"kills": 0,
+		"assists": 0,
+		"damage": 0,
 		"deaths": 0,
 		"spawn_index": 0,
 		"respawn_ticks": 0,
@@ -383,6 +392,8 @@ func add_bot(team: int, difficulty: int = -1) -> Dictionary:
 		"alive": false,
 		"hp": 0,
 		"kills": 0,
+		"assists": 0,
+		"damage": 0,
 		"deaths": 0,
 		"spawn_index": 0,
 		"respawn_ticks": 0,
@@ -430,22 +441,36 @@ func human_count() -> int:
 	return n
 
 
-func remove_player(peer_id: int) -> Dictionary:
-	var result := {"round_ended": false, "returned_to_waiting": false}
-	if not players.has(peer_id):
-		return result
-	players.erase(peer_id)
+func _cancel_bomb_action(peer_id: int) -> void:
 	if int(bomb.get("planter_id", 0)) == peer_id:
 		bomb["planter_id"] = 0
 		bomb["plant_ticks"] = 0
 	if int(bomb.get("defuser_id", 0)) == peer_id:
 		bomb["defuser_id"] = 0
 		bomb["defuse_ticks"] = 0
+
+
+func _leave_side(peer_id: int) -> void:
+	_cancel_bomb_action(peer_id)
+	_contributors.erase(peer_id)
+	for by_attacker: Dictionary in _contributors.values():
+		by_attacker.erase(peer_id)
+
+
+func remove_player(peer_id: int) -> Dictionary:
+	var result := {"round_ended": false, "returned_to_waiting": false}
+	if not players.has(peer_id):
+		return result
+	_leave_side(peer_id)
+	_round_damage.erase(peer_id)
+	players.erase(peer_id)
 	if phase in ["freeze", "live", "intermission"]:
 		if not can_start_match():
 			enter_waiting()
 			result["returned_to_waiting"] = true
 			return result
+		if phase == "freeze" and is_bomb_mode() and int(bomb["carrier_id"]) == peer_id:
+			_assign_bomb_carrier()
 		if phase == "live":
 			result["round_ended"] = _check_team_elimination()
 	changed.emit()
@@ -459,6 +484,7 @@ func set_player_team(peer_id: int, next_team: int) -> Dictionary:
 	var entry: Dictionary = players[peer_id]
 	if int(entry["team"]) == next_team:
 		return result
+	_leave_side(peer_id)
 	entry["team"] = next_team
 	entry["respawn_ticks"] = 0
 	result["changed"] = true
@@ -536,16 +562,27 @@ func can_start_match() -> bool:
 	return mode == "team" and team_count(TEAM_A) >= 1 and team_count(TEAM_B) >= 1
 
 
+func _clear_round_damage() -> void:
+	_round_damage.clear()
+	_contributors.clear()
+
+
+func _reset_match_stats() -> void:
+	_clear_round_damage()
+	for entry: Dictionary in players.values():
+		entry["kills"] = 0
+		entry["assists"] = 0
+		entry["damage"] = 0
+		entry["deaths"] = 0
+
+
 func start_team_match() -> bool:
 	if not can_start_match():
 		return false
 	score = [0, 0]
 	round_number = 0
 	kills.clear()
-	for entry: Dictionary in players.values():
-		entry["kills"] = 0
-		entry["deaths"] = 0
-		entry["respawn_ticks"] = 0
+	_reset_match_stats()
 	_begin_team_round()
 	return true
 
@@ -565,6 +602,7 @@ func enter_waiting(next_map_id: String = "", next_game_mode: String = "") -> voi
 	remaining = 0
 	_ticks_left = 0
 	kills.clear()
+	_reset_match_stats()
 	_clear_bomb()
 	_assign_team_spawns(true)
 	changed.emit()
@@ -721,8 +759,9 @@ func step_bomb(fighters: Dictionary, actions: Dictionary) -> Array[Dictionary]:
 					bomb["site"] = site
 					bomb["fuse_ticks"] = C4_FUSE_TICKS
 					events.append({"type": "planted", "peer_id": carrier_id, "site": site, "pos": bomb["pos"]})
-					dirty = true
-					bstate = "planted"
+					# The plant used this step. Give the full fuse and start CT use next tick.
+					changed.emit()
+					return events
 			elif int(bomb["planter_id"]) != 0:
 				bomb["planter_id"] = 0
 				bomb["plant_ticks"] = 0
@@ -789,7 +828,8 @@ func step_bomb(fighters: Dictionary, actions: Dictionary) -> Array[Dictionary]:
 			bomb["state"] = "exploded"
 			bomb["defuser_id"] = 0
 			bomb["defuse_ticks"] = 0
-			events.append({"type": "exploded", "site": bomb["site"], "pos": bomb["pos"]})
+			var killed_ids := _resolve_blast(fighters)
+			events.append({"type": "exploded", "site": bomb["site"], "pos": bomb["pos"], "killed_ids": killed_ids})
 			_finish_team_round(TEAM_A, "exploded")
 			changed.emit()
 			return events
@@ -797,6 +837,40 @@ func step_bomb(fighters: Dictionary, actions: Dictionary) -> Array[Dictionary]:
 	if dirty:
 		changed.emit()
 	return events
+
+
+func _resolve_blast(fighters: Dictionary) -> Array[int]:
+	# Count each surviving player in range once. C4 is not a weapon kill or assist.
+	var killed: Array[int] = []
+	for pid: int in fighters:
+		var fighter: TrialFighter = fighters[pid]
+		var entry := player_info(pid)
+		if fighter == null or not fighter.alive or not bool(entry.get("alive", false)):
+			continue
+		if fighter.global_position.distance_to(bomb["pos"]) <= C4_BLAST_RADIUS:
+			entry["alive"] = false
+			entry["hp"] = 0
+			entry["deaths"] = int(entry["deaths"]) + 1
+			killed.append(pid)
+	return killed
+
+
+func _record_damage(attacker_id: int, victim_id: int, removed_hp: int) -> void:
+	_round_damage[attacker_id] = int(_round_damage.get(attacker_id, 0)) + removed_hp
+	var hits: Dictionary = _contributors.get_or_add(victim_id, {})
+	hits[attacker_id] = int(hits.get(attacker_id, 0)) + removed_hp
+
+
+func _award_assists(killer_id: int, victim_id: int) -> void:
+	var hits: Dictionary = _contributors.get(victim_id, {})
+	for pid: int in hits:
+		if pid == killer_id or int(hits[pid]) < ASSIST_DAMAGE:
+			continue
+		# Death does not forfeit an assist, but leaving a side removes its contributions.
+		var helper := player_info(pid)
+		if helper.get("team") == players[killer_id]["team"]:
+			helper["assists"] = int(helper["assists"]) + 1
+	_contributors.erase(victim_id)
 
 
 func resolve_team_hits(impacts: Array) -> Array[int]:
@@ -818,20 +892,20 @@ func resolve_team_hits(impacts: Array) -> Array[int]:
 		var vteam := int(victim["team"])
 		if ateam not in [TEAM_A, TEAM_B] or vteam not in [TEAM_A, TEAM_B] or ateam == vteam:
 			continue
-		if not bool(victim["alive"]):
+		# Every shooter had to be alive at the start of this physics step.
+		if not bool(victim["alive"]) or (not bool(attacker["alive"]) and attacker_id not in killed):
 			continue
-		victim["hp"] = maxi(0, int(victim["hp"]) - damage)
+		var removed_hp := mini(int(victim["hp"]), damage)
+		victim["hp"] = int(victim["hp"]) - removed_hp
+		if phase == "live":
+			_record_damage(attacker_id, victim_id, removed_hp)
 		dirty = true
 		if int(victim["hp"]) == 0:
 			victim["alive"] = false
 			killed.append(victim_id)
-			if int(bomb.get("planter_id", 0)) == victim_id:
-				bomb["planter_id"] = 0
-				bomb["plant_ticks"] = 0
-			if int(bomb.get("defuser_id", 0)) == victim_id:
-				bomb["defuser_id"] = 0
-				bomb["defuse_ticks"] = 0
+			_cancel_bomb_action(victim_id)
 			if phase == "live":
+				_award_assists(attacker_id, victim_id)
 				attacker["kills"] = int(attacker["kills"]) + 1
 				victim["deaths"] = int(victim["deaths"]) + 1
 			elif phase == "waiting":
@@ -861,6 +935,9 @@ func resolve_team_hits(impacts: Array) -> Array[int]:
 
 
 func _finish_team_round(round_winner: int, reason: String) -> void:
+	for pid: int in _round_damage:
+		players[pid]["damage"] = int(players[pid]["damage"]) + int(_round_damage[pid])
+	_clear_round_damage()
 	winner = round_winner
 	bomb["win_reason"] = reason
 	if winner >= 0:

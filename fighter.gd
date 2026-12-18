@@ -661,17 +661,37 @@ func proxy_state() -> Array:
 		rounds[weapon] if is_gun(weapon) else 0, reloading > 0.0,
 		grenades[0], grenades[1], has_c4, zoom_level, m4_silenced]
 
-func restore_proxy(data: Array) -> void:
+func present_proxy(pose: Array) -> void:
+	if pose.is_empty():
+		return
+	if global_position != pose[0]:
+		global_position = pose[0]
+	if yaw == pose[1] and pitch == pose[2] and _stance == pose[3]:
+		return
+	yaw = pose[1]
+	pitch = pose[2]
+	if _stance != pose[3]:
+		_stance = pose[3]
+		_apply_stance()
+	else:
+		_show_avatar_weapon()
+
+
+func restore_proxy(data: Array, keep_pose := false) -> void:
 	if data.size() < 8:
 		return
 	var old_shots := shots
-	global_position = data[0]
-	yaw = data[1]
-	pitch = data[2]
-	_stance = data[3]
+	var previous_weapon := weapon
+	var previous_silencer := m4_silenced
+	if not keep_pose:
+		global_position = data[0]
+		yaw = data[1]
+		pitch = data[2]
+		_stance = data[3]
 	weapon = data[4]
 	shots = data[5]
-	set_alive(bool(data[6]))
+	if alive != bool(data[6]):
+		set_alive(bool(data[6]))
 	team = int(data[7])
 	if data.size() >= 10 and is_gun(weapon):
 		rounds[weapon] = int(data[8])
@@ -682,8 +702,10 @@ func restore_proxy(data: Array) -> void:
 		has_c4 = bool(data[12])
 	zoom_level = int(data[13]) if data.size() >= 14 else 0
 	m4_silenced = bool(data[14]) if data.size() >= 15 else true
-	_apply_stance()
-	_show_avatar_weapon()
+	if not keep_pose:
+		_apply_stance()
+	elif previous_weapon != weapon or previous_silencer != m4_silenced:
+		_show_avatar_weapon()
 	if alive and weapon == KNIFE and shots > old_shots:
 		_swing_avatar_knife()
 

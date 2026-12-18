@@ -15,13 +15,14 @@ signal team_requested(peer_id: int, team: int)
 signal room_notice(message: String)
 
 const HOST_ID := 1
-# Version 7 introduces CS2-accurate M4A1-S rifle with detachable silencer state sync.
-const DUEL_PROTOCOL := "Angleline/MP/7"
+const Snapshot = preload("res://duel_snapshot.gd")
+const DUEL_PROTOCOL := "Angleline/MP/8"
 const VALID_MAPS := ["D01", "DUST2"]
 const VALID_MODES := ["elim", "bomb"]
 const MAX_PLAYERS := 16
-const INPUT_BYTES := 28
-# Up to a quarter second of input fits in one UDP datagram (32 × 28 = 896 bytes).
+const INPUT_BYTES := 24
+# 32 × 24 = 768 bytes. WASD axes are signed bytes, the ten buttons share
+# a word with the weapon slot. Aim retains both original 32-bit floats.
 const INPUT_HISTORY := 32
 const MAX_SEQUENCE := 2147483647
 const MAX_SNAPSHOT_BYTES := 32768
@@ -40,6 +41,7 @@ var room_map_id := "D01"
 var host_game_mode := "elim"
 var room_game_mode := "elim"
 var max_players := MAX_PLAYERS
+var reserved_bot_slots := 0
 
 var _peer: ENetMultiplayerPeer
 var _peers: Dictionary = {}
@@ -117,7 +119,7 @@ func _check_protocol(id: int, data: PackedByteArray) -> void:
 			state_changed.emit("有玩家的联机版本不同，已拒绝加入。")
 			scene_api.disconnect_peer(id)
 			return
-		var occupied := 1 + _peers.size() + _pending_names.size()
+		var occupied := 1 + _peers.size() + _pending_names.size() + reserved_bot_slots
 		if occupied >= max_players:
 			state_changed.emit("房间人数已达上限（%d 人），已拒绝新连接。" % max_players)
 			scene_api.disconnect_peer(id)
@@ -176,6 +178,7 @@ func start_host(port: int, map_id: String = "D01", player_name: String = "", cap
 	local_id = HOST_ID
 	local_name = sanitize_name(player_name)
 	max_players = resolved_cap
+	reserved_bot_slots = 0
 	host_map_id = map_id if map_id in VALID_MAPS else "D01"
 	room_map_id = host_map_id
 	host_game_mode = game_mode if (host_map_id == "DUST2" and game_mode in VALID_MODES) else "elim"
@@ -187,6 +190,19 @@ func start_host(port: int, map_id: String = "D01", player_name: String = "", cap
 	var mode_tag := " · 爆破模式" if host_game_mode == "bomb" else ""
 	state_changed.emit("多人房间已开启（%s%s），等待玩家加入与选边。" % ["Dust2" if host_map_id == "DUST2" else "D/01", mode_tag])
 	return OK
+
+
+func pending_count() -> int:
+	return _pending_names.size()
+
+
+func ping_ms(id: int) -> int:
+	if not is_host or not _peers.has(id) or _peer == null:
+		return -1
+	var peer := _peer.get_peer(id)
+	if peer == null:
+		return -1
+	return roundi(peer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
 
 
 func join_host(address: String, port: int, player_name: String = "") -> int:
@@ -246,6 +262,13 @@ func _close_session(message: String) -> void:
 
 
 func _on_peer_connected(id: int) -> void:
+	if active and _peer != null and (is_host or id == HOST_ID):
+		# Loading a map and many avatars in the handshake can briefly inflate
+		# RTT. Recover the unreliable send rate promptly when that burst ends.
+		var transport := _peer.get_peer(id)
+		if transport != null:
+			transport.throttle_configure(1000, 4, 1)
+			transport.ping_interval(250)
 	if not (active and is_host and id > HOST_ID):
 		return
 	var guest_name: String = _pending_names.get(id, "")
@@ -315,17 +338,18 @@ func send_input(command: Dictionary) -> void:
 	var encoded := PackedByteArray()
 	encoded.resize(INPUT_BYTES)
 	encoded.encode_u32(0, seq)
-	encoded.encode_float(4, move.x)
-	encoded.encode_float(8, move.y)
-	encoded.encode_float(12, yaw)
-	encoded.encode_float(16, pitch)
+	encoded.encode_s8(4, roundi(127.0 * clampf(move.x, -1.0, 1.0)))
+	encoded.encode_s8(5, roundi(127.0 * clampf(move.y, -1.0, 1.0)))
+	encoded.encode_float(8, yaw)
+	encoded.encode_float(12, pitch)
 	var buttons := 0
 	for i in BUTTONS.size():
 		if command.get(BUTTONS[i], false):
 			buttons |= 1 << i
-	encoded.encode_u16(20, buttons)
-	encoded.encode_s16(22, clampi(int(command.get("weapon", -1)), -1, TrialFighter.M4A1S))
-	encoded.encode_u32(24, command.get("epoch", 0))
+	var slot := clampi(int(command.get("weapon", -1)), -1, TrialFighter.M4A1S)
+	encoded.encode_u16(6, buttons | ((slot + 1) << BUTTONS.size()))
+	encoded.encode_u32(16, command.get("epoch", 0))
+	encoded.encode_u32(20, command.get("view_stamp", 0))
 	_last_sent = seq
 	_sent_inputs.append(encoded)
 	if _sent_inputs.size() > INPUT_HISTORY:
@@ -354,26 +378,40 @@ func _receive_inputs(batch: PackedByteArray) -> void:
 		var seq := batch.decode_u32(offset)
 		if seq <= int(pstate["last_received"]) or seq > MAX_SEQUENCE or float(pstate["credit"]) < 1.0:
 			continue
-		var move := Vector2(batch.decode_float(offset + 4), batch.decode_float(offset + 8))
-		var yaw := batch.decode_float(offset + 12)
-		var pitch := batch.decode_float(offset + 16)
-		var weapon := batch.decode_s16(offset + 22)
-		if not move.is_finite() or absf(move.x) > 1.01 or absf(move.y) > 1.01:
-			continue
+		var move := Vector2(batch.decode_s8(offset + 4), batch.decode_s8(offset + 5)) / 127.0
+		var buttons := batch.decode_u16(offset + 6)
+		var yaw := batch.decode_float(offset + 8)
+		var pitch := batch.decode_float(offset + 12)
+		var weapon := (buttons >> BUTTONS.size()) - 1
 		if not is_finite(yaw) or absf(yaw) > 100000.0 or not is_finite(pitch) or absf(pitch) > PI * 0.5 + 0.001:
 			continue
 		if weapon < -1 or weapon > TrialFighter.M4A1S:
 			continue
 		var command := {"seq": seq, "move": move.limit_length(1.0), "yaw": wrapf(yaw, -PI, PI), "pitch": pitch}
-		command["epoch"] = batch.decode_u32(offset + 24)
+		command["epoch"] = batch.decode_u32(offset + 16)
+		command["view_stamp"] = batch.decode_u32(offset + 20)
 		if weapon >= 0:
 			command["weapon"] = weapon
-		var buttons := batch.decode_u16(offset + 20)
 		for i in BUTTONS.size():
 			command[BUTTONS[i]] = (buttons & (1 << i)) != 0
 		pstate["credit"] = float(pstate["credit"]) - 1.0
 		pstate["last_received"] = seq
 		input_received.emit(sender, command)
+
+
+func send_team_frame(id: int, common: PackedByteArray, ack: int, personal: Dictionary) -> void:
+	if is_host and in_room and _peers.has(id) and not common.is_empty():
+		_receive_team_frame.rpc_id(id, common, ack, Snapshot.personal(personal))
+
+
+@rpc("authority", "call_remote", "unreliable_ordered", 2)
+func _receive_team_frame(common: PackedByteArray, ack: int, own: PackedByteArray) -> void:
+	if not _accept_host_packet(common, Snapshot.MAX_RAW):
+		return
+	var decoded := Snapshot.decode(common, ack, own)
+	if decoded.is_empty():
+		return
+	_accept_snapshot(decoded)
 
 
 func send_snapshot_to(peer_id: int, state: Dictionary) -> void:
@@ -398,10 +436,14 @@ func _receive_snapshot(payload: PackedByteArray, raw_size: int) -> void:
 		return
 	var decoded: Variant = bytes_to_var(raw)
 	if decoded is Dictionary:
-		var ack: int = decoded.get("ack", -1)
-		while not _sent_inputs.is_empty() and _sent_inputs[0].decode_u32(0) <= ack:
-			_sent_inputs.pop_front()
-		snapshot_received.emit(decoded)
+		_accept_snapshot(decoded)
+
+
+func _accept_snapshot(decoded: Dictionary) -> void:
+	var ack: int = decoded.get("ack", -1)
+	while not _sent_inputs.is_empty() and _sent_inputs[0].decode_u32(0) <= ack:
+		_sent_inputs.pop_front()
+	snapshot_received.emit(decoded)
 
 
 func send_shot_to(peer_id: int, event: Dictionary) -> void:

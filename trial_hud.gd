@@ -116,6 +116,188 @@ class _ScopeReticle extends Control:
 		_badge.size = Vector2(150.0, 22.0)
 
 
+# One CanvasItem for the whole board. Both sides share column positions and a
+# vertical budget, so e.g. 15 vs 1 and 8 vs 8 take exactly the same space.
+class _Scoreboard extends Readouts.Instrument:
+	const WIDTH := 800.0
+	const COMPACT_WIDTH := 704.0
+	const TOP := 44.0
+	const TEAM_BAR := 28.0
+	const GAP := 6.0
+	const FOOT := 32.0
+	const ROW_BUDGET := 352.0
+	const COLUMNS := [370.0, 446.0, 510.0, 574.0, 652.0, 744.0]
+	const COMPACT_COLUMNS := [358.0, 418.0, 468.0, 518.0, 582.0, 657.0]
+	const HEADINGS := ["状态", "击杀", "助攻", "阵亡", "伤害", "延迟 ms"]
+	const COLORS := [Readouts.AMBER, Readouts.ICE]
+	const NAME_WIDTH := 282.0
+	const NAME_X := 43.0
+	const NOTE := "伤害在回合结束时结算   ·   本回合对同一敌人造成至少 %d 点伤害后，队友击杀该敌人计助攻"
+
+	var teams := [[], []]
+	var spectators := PackedStringArray()
+	var titles := ["", ""]
+	var sides := ["", ""]
+	var scores := [0, 0]
+	var arena := ""
+	var stage := ""
+	var row_height := 0.0
+	var _me := 0
+	var _spec_index := -1
+	var _columns := PackedFloat32Array(COLUMNS)
+
+	func fit(width: float) -> void:
+		if custom_minimum_size.x == width:
+			return
+		custom_minimum_size.x = width
+		var factor := inverse_lerp(COMPACT_WIDTH, WIDTH, width)
+		for i in COLUMNS.size():
+			_columns[i] = lerpf(COMPACT_COLUMNS[i], COLUMNS[i], factor)
+		queue_redraw()
+
+	static func _rank_before(a: Dictionary, b: Dictionary) -> bool:
+		for stat in ["kills", "damage", "assists", "deaths"]:
+			var av := int(a.get(stat, 0))
+			var bv := int(b.get(stat, 0))
+			if av != bv:
+				return av < bv if stat == "deaths" else av > bv
+		# Unchanged ties stay put even if the packet dictionary order changes.
+		return roster_order(a, b)
+
+	static func roster_order(a: Dictionary, b: Dictionary) -> bool:
+		var ia := int(a["id"])
+		var ib := int(b["id"])
+		if (ia < 0) != (ib < 0):
+			return ia > 0
+		return absi(ia) < absi(ib)
+
+	static func _ping(entry: Dictionary) -> String:
+		var pid := int(entry["id"])
+		if pid == TrialLink.HOST_ID:
+			return "房主"
+		if pid < 0:
+			return "BOT"
+		var ms := int(entry.get("ping_ms", -1))
+		return str(ms) if ms >= 0 else "—"
+
+	func _fit_name(value: String, px: int, limit: float) -> String:
+		if width_of(value, px) <= limit:
+			return value
+		# Leave the end intact to distinguish identical names with host suffixes.
+		var left := value.left(-5)
+		var suffix := "…" + value.right(5)
+		while not left.is_empty() and width_of(left + suffix, px) > limit:
+			left = left.left(-1)
+		return left + suffix
+
+	func refresh(state: Dictionary, local_id: int, lists: Array) -> void:
+		_me = local_id
+		var me: Dictionary = state.get("players", {}).get(local_id, {})
+		var my_team := int(me.get("team", DuelMatch.TEAM_SPEC))
+		var map_id: String = state.get("map", "D01")
+		arena = "Dust2" if map_id == "DUST2" else "D/01"
+		arena += "   ·   爆破" if state.get("game_mode", "elim") == "bomb" else "   ·   团队全歼"
+		stage = "热身" if state["phase"] == "waiting" else "第 %d 回合" % int(state["round"])
+		stage += "   ·   先赢 %d 回合" % int(state.get("win_score", DuelMatch.WIN_SCORE))
+		scores = state["score"].duplicate()
+		var lines := PackedStringArray([arena + "   " + stage])
+		for side in 2:
+			var entries: Array = lists[side]
+			entries.sort_custom(_rank_before)
+			var rows: Array[Dictionary] = []
+			var living := 0
+			var reveal := not me.is_empty() and (my_team == side or my_team == DuelMatch.TEAM_SPEC)
+			sides[side] = DuelMatch.team_short(side, map_id)
+			lines.append("%s %d 分" % [sides[side], int(scores[side])])
+			for entry: Dictionary in entries:
+				var alive := bool(entry["alive"])
+				var pid := int(entry["id"])
+				var status := "阵亡"
+				if alive:
+					living += 1
+					status = "%d HP" % int(entry["hp"]) if reveal else "存活"
+				var stats := [int(entry["kills"]), int(entry.get("assists", 0)), int(entry["deaths"]), int(entry.get("damage", 0))]
+				var ping := _ping(entry)
+				var name_text := _fit_name(str(entry["name"]), 15, NAME_WIDTH)
+				rows.append({"id": pid, "name": name_text, "alive": alive, "status": status, "stats": stats, "ping": ping})
+				lines.append("%s %s，%s，击杀 %d，助攻 %d，阵亡 %d，伤害 %d，%s" %
+					["我" if pid == local_id else "", name_text, status, stats[0], stats[1], stats[2], stats[3],
+					"延迟 %s 毫秒" % ping if ping.is_valid_int() else ping])
+			teams[side] = rows
+			titles[side] = "%s      %s" % [DuelMatch.team_label(side, map_id),
+				"%d / %d 存活" % [living, rows.size()] if not rows.is_empty() else "暂无玩家"]
+		spectators.clear()
+		_spec_index = -1
+		for entry: Dictionary in lists[2]:
+			var tag := str(entry["name"])
+			if int(entry["id"]) == local_id:
+				_spec_index = spectators.size()
+				tag = "我  ·  " + tag
+			spectators.append(_fit_name(tag, 13, 286.0))
+		if not spectators.is_empty():
+			lines.append("观战   " + "、".join(spectators))
+		accessibility_name = "\n".join(lines)
+		var slots: int = teams[0].size() + teams[1].size() + ceili(spectators.size() / 2.0)
+		row_height = minf(32.0, floorf(ROW_BUDGET / maxi(slots, 1)))
+		custom_minimum_size.y = TOP + TEAM_BAR * 2 + GAP + slots * row_height + FOOT
+		queue_redraw()
+
+	func _centered(value: String, x: float, y: float, px: int, tint: Color) -> void:
+		write(value, x - width_of(value, px) * 0.5, y, px, tint)
+
+	func _draw() -> void:
+		var mid := size.x * 0.5
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#08161bf7"))
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#527177"), false)
+		write(arena, 19, TOP * 0.5, 17, Readouts.WHITE)
+		write(stage, size.x - 19 - width_of(stage, 14), TOP * 0.5, 14, Readouts.HINT)
+		draw_line(Vector2(mid - 3, 32), Vector2(mid + 3, 11), Color("#637e82"), 1.5, true)
+		var y := TOP
+		for side in 2:
+			var color: Color = COLORS[side]
+			var direction := -1 if side == 0 else 1
+			number(sides[side], mid + direction * 66, TOP * 0.5, 17, color)
+			number(str(scores[side]), mid + direction * 29, TOP * 0.5, 27, Readouts.WHITE)
+			draw_rect(Rect2(1, y, size.x - 2, TEAM_BAR), Color(color, 0.13))
+			draw_rect(Rect2(0, y, 4, TEAM_BAR), color)
+			write(titles[side], 19, y + TEAM_BAR * 0.5, 15, color)
+			for i in _columns.size():
+				_centered(HEADINGS[i], _columns[i], y + TEAM_BAR * 0.5, 13, color)
+			y += TEAM_BAR
+			var rows: Array = teams[side]
+			for i in rows.size():
+				var row: Dictionary = rows[i]
+				var is_me: bool = row["id"] == _me
+				var tint := Readouts.LIME if is_me else (Readouts.WHITE if row["alive"] else Readouts.HINT)
+				var cy := y + row_height * 0.5
+				if is_me:
+					draw_rect(Rect2(1, y, size.x - 2, row_height), Color(Readouts.LIME, 0.14))
+					draw_rect(Rect2(0, y, 4, row_height), Readouts.LIME)
+					_centered("我", 25, cy, 13, Readouts.LIME)
+				else:
+					if i % 2 == 1:
+						draw_rect(Rect2(1, y, size.x - 2, row_height), Color(1, 1, 1, 0.036))
+					number(str(i + 1), 25, cy, 14, Readouts.HINT)
+				write(row["name"], NAME_X, cy, 15, tint)
+				_centered(row["status"], _columns[0], cy, 14, tint if row["alive"] else Readouts.ALERT)
+				for stat in 4:
+					number(str(row["stats"][stat]), _columns[stat + 1], cy, 16, tint)
+				var ping: String = row["ping"]
+				_centered(ping, _columns[5], cy, 14, Readouts.ALERT if ping.to_int() >= 100 else Readouts.HINT)
+				y += row_height
+			if side == 0:
+				y += GAP
+		if not spectators.is_empty():
+			write("观战  %d" % spectators.size(), 19, y + row_height * 0.5, 13, Readouts.HINT)
+			var stride := (size.x - 108) * 0.5
+			for i in spectators.size():
+				var tint := Readouts.LIME if i == _spec_index else Readouts.HINT
+				write(spectators[i], 97 + (i % 2) * stride, y + (floorf(i / 2.0) + 0.5) * row_height, 13, tint)
+		draw_rect(Rect2(1, size.y - FOOT, size.x - 2, 1), Color("#30434a"))
+		write(NOTE % DuelMatch.ASSIST_DAMAGE, 19, size.y - FOOT * 0.5, 12, Readouts.HINT)
+		write("M  选边", size.x - 70, size.y - FOOT * 0.5, 13, Readouts.WHITE)
+
+
 var frame_label: Label
 var rig_label: Label
 var ammo_label: Readouts.WeaponName
@@ -229,6 +411,8 @@ var _killfeed_offset: MarginContainer
 var _kill_label: Label
 var _combat_epoch := -1
 var _combat_health := 0
+var _combat_peer_id := 0
+var _combat_team := DuelMatch.TEAM_SPEC
 var _damage_time := 0.0
 var _kill_time := 0.0
 var _team_kill_seq := 0
@@ -253,13 +437,9 @@ var _weapon_ak_btn: Button
 var _weapon_awp_btn: Button
 var _weapon_m4_btn: Button
 var _scoreboard: CenterContainer
-var _sb_header: Label
-var _sb_score: Label
-var _sb_a_title: Label
-var _sb_b_title: Label
-var _sb_a_rows: VBoxContainer
-var _sb_b_rows: VBoxContainer
-var _sb_footer: Label
+var _sb_table: _Scoreboard
+var _sb_pending: Dictionary = {}
+var _roster_stamp: Array = []
 var _keys: Readouts.KeyHints
 var _settings_profile: Label
 var _settings_error: Label
@@ -321,6 +501,7 @@ func fit_render_size(render_size: Vector2i) -> void:
 	_root.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	_root.scale = Vector2.ONE * ui_scale
 	_root.size = Vector2(render_size) / ui_scale
+	_fit_scoreboard()
 	# Keep the equipment panel clear of the scope magnification badge on 4:3.
 	var compact := _root.size.x < 1060.0
 	ammo_label.fit(compact)
@@ -836,64 +1017,34 @@ func _build_scoreboard() -> void:
 	_root.add_child(_scoreboard)
 	_scoreboard.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_scoreboard.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var panel := _panel(_scoreboard, Color("#121d21eb"), Color("#5b7475"), 22, 16)
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var box := VBoxContainer.new()
-	box.custom_minimum_size.x = 620
-	box.add_theme_constant_override("separation", 8)
-	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.add_child(box)
-
-	_sb_header = _label("计分板", 14, MUTED)
-	_sb_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_sb_header)
-	_sb_score = _label("0 — 0", 24, PAPER)
-	_sb_score.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_sb_score)
-
-	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", 14)
-	cols.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(cols)
-
-	var col_a_panel := _panel(cols, Color("#1a272be6"), TEAM_A_COLOR, 12, 8)
-	col_a_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col_a_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var va := VBoxContainer.new()
-	va.add_theme_constant_override("separation", 4)
-	va.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col_a_panel.add_child(va)
-	_sb_a_title = _label("A 阵营", 16, TEAM_A_COLOR)
-	va.add_child(_sb_a_title)
-	_sb_a_rows = VBoxContainer.new()
-	_sb_a_rows.custom_minimum_size.y = 128
-	_sb_a_rows.add_theme_constant_override("separation", 3)
-	_sb_a_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	va.add_child(_sb_a_rows)
-
-	var col_b_panel := _panel(cols, Color("#1a272be6"), TEAM_B_COLOR, 12, 8)
-	col_b_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col_b_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 4)
-	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col_b_panel.add_child(vb)
-	_sb_b_title = _label("B 阵营", 16, TEAM_B_COLOR)
-	vb.add_child(_sb_b_title)
-	_sb_b_rows = VBoxContainer.new()
-	_sb_b_rows.custom_minimum_size.y = 128
-	_sb_b_rows.add_theme_constant_override("separation", 3)
-	_sb_b_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_child(_sb_b_rows)
-
-	_sb_footer = _label("", 13, MUTED)
-	_sb_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_sb_footer)
 	_scoreboard.hide()
+	_sb_table = _Scoreboard.new()
+	_sb_table.theme = _marker_layer.theme
+	_scoreboard.add_child(_sb_table)
+	_fit_scoreboard()
+
+
+func _fit_scoreboard() -> void:
+	# On 4:3 the ranking uses the space to the radar's right. Preserve font
+	# sizes and name width by tightening only the spaces between numbers.
+	var inset := float(Radar.RADAR_SIZE + 36) if radar.visible else 16.0
+	var width := clampf(_root.size.x - inset - 16.0, _Scoreboard.COMPACT_WIDTH, _Scoreboard.WIDTH)
+	_scoreboard.offset_left = maxf(0.0, 2.0 * inset + width - _root.size.x)
+	_sb_table.fit(width)
 
 
 func set_scoreboard_visible(show_sb: bool) -> void:
-	_scoreboard.visible = show_sb and _room_in and not _center.visible and not _team_modal.visible and not _weapon_modal.visible
+	var permitted := show_sb and _room_in and not _roster_stamp.is_empty() and not _center.visible and not _team_modal.visible and not _weapon_modal.visible
+	if permitted and not _scoreboard.visible:
+		_fit_scoreboard()
+	if permitted and not _sb_pending.is_empty():
+		_refresh_scoreboard()
+	_scoreboard.visible = permitted
+
+
+func _refresh_scoreboard() -> void:
+	_sb_table.refresh(_sb_pending["state"], _sb_pending["id"], _sb_pending["lists"])
+	_sb_pending.clear()
 
 
 func update_teammate_markers(markers: Array) -> void:
@@ -959,6 +1110,8 @@ func set_radar_mode(mode: int) -> void:
 	var clamped := clampi(mode, Radar.MODE_ROTATE, Radar.MODE_HIDDEN)
 	if radar != null:
 		radar.set_radar_mode(clamped)
+		if _scoreboard != null and _scoreboard.visible:
+			_fit_scoreboard()
 	if _radar_opt != null:
 		_radar_opt.select(clamped)
 
@@ -1571,6 +1724,8 @@ func set_room(active: bool, hosting: bool, in_room: bool, address: String, port:
 		else:
 			_room_endpoint.text = "正在连接  %s  ·  UDP %d" % [address, port]
 	if not _room_in:
+		_roster_stamp.clear()
+		_sb_pending.clear()
 		set_team_modal_open(false)
 		set_scoreboard_visible(false)
 		set_spectator_banner("")
@@ -1666,25 +1821,15 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 		_health.update(my_hp, DuelMatch.MAX_HP, not my_alive)
 	else:
 		_health.hide()
-	_update_team_combat_feedback(state, my_hp, my_alive)
+	_update_team_combat_feedback(state, local_peer_id, my_team, my_hp, my_alive)
 
-	# Partition players into rosters sorted (humans first, then bots).
+	# Count first. Sorting is only needed when a room or board field changes.
 	var list_a: Array[Dictionary] = []
 	var list_b: Array[Dictionary] = []
 	var list_spec: Array[Dictionary] = []
-	var ids: Array[int] = []
-	for pid: int in players.keys():
-		ids.append(pid)
-	ids.sort_custom(func(a: int, b: int) -> bool:
-		var ab := a < 0
-		var bb := b < 0
-		if ab != bb:
-			return not ab
-		return a > b if ab else a < b)
 	var alive_a := 0
 	var alive_b := 0
-	for pid in ids:
-		var entry: Dictionary = players[pid]
+	for entry: Dictionary in players.values():
 		var team := int(entry["team"])
 		if team == DuelMatch.TEAM_A:
 			list_a.append(entry)
@@ -1752,7 +1897,17 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 	_round_result.text = result
 	_round_result.visible = not result.is_empty()
 
-	# Update Esc Room page & M quick-select modal rosters.
+	# The host's C4 clock can change every snapshot. Refresh it above, but
+	# leave the room controls, team selector and Tab alone on clock-only ticks.
+	var roster := [local_peer_id, is_host, map_id, gmode, phase, state["round"], target_win, winner,
+		score[0], score[1], state.get("bot_diff", 1), players]
+	if _roster_stamp == roster:
+		return
+	_roster_stamp = roster.duplicate(true)
+
+	# Keep humans first on the Esc and M rosters regardless of Tab rank.
+	for side: Array in [list_a, list_b, list_spec]:
+		side.sort_custom(_Scoreboard.roster_order)
 	var roster_a_text := _format_roster(list_a, local_peer_id, phase != "waiting")
 	var roster_b_text := _format_roster(list_b, local_peer_id, phase != "waiting")
 	_team_a_header.text = "%s（%d 人）" % [label_a, list_a.size()]
@@ -1836,45 +1991,11 @@ func _set_team_state(state: Dictionary, local_peer_id: int, is_host: bool) -> vo
 	else:
 		_play_button.text = "返回对战" if my_team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B] else "返回观战"
 
-	# Sync Tab Scoreboard.
-	_sb_header.text = "%s   ·   %s   ·   先赢 %d 回合" % [
-		arena_label, "热身阶段" if phase == "waiting" else ("第 %d 回合" % int(state["round"])), target_win]
-	_sb_score.text = "%s  %d    —    %d  %s" % [label_a, int(score[0]), int(score[1]), label_b]
-	_sb_a_title.text = "%s（%d 人 · %d 存活）" % [label_a, list_a.size(), alive_a]
-	_sb_b_title.text = "%s（%d 人 · %d 存活）" % [label_b, list_b.size(), alive_b]
-	_populate_scoreboard_rows(_sb_a_rows, list_a, local_peer_id, my_team == DuelMatch.TEAM_A or my_team == DuelMatch.TEAM_SPEC)
-	_populate_scoreboard_rows(_sb_b_rows, list_b, local_peer_id, my_team == DuelMatch.TEAM_B or my_team == DuelMatch.TEAM_SPEC)
-	_sb_footer.text = _spec_roster.text + "   ·   按 M 自由换边"
-
-
-func _populate_scoreboard_rows(container: VBoxContainer, entries: Array[Dictionary], local_peer_id: int, reveal_hp: bool) -> void:
-	for child in container.get_children():
-		container.remove_child(child)
-		child.free()
-	if entries.is_empty():
-		container.add_child(_label("暂无玩家", 14, MUTED))
-		return
-	for entry in entries:
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var is_alive := bool(entry["alive"])
-		var is_me := int(entry["id"]) == local_peer_id
-		var tint := GREEN if is_me else (PAPER if is_alive else MUTED)
-		var name_text := ("%s %s" % ["●" if is_alive else "✕", str(entry["name"])]) + (" (我)" if is_me else "")
-		var name_lbl := _label(name_text, 14, tint)
-		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(name_lbl)
-		var status_text := ("HP %d" % int(entry["hp"])) if (is_alive and reveal_hp) else ("存活" if is_alive else "阵亡")
-		var status_lbl := _label(status_text, 14, tint)
-		status_lbl.custom_minimum_size.x = 58
-		status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		row.add_child(status_lbl)
-		var kd_lbl := _label("%d杀 / %d死" % [int(entry["kills"]), int(entry["deaths"])], 14, tint)
-		kd_lbl.custom_minimum_size.x = 74
-		kd_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		row.add_child(kd_lbl)
-		container.add_child(row)
+	# Build the ranked presentation only while Tab is held. The room and M
+	# lists above keep their human-first order even when a player changes rank.
+	_sb_pending = {"state": state, "id": local_peer_id, "lists": [list_a, list_b, list_spec]}
+	if _scoreboard.visible:
+		_refresh_scoreboard()
 
 
 func _format_roster(entries: Array[Dictionary], local_peer_id: int, show_kd: bool) -> String:
@@ -1903,14 +2024,15 @@ static func _weapon_name(slot: int) -> String:
 		_: return "武器"
 
 
-func _update_team_combat_feedback(state: Dictionary, health: int, alive: bool) -> void:
+func _update_team_combat_feedback(state: Dictionary, peer_id: int, team: int, health: int, alive: bool) -> void:
 	var phase: String = state["phase"]
 	var epoch: int = int(state["epoch"])
 	var new_round := _combat_epoch != epoch
-	if new_round:
+	# A live switch to another team or to spectator sets HP to zero without a hit.
+	if new_round or peer_id != _combat_peer_id or team != _combat_team:
 		_damage_time = 0.0
 		_damage_edge.hide()
-		if phase == "freeze" or phase == "waiting":
+		if new_round and phase in ["freeze", "waiting"]:
 			_team_kill_entries.clear()
 			_killfeed.hide()
 			_kill_label.text = ""
@@ -1938,6 +2060,8 @@ func _update_team_combat_feedback(state: Dictionary, health: int, alive: bool) -
 		set_process(true)
 	_combat_epoch = epoch
 	_combat_health = health if alive else 0
+	_combat_peer_id = peer_id
+	_combat_team = team
 
 
 func _refresh_team_killfeed() -> void:
@@ -1983,6 +2107,8 @@ func _update_combat_feedback(state: Dictionary, local_slot: int, health: int) ->
 func _clear_combat_feedback() -> void:
 	_combat_epoch = -1
 	_combat_health = 0
+	_combat_peer_id = 0
+	_combat_team = DuelMatch.TEAM_SPEC
 	_damage_time = 0.0
 	_kill_time = 0.0
 	_team_kill_seq = 0

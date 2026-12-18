@@ -190,8 +190,9 @@ func _run_host() -> void:
 func _run_guest1() -> void:
 	game.hud._address.text = "127.0.0.1"
 	game.hud._nickname.text = "蓝方B1"
-	if not await _check_previous_protocol():
-		return
+	for protocol in [6, 7]:
+		if not await _check_previous_protocol(protocol):
+			return
 	if not _press_button("加入"):
 		return
 	if not await _wait_for(func(): return game.link.in_room and game.duel.phase == "waiting", "guest1 room join"):
@@ -416,10 +417,10 @@ func _strafe_to_lane(side_key: Key) -> bool:
 	return await _wait_for(func(): return game.local_player.accuracy_speed < 0.05, "counter-strafe settle", 4000)
 
 
-func _check_previous_protocol() -> bool:
+func _check_previous_protocol(protocol: int) -> bool:
 	var api: SceneMultiplayer = game.multiplayer
 	var send_legacy := func(id: int) -> void:
-		api.send_auth(id, "Angleline/MP/6|D01|elim".to_ascii_buffer())
+		api.send_auth(id, ("Angleline/MP/%d|旧版玩家" % protocol).to_utf8_buffer())
 	var mark_joined := func() -> void: probe_joined = true
 	var real_check := api.auth_callback
 	api.peer_authenticating.disconnect(game.link._send_protocol)
@@ -434,9 +435,9 @@ func _check_previous_protocol() -> bool:
 	api.peer_authenticating.connect(game.link._send_protocol)
 	api.auth_callback = real_check
 	game.link.room_opened.disconnect(mark_joined)
-	if not _check(not probe_joined and _in_range(), "host admitted the v0.18.2 protocol"):
+	if not _check(not probe_joined and _in_range(), "host admitted MP/%d" % protocol):
 		return false
-	print("DUEL_PROTOCOL_CHECK PASS incompatible=v0.18.2 game_started=0")
+	print("DUEL_PROTOCOL_CHECK PASS incompatible=MP/", protocol, " game_started=0")
 	return true
 
 

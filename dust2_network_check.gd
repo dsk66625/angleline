@@ -1,11 +1,12 @@
 extends SceneTree
 ## Three independent instances verify Dust2 Bomb Mode + Utility + Room Bot-fill over ENet UDP:
-##   - Angleline/MP/5 auth syncs map=DUST2 and game_mode=bomb automatically
+##   - Room authentication syncs map=DUST2 and game_mode=bomb automatically
 ##   - Host adds a Room Bot (+CT), verified visible on both human Guests (negative peer ID)
 ##   - Host throws a Smoke Grenade over UDP, verified synced as active smoke cloud on Guests
 ##   - Host removes Room Bot mid-match cleanly, plants C4 at A Site
 ##   - Guest2 switches to Spectator via M+3 during live Bomb round
 ##   - Guest1 (CT) sends real KEY_E defuse input over ENet UDP -> C4 defused (0:1 CT win)
+##   - Guest2 returns to T, equips C4 with 6 and holds LMB through a B plant without firing
 ##   - Host returns to warmup, hot-swaps Dust2 Bomb -> D/01 Elim, and closes room cleanly.
 
 const Dust2 = preload("res://dust2_world.gd")
@@ -167,6 +168,9 @@ func _run() -> void:
 				"guest2 observe CT defuse win", 14000):
 			return
 
+	if not await _guest_plant():
+		return
+
 	if role == "host":
 		# Return to warmup and hot-swap Dust2 Bomb -> D/01 Elim without kicking guests!
 		_tap_key(KEY_ESCAPE)
@@ -192,8 +196,103 @@ func _run() -> void:
 	if not await _wait_for(func(): return not game.link.active and game.remote_fighters.is_empty(),
 			"Dust2 LAN departure", 10000):
 		return
-	print("DUST2_NETWORK_CHECK PASS role=", role, " bomb=1 smoke=1 bot_sync=1 swap=DUST2->D01")
+	print("DUST2_NETWORK_CHECK PASS role=", role, " bomb=1 smoke=1 bot_sync=1 guest_plant=1 swap=DUST2->D01")
 	quit(0)
+
+
+func _guest_plant() -> bool:
+	# The T rotation assigns the second round's C4 to guest2 after rejoining during intermission.
+	var carrier_id := _peer_by_name("沙漠T2")
+	if not _check(carrier_id > 0, "cannot find guest2 for round 2"):
+		return false
+	if role == "guest2":
+		_tap_key(KEY_M)
+		await _ticks(4)
+		_tap_key(KEY_1)
+	if not await _wait_for(func(): return game.duel.phase == "live" and game.duel.round_number == 2,
+			"round 2 live", 10000):
+		return false
+	var carrier: TrialFighter = game._fighter_for_peer(carrier_id)
+	if not _check(carrier != null and carrier.alive and carrier.has_c4 and game.duel.bomb.carrier_id == carrier_id,
+			"guest2 not holding round 2 C4"):
+		return false
+	if role == "host":
+		# Move only the starting position. Equipment, interaction, movement lock and shot all use ENet input.
+		carrier.respawn(Dust2.SITE_B_ANCHOR, 0.0)
+		game._snapshot_dirty = true
+	elif role == "guest2":
+		if not await _wait_for(func(): return carrier.grounded and Dust2.bomb_site_at(carrier.global_position) == "B",
+				"guest2 reached B site"):
+			return false
+		_tap_key(KEY_6)
+		if not await _wait_for(func(): return carrier.weapon == TrialFighter.C4 and carrier.cooldown <= 0.00001,
+				"guest2 equipped C4"):
+			return false
+		_left_button(true)
+
+	if not await _wait_for_plant_start(carrier_id):
+		return false
+	# Repeated commands must bridge a short packet gap but never a real button release.
+	if role == "guest2":
+		await _ticks(24)
+		_left_button(false)
+	if not await _wait_for(func():
+			var bomb: Dictionary = game.duel.bomb
+			return bomb.state == "carried" and bomb.planter_id == 0 and bomb.plant_ticks == 0,
+			"releasing left button cancelled guest2 plant", 3000):
+		return false
+	if role == "guest2":
+		await _ticks(32)
+		_left_button(true)
+	if not await _wait_for_plant_start(carrier_id):
+		return false
+	var anchor := carrier.global_position
+	if role == "guest2":
+		_key(KEY_W, true)
+		_key(KEY_SPACE, true)
+		await _ticks(32)
+		_key(KEY_SPACE, false)
+		_key(KEY_W, false)
+	if not await _wait_for(func(): return game.duel.bomb.state == "planted", "guest2 completed plant"):
+		return false
+	if not _check(game.duel.bomb.site == "B" and game.duel.bomb.pos.distance_to(anchor) < 0.08
+			and not carrier.has_c4 and game.duel.score == [0, 1], "B plant location, possession or score mismatch"):
+		return false
+	# A held planting click must not fire the fallback rifle. A new click still must.
+	await _ticks(12)
+	if not _check(carrier.shots == 0, "planting click fired the fallback rifle"):
+		return false
+	if role == "guest2":
+		_left_button(false)
+		await _ticks(12)
+		if not await _wait_for(func(): return carrier.weapon == carrier.primary_weapon and carrier.cooldown <= 0.00001,
+				"guest2 returned to rifle"):
+			return false
+		_click()
+	if not await _wait_for(func(): return carrier.shots == 1, "new click after plant"):
+		return false
+	print("DUST2_GUEST_PLANT role=", role, " site=B cancel=1 held_lmb=1 movement_locked=1 fresh_shots=1")
+	if role == "host":
+		await _ticks(36) # Let both guests observe the rifle shot before switching maps.
+	return true
+
+
+func _wait_for_plant_start(carrier_id: int) -> bool:
+	# Distinguish an input that never arrived from one repeatedly interrupted by prediction.
+	var deadline := Time.get_ticks_msec() + 8000
+	var peak := 0
+	var resets := 0
+	var previous := 0
+	while Time.get_ticks_msec() < deadline:
+		var progress := int(game.duel.bomb.plant_ticks) if game.duel.bomb.planter_id == carrier_id else 0
+		if progress >= 64:
+			return true
+		if progress < previous:
+			resets += 1
+		previous = progress
+		peak = maxi(peak, progress)
+		await physics_frame
+	return _check(false, "guest2 left-button plant interrupted: peak_ticks=%d resets=%d" % [peak, resets])
 
 
 func _peer_by_name(target_name: String) -> int:
@@ -226,12 +325,16 @@ func _tap_key(code: Key) -> void:
 
 
 func _click() -> void:
-	for pressed in [true, false]:
-		var ev := InputEventMouseButton.new()
-		ev.button_index = MOUSE_BUTTON_LEFT
-		ev.pressed = pressed
-		Input.parse_input_event(ev)
-		Input.flush_buffered_events()
+	_left_button(true)
+	_left_button(false)
+
+
+func _left_button(pressed: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = pressed
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
 
 
 func _ticks(count: int) -> void:

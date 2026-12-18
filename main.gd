@@ -104,7 +104,8 @@ var _eye_prior := Vector3.ZERO
 var _proxy_from := Vector3.ZERO
 var _proxy_to := Vector3.ZERO
 var _proxy_elapsed := 0.0
-var _proxy_interp: Dictionary = {}
+var _timeline := preload("res://duel_timeline.gd").new()
+var _await_fire_release := {}
 var _peer_sim: Dictionary = {}
 var _spectate_id := 0
 var _snapshot_dirty := false
@@ -355,6 +356,8 @@ func _select_weapon_slot(slot: int) -> void:
 func _quick_switch_last_weapon() -> void:
 	var current := local_player.weapon
 	var target := _last_weapon
+	if Fighter.is_primary(target) and target != local_player.primary_weapon and not _can_instant_swap_primary():
+		target = local_player.primary_weapon
 	if target == current or not local_player._can_equip(target):
 		if current == local_player.primary_weapon:
 			target = Fighter.PISTOL
@@ -754,7 +757,7 @@ func _handle_bot_fill(team: int, delta: int) -> void:
 	if not (link.in_room and link.is_host and duel.mode == "team"):
 		return
 	if delta == 1 and team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
-		var entry := duel.add_bot(team, room_bot_diff)
+		var entry := duel.add_bot(team, room_bot_diff) if _room_has_space() else {}
 		if entry.is_empty():
 			hud.connection_status("房间人数已达上限（%d 人），无法继续添加 Bot。" % Link.MAX_PLAYERS)
 			return
@@ -801,7 +804,7 @@ func _handle_bot_fill(team: int, delta: int) -> void:
 	elif delta == 5:
 		var added := 0
 		for side in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
-			while duel.team_count(side) < 5 and duel.players.size() < Link.MAX_PLAYERS:
+			while duel.team_count(side) < 5 and _room_has_space():
 				_handle_bot_fill(side, 1)
 				added += 1
 		if added > 0:
@@ -810,14 +813,19 @@ func _handle_bot_fill(team: int, delta: int) -> void:
 			link.broadcast_notice(notice)
 
 
+func _room_has_space() -> bool:
+	return duel.players.size() + link.pending_count() < link.max_players
+
+
 func _cleanup_bot_entity(bot_id: int, returned_to_waiting: bool) -> void:
 	var fighter: TrialFighter = remote_fighters.get(bot_id, null)
-	if fighter != null and duel.is_bomb_mode() and duel.bomb.get("state", "") == "carried" and int(duel.bomb.get("carrier_id", 0)) == bot_id:
-		duel.drop_bomb(bot_id, fighter.global_position)
+	if fighter != null and duel.phase == "live" and duel.is_bomb_mode() and int(duel.bomb.carrier_id) == bot_id:
+		duel.drop_bomb(bot_id, _ground_for_bomb(fighter.global_position))
 	_remove_remote_fighter(bot_id)
 	_bot_controllers.erase(bot_id)
 	_bot_blind.erase(bot_id)
 	_peer_sim.erase(bot_id)
+	_sync_c4_possession()
 	if returned_to_waiting:
 		_spawn_team_round()
 
@@ -999,6 +1007,16 @@ func _on_room_closed() -> void:
 func _on_peer_joined(peer_id: int, guest_name: String) -> void:
 	if not (link.is_host and link.in_room and duel.mode == "team"):
 		return
+	# Reserve a human seat in warmup without ever removing a live combatant.
+	if duel.players.size() >= link.max_players:
+		var side := 0 if duel.team_count(0) > duel.team_count(1) else 1
+		if duel.bot_count(side) == 0:
+			side = 1 - side
+		if duel.phase not in ["waiting", "finished"] or duel.bot_count(side) == 0:
+			# The host can start a round between authentication and peer_connected.
+			multiplayer.disconnect_peer(peer_id)
+			return
+		_handle_bot_fill(side, -1)
 	var fighter := _ensure_remote_fighter(peer_id, DuelMatch.TEAM_SPEC)
 	fighter.set_alive(false)
 	_peer_sim[peer_id] = {
@@ -1028,11 +1046,12 @@ func _on_peer_left(peer_id: int) -> void:
 		return
 	var departed_name := str(duel.player_info(peer_id).get("name", "玩家"))
 	var departed_fighter: TrialFighter = remote_fighters.get(peer_id, null)
-	if departed_fighter != null and duel.is_bomb_mode() and duel.bomb.get("state", "") == "carried" and int(duel.bomb.get("carrier_id", 0)) == peer_id:
-		duel.drop_bomb(peer_id, departed_fighter.global_position)
+	if departed_fighter != null and duel.phase == "live" and duel.is_bomb_mode() and int(duel.bomb.carrier_id) == peer_id:
+		duel.drop_bomb(peer_id, _ground_for_bomb(departed_fighter.global_position))
 	_remove_remote_fighter(peer_id)
 	_peer_sim.erase(peer_id)
 	var res := duel.remove_player(peer_id)
+	_sync_c4_possession()
 	if res["returned_to_waiting"]:
 		_spawn_team_round()
 	_refresh_room_hud()
@@ -1071,7 +1090,8 @@ func _remove_remote_fighter(peer_id: int) -> void:
 		if is_instance_valid(fighter):
 			remove_child(fighter)
 			fighter.queue_free()
-	_proxy_interp.erase(peer_id)
+	_timeline.forget(peer_id)
+	_await_fire_release.erase(peer_id)
 	if _spectate_id == peer_id:
 		_spectate_id = 0
 	_sync_primary_remote()
@@ -1111,7 +1131,7 @@ func _on_team_requested(peer_id: int, team: int) -> void:
 func _apply_team_choice(peer_id: int, team: int) -> void:
 	var old_fighter := _fighter_for_peer(peer_id)
 	if old_fighter != null and duel.is_bomb_mode() and duel.phase == "live" and duel.bomb.get("state", "") == "carried" and int(duel.bomb.get("carrier_id", 0)) == peer_id and team != DuelMatch.TEAM_A:
-		duel.drop_bomb(peer_id, old_fighter.global_position)
+		duel.drop_bomb(peer_id, _ground_for_bomb(old_fighter.global_position))
 	var res := duel.set_player_team(peer_id, team)
 	if not res["changed"]:
 		return
@@ -1120,6 +1140,7 @@ func _apply_team_choice(peer_id: int, team: int) -> void:
 		_spawn_team_round()
 	else:
 		_apply_fighter_from_roster(peer_id, bool(res["needs_spawn"]))
+	_sync_c4_possession()
 	var label := DuelMatch.team_label(team, duel.map_id)
 	var notice := "%s 切换至 %s" % [entry.get("name", "玩家"), label]
 	if res["returned_to_waiting"]:
@@ -1156,6 +1177,8 @@ func _apply_fighter_from_roster(peer_id: int, do_respawn: bool) -> void:
 		fighter.show_avatar(DuelMatch.team_color(team))
 	fighter.set_alive(alive)
 	if do_respawn and alive and team in [DuelMatch.TEAM_A, DuelMatch.TEAM_B]:
+		_timeline.forget(peer_id)
+		_await_fire_release.erase(peer_id)
 		var sp := _team_spawn_transform(team, int(entry["spawn_index"]))
 		_action_audio.forget(peer_id)
 		fighter.respawn(sp["pos"], sp["yaw"])
@@ -1200,6 +1223,8 @@ func _return_to_warmup() -> void:
 
 
 func _spawn_team_round() -> void:
+	_timeline.clear()
+	_await_fire_release.clear()
 	_reset_motion_audio()
 	_apply_pending_primary()
 	_live_ticks = 0
@@ -1230,9 +1255,18 @@ func _spawn_team_round() -> void:
 	_snapshot_dirty = true
 
 
+func _ground_for_bomb(pos: Vector3) -> Vector3:
+	# A drop halfway through a jump or fall must remain reachable on foot.
+	var ray := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 0.12, pos + Vector3.DOWN * 32.0, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	return hit.get("position", pos)
+
+
 func _sync_c4_possession() -> void:
 	var carried := duel.is_bomb_mode() and str(duel.bomb.get("state", "none")) == "carried"
 	var carrier_id := int(duel.bomb.get("carrier_id", 0)) if carried else 0
+	if local_player.weapon == Fighter.C4 and local_player.has_c4 and local_player.peer_id != carrier_id:
+		_await_fire_release[local_player.peer_id] = true
 	local_player.has_c4 = carried and local_player.peer_id == carrier_id
 	var local_fallback := local_player.primary_weapon if Fighter.is_primary(local_player.primary_weapon) else Fighter.RIFLE
 	if not local_player.has_c4:
@@ -1247,6 +1281,8 @@ func _sync_c4_possession() -> void:
 	for pid: int in remote_fighters.keys():
 		var f: TrialFighter = remote_fighters[pid]
 		if is_instance_valid(f):
+			if f.weapon == Fighter.C4 and f.has_c4 and pid != carrier_id and link.is_host:
+				_await_fire_release[pid] = true
 			f.has_c4 = carried and pid == carrier_id
 			if not f.has_c4 and f.weapon == Fighter.C4:
 				f.weapon = f.primary_weapon if Fighter.is_primary(f.primary_weapon) else Fighter.RIFLE
@@ -1317,6 +1353,8 @@ func _reset_view() -> void:
 func _update_duel_hud() -> void:
 	var state := {} if duel.phase == "offline" else duel.state()
 	if duel.mode == "team" and link.in_room:
+		if link.is_host:
+			link.reserved_bot_slots = 0 if duel.phase in ["waiting", "finished"] else duel.bot_count()
 		_refresh_room_hud()
 		hud.set_duel_state(state, link.local_id, link.is_host)
 		return
@@ -1386,7 +1424,8 @@ func _clear_network() -> void:
 		hud.clear_flash_and_smoke()
 		hud.set_bomb_prompt("")
 	_peer_sim.clear()
-	_proxy_interp.clear()
+	_timeline.clear()
+	_await_fire_release.clear()
 	_spectate_id = 0
 	_snapshot_dirty = false
 	_commands.clear()
@@ -1417,11 +1456,38 @@ func _enqueue_peer_input(peer_id: int, command: Dictionary) -> void:
 		return
 	var sim: Dictionary = _peer_sim[peer_id]
 	var queue: Array = sim["queue"]
-	if queue.size() >= 192:
-		return
 	if duel.phase == "freeze":
 		_freeze_command(command)
+	elif not _can_instant_swap_primary() and Fighter.is_primary(int(command.get("weapon", -1))):
+		var actor: TrialFighter = remote_fighters.get(peer_id)
+		if actor != null:
+			command["weapon"] = actor.primary_weapon
 	queue.append(command)
+	# A missing tick has already stepped the actor using the previous held
+	# input. Replaying a whole late burst at 1 command/tick would add permanent
+	# delay. Coalesce redundant held states, never accelerate the simulation.
+	if queue.size() > 3:
+		_trim_backlog(queue, sim["last_cmd"])
+
+
+func _trim_backlog(queue: Array, previous: Dictionary) -> void:
+	for i in queue.size() - 1:
+		var cmd: Dictionary = queue[i]
+		var edge := bool(cmd.get("fire_pressed", false)) or bool(cmd.get("reload", false)) or bool(cmd.get("drop_c4", false))
+		if cmd.get("jump", false) and not cmd.get("jump_held", false):
+			edge = true
+		if not edge:
+			for key in ["fire", "fire_alt", "use", "jump_held", "crouch", "walk", "weapon", "move"]:
+				if cmd.get(key) != previous.get(key):
+					edge = true
+					break
+		if not edge:
+			queue.remove_at(i)
+			return
+		previous = cmd
+	# Only a sustained stream of changing controls can fill this last bound.
+	if queue.size() > Link.INPUT_HISTORY:
+		queue.pop_front()
 
 
 func _queue_snapshot(snapshot: Dictionary) -> void:
@@ -1481,38 +1547,19 @@ func _reconcile_team(snapshot: Dictionary) -> void:
 		_load_world(Dust2Arena.new() if next_map == "DUST2" else DuelArena.new())
 	duel.restore(snap_duel)
 
-	# Reconcile remote proxies.
+	# Life and equipment change immediately. Movement follows the same short
+	# timestamped timeline as the host's hit tests.
 	var proxies: Dictionary = snapshot.get("proxies", {})
-	var active_ids := {}
-	for raw_pid in proxies.keys():
-		var pid := int(raw_pid)
+	_timeline.push(int(snapshot["tick"]), duel.epoch, proxies, int(snapshot.get("stride", 2)))
+	for pid: int in proxies:
 		if pid == link.local_id:
 			continue
-		active_ids[pid] = true
-		var pdata: Array = proxies[raw_pid]
-		var pteam := int(pdata[7]) if pdata.size() >= 8 else DuelMatch.TEAM_SPEC
-		var palive := bool(pdata[6]) if pdata.size() >= 7 else false
-		var is_new := not remote_fighters.has(pid)
-		var fighter := _ensure_remote_fighter(pid, pteam)
-		var prev_alive := fighter.alive
-		var prev_pos := fighter.global_position
-		var prev_yaw := fighter.yaw
-		var prev_pitch := fighter.pitch
-		var target_pos: Vector3 = pdata[0]
-		var target_yaw: float = pdata[1]
-		var target_pitch: float = pdata[2]
-		fighter.restore_proxy(pdata)
-		var snap_pos := is_new or new_round or (not prev_alive and palive) or prev_pos.distance_to(target_pos) > 2.5
-		if snap_pos:
-			fighter.global_position = target_pos
-			_proxy_interp[pid] = {"from": target_pos, "to": target_pos, "yaw_from": target_yaw, "yaw_to": target_yaw,
-				"pitch_from": target_pitch, "pitch_to": target_pitch, "elapsed": 1.0}
-		else:
-			fighter.global_position = prev_pos
-			_proxy_interp[pid] = {"from": prev_pos, "to": target_pos, "yaw_from": prev_yaw, "yaw_to": target_yaw,
-				"pitch_from": prev_pitch, "pitch_to": target_pitch, "elapsed": 0.0}
-	for existing_pid: int in remote_fighters.keys().duplicate():
-		if not active_ids.has(existing_pid):
+		var pdata: Array = proxies[pid]
+		var fighter := _ensure_remote_fighter(pid, int(pdata[7]))
+		var continuous := not new_round and fighter.alive and bool(pdata[6]) and _timeline.can_interpolate(pid)
+		fighter.restore_proxy(pdata, continuous)
+	for existing_pid: int in remote_fighters.keys():
+		if not proxies.has(existing_pid):
 			_remove_remote_fighter(existing_pid)
 
 	# Reconcile local player.
@@ -1530,8 +1577,10 @@ func _reconcile_team(snapshot: Dictionary) -> void:
 	if snapshot.has("util"):
 		utility.restore_network_state(snapshot["util"])
 	if new_round:
+		_await_fire_release.clear()
+		_radar_spotted.clear()
+		_radar_c4_spotted = false
 		_reset_motion_audio()
-		_apply_pending_primary()
 		_live_ticks = 0
 		hud.clear_flash_and_smoke()
 
@@ -1542,15 +1591,27 @@ func _reconcile_team(snapshot: Dictionary) -> void:
 		var predicted_before := local_player.global_position
 		var prev_primary := local_player.primary_weapon
 		local_player.restore(snapshot["self"])
+		var just_spawned := (not was_alive) or new_round or team_changed
+		if not just_spawned and duel.phase == "live" and _live_ticks > 15 * 128 + Link.INPUT_HISTORY \
+				and Fighter.is_primary(requested_weapon) and requested_weapon != local_player.primary_weapon:
+			_pending_primary = requested_weapon
+			requested_weapon = local_player.primary_weapon
+			for queued in _commands:
+				if Fighter.is_primary(int(queued.get("weapon", -1))):
+					queued.weapon = requested_weapon
 		if team_changed or local_player.primary_weapon != prev_primary:
 			hud.set_primary_weapon_state(local_player.primary_weapon, _pending_primary)
-		var just_spawned := (not was_alive) or new_round or team_changed
 		if just_spawned or duel.phase not in ["waiting", "freeze", "live"]:
 			_commands.clear()
 			if just_spawned:
 				if not new_round:
 					_reset_motion_audio(false)
 				_reset_view()
+				# A reservation belongs to the guest. Request it only *after*
+				# restoring the new authoritative spawn, which holds the old gun.
+				if new_round and Fighter.is_primary(_pending_primary):
+					_apply_pending_primary()
+					requested_weapon = local_player.primary_weapon
 		else:
 			for command in _commands:
 				if duel.phase == "freeze":
@@ -1695,6 +1756,30 @@ func _physics_process(_dt: float) -> void:
 	_update_radar_spotting(TICK)
 
 
+func _guard_plant_trigger(pid: int, command: Dictionary) -> void:
+	if not _await_fire_release.has(pid):
+		return
+	if command.has("seq") and (not command.get("fire", false) or command.get("fire_pressed", false)):
+		_await_fire_release.erase(pid)
+		return
+	command["fire"] = false
+	command["fire_pressed"] = false
+
+
+func _lock_bomb_action(fighter: TrialFighter, command: Dictionary) -> void:
+	var pid := fighter.peer_id
+	var use: bool = command.get("use", false)
+	var planting := int(duel.bomb.planter_id) == pid and (use or (fighter.weapon == Fighter.C4 and bool(command.get("fire", false))))
+	var defusing := int(duel.bomb.defuser_id) == pid and use
+	if planting or defusing:
+		command["move"] = Vector2.ZERO
+		command["jump"] = false
+		command["jump_held"] = false
+		command["fire"] = false
+		command["fire_alt"] = false
+		command["fire_pressed"] = false
+
+
 func _physics_team(command: Dictionary) -> void:
 	if duel.phase == "live":
 		_live_ticks += 1
@@ -1707,14 +1792,14 @@ func _physics_team(command: Dictionary) -> void:
 			return
 		if duel.phase == "freeze":
 			_freeze_command(command)
-		elif duel.is_bomb_mode() and ((int(duel.bomb.get("planter_id", 0)) == link.local_id and (command.get("use", false) or (local_player.weapon == Fighter.C4 and command.get("fire", false))))
-				or (int(duel.bomb.get("defuser_id", 0)) == link.local_id and command.get("use", false))):
-			command["move"] = Vector2.ZERO
-			command["jump"] = false
-			command["fire"] = false
-			command["fire_pressed"] = false
+		_guard_plant_trigger(link.local_id, command)
 		command["epoch"] = duel.epoch
+		command["view_stamp"] = _timeline.view_stamp()
+		# The host must see the held planting button before prediction suppresses
+		# weapon fire and movement locally.
 		link.send_input(command)
+		if duel.is_bomb_mode():
+			_lock_bomb_action(local_player, command)
 		_commands.append(command)
 		if _commands.size() > 256:
 			_commands.pop_front()
@@ -1743,6 +1828,10 @@ func _physics_team(command: Dictionary) -> void:
 	if duel.phase == "waiting":
 		var adv := duel.advance_team()
 		for respawn_pid: int in adv["respawn_ids"]:
+			if _bot_controllers.has(respawn_pid):
+				var side := int(duel.player_info(respawn_pid)["team"])
+				_bot_controllers[respawn_pid].begin_team_round(1, side, absi(respawn_pid))
+				_bot_blind[respawn_pid] = 0.0
 			_apply_fighter_from_roster(respawn_pid, true)
 			_snapshot_dirty = true
 
@@ -1751,23 +1840,18 @@ func _physics_team(command: Dictionary) -> void:
 	var living_fighters := {}
 	var bomb_actions := {}
 	var bomb_mode := duel.is_bomb_mode()
-	var planter_id := int(duel.bomb.get("planter_id", 0))
-	var defuser_id := int(duel.bomb.get("defuser_id", 0))
 
 	# Step Host fighter first.
 	if local_player.alive:
 		living_fighters[Link.HOST_ID] = local_player
+		_guard_plant_trigger(Link.HOST_ID, command)
 		var site_host := Dust2Arena.bomb_site_at(local_player.global_position) if bomb_mode else ""
 		bomb_actions[Link.HOST_ID] = {"use": command.get("use", false), "fire": command.get("fire", false),
 			"drop_c4": command.get("drop_c4", false), "site": site_host}
 		if frozen:
 			_freeze_command(command)
-		elif bomb_mode and ((planter_id == Link.HOST_ID and (command.get("use", false) or (local_player.weapon == Fighter.C4 and command.get("fire", false))))
-				or (defuser_id == Link.HOST_ID and command.get("use", false))):
-			command["move"] = Vector2.ZERO
-			command["jump"] = false
-			command["fire"] = false
-			command["fire_pressed"] = false
+		elif bomb_mode:
+			_lock_bomb_action(local_player, command)
 		var host_shot := _step_with_audio(local_player, command)
 		if not host_shot.is_empty():
 			if host_shot.has("throw"):
@@ -1782,20 +1866,18 @@ func _physics_team(command: Dictionary) -> void:
 			continue
 		living_fighters[pid] = fighter
 		var peer_cmd := _next_peer_command(pid, fighter)
+		_guard_plant_trigger(pid, peer_cmd)
 		var site_p := Dust2Arena.bomb_site_at(fighter.global_position) if bomb_mode else ""
 		bomb_actions[pid] = {"use": peer_cmd.get("use", false), "fire": peer_cmd.get("fire", false),
 			"drop_c4": peer_cmd.get("drop_c4", false), "site": site_p}
 		if frozen:
 			_freeze_command(peer_cmd)
-		elif bomb_mode and ((planter_id == pid and (peer_cmd.get("use", false) or (fighter.weapon == Fighter.C4 and peer_cmd.get("fire", false))))
-				or (defuser_id == pid and peer_cmd.get("use", false))):
-			peer_cmd["move"] = Vector2.ZERO
-			peer_cmd["jump"] = false
-			peer_cmd["fire"] = false
-			peer_cmd["fire_pressed"] = false
+		elif bomb_mode:
+			_lock_bomb_action(fighter, peer_cmd)
 		var peer_shot := _step_peer_with_audio(pid, fighter, peer_cmd)
 		if not peer_shot.is_empty():
-			pending_shots.append({"peer_id": pid, "fighter": fighter, "shot": peer_shot})
+			pending_shots.append({"peer_id": pid, "fighter": fighter, "shot": peer_shot,
+				"view_stamp": peer_cmd.get("view_stamp", 0)})
 
 	# Step all living Room Bots (multi-target, smoke/flash aware, Dust2 Bomb plant/defuse AI!).
 	var team_lists := [[], []]
@@ -1817,6 +1899,7 @@ func _physics_team(command: Dictionary) -> void:
 			var enemies: Array = team_lists[1 - bfighter.team] if bfighter.team in [0, 1] else []
 			var ctx := {
 				"team": bfighter.team,
+				"allies": team_lists[bfighter.team] if bfighter.team in [0, 1] else [],
 				"game_mode": duel.game_mode,
 				"bomb": duel.bomb,
 				"smoke_check": utility.ray_blocked_by_smoke,
@@ -1829,11 +1912,8 @@ func _physics_team(command: Dictionary) -> void:
 			"drop_c4": false, "site": bsite}
 		if frozen:
 			_freeze_command(bot_cmd)
-		elif bomb_mode and ((planter_id == bid and bot_cmd.get("use", false)) or (defuser_id == bid and bot_cmd.get("use", false))):
-			bot_cmd["move"] = Vector2.ZERO
-			bot_cmd["jump"] = false
-			bot_cmd["fire"] = false
-			bot_cmd["fire_pressed"] = false
+		elif bomb_mode:
+			_lock_bomb_action(bfighter, bot_cmd)
 		var bshot := _step_peer_with_audio(bid, bfighter, bot_cmd)
 		if not bshot.is_empty():
 			pending_shots.append({"peer_id": bid, "fighter": bfighter, "shot": bshot})
@@ -1850,7 +1930,10 @@ func _physics_team(command: Dictionary) -> void:
 			utility.spawn_grenade(int(shot["throw"]), pid, shot["origin"], shot["velocity"])
 			_snapshot_dirty = true
 			continue
-		var impact := _cast(shot, shooter)
+		var stamp := int(entry.get("view_stamp", 0))
+		var rewind := stamp > 0 and Fighter.is_gun(shot["weapon"]) and _timeline.rewind(
+			stamp, _world_tick, duel.epoch, int(duel.player_info(pid).get("ping_ms", -1)))
+		var impact := _cast(shot, shooter, rewind)
 		impact["attacker_id"] = pid
 		impact["slot"] = shooter.team
 		impact["epoch"] = duel.epoch
@@ -1878,7 +1961,7 @@ func _physics_team(command: Dictionary) -> void:
 				living_fighters.erase(victim_id)
 				if victim_fighter != null:
 					if bomb_mode and str(duel.bomb.get("state", "")) == "carried" and int(duel.bomb.get("carrier_id", 0)) == victim_id:
-						if duel.drop_bomb(victim_id, victim_fighter.global_position) and duel.phase == "live":
+						if duel.drop_bomb(victim_id, _ground_for_bomb(victim_fighter.global_position)) and duel.phase == "live":
 							hud.connection_status("C4 已掉落！")
 							link.broadcast_notice("C4 已掉落！")
 					victim_fighter.set_alive(false)
@@ -1984,17 +2067,13 @@ func _handle_bomb_events(events: Array[Dictionary], living_fighters: Dictionary)
 				utility.spawn_pop_effect(pos, true)
 				_play_world_utility("c4_explode", pos)
 				link.broadcast_shot({"epoch": duel.epoch, "utility_event": "c4_explode", "pos": pos})
-				for pid: int in living_fighters.keys():
-					var f: TrialFighter = living_fighters[pid]
-					if f.global_position.distance_to(pos) <= DuelMatch.C4_BLAST_RADIUS:
-						f.set_alive(false)
-						if duel.players.has(pid):
-							duel.players[pid]["alive"] = false
-							duel.players[pid]["hp"] = 0
+				for pid: int in ev.get("killed_ids", []):
+					living_fighters[pid].set_alive(false)
 				var notice := "C4 已引爆！T 阵营赢得本回合！"
 				hud.connection_status(notice)
 				link.broadcast_notice(notice)
 			"dropped":
+				duel.bomb.pos = _ground_for_bomb(pos)
 				var notice := "C4 已掉落！"
 				hud.connection_status(notice)
 				link.broadcast_notice(notice)
@@ -2035,7 +2114,7 @@ func _next_peer_command(peer_id: int, fighter: TrialFighter) -> Dictionary:
 	if not queue.is_empty():
 		sim["silence"] = 0
 		var cmd: Dictionary = queue.pop_front()
-		sim["last_cmd"] = cmd
+		sim["last_cmd"] = cmd.duplicate() if fighter.weapon == Fighter.C4 else cmd
 		sim["ack"] = int(cmd.get("seq", sim["ack"]))
 		if peer_id == (remote_player.peer_id if is_instance_valid(remote_player) else -1):
 			_ack = int(sim["ack"])
@@ -2043,10 +2122,10 @@ func _next_peer_command(peer_id: int, fighter: TrialFighter) -> Dictionary:
 	sim["silence"] = int(sim["silence"]) + 1
 	var repeat_held := int(sim["silence"]) < 8
 	var last_cmd: Dictionary = sim["last_cmd"]
-	var pistol_held: bool = fighter.weapon == Fighter.PISTOL and bool(last_cmd.get("fire", false))
+	var hold_trigger := fighter.weapon == Fighter.PISTOL or (repeat_held and fighter.weapon == Fighter.C4)
 	return {
 		"move": last_cmd.get("move", Vector2.ZERO) if repeat_held else Vector2.ZERO,
-		"fire": pistol_held,
+		"fire": hold_trigger and bool(last_cmd.get("fire", false)),
 		"fire_alt": repeat_held and bool(last_cmd.get("fire_alt", false)),
 		"use": repeat_held and bool(last_cmd.get("use", false)),
 		"drop_c4": false,
@@ -2063,31 +2142,31 @@ func _send_team_snapshots() -> void:
 	if peer_ids.is_empty():
 		_snapshot_dirty = false
 		return
+	if _world_tick % 128 == 0:
+		var changed := false
+		for pid in peer_ids:
+			var info := duel.player_info(pid)
+			var ms := link.ping_ms(pid)
+			if not info.is_empty() and int(info.get("ping_ms", -1)) != ms:
+				info["ping_ms"] = ms
+				changed = true
+		if changed:
+			_update_duel_hud()
 	var interval := 2 if peer_ids.size() <= 8 else 3
 	if not _snapshot_dirty and _world_tick % interval != 0:
 		return
 	_snapshot_dirty = false
-	var duel_state := duel.state()
-	var util_state := utility.network_state()
-	var proxies := {}
-	proxies[Link.HOST_ID] = local_player.proxy_state()
-	for pid: int in remote_fighters.keys():
-		var fighter: TrialFighter = remote_fighters.get(pid, null)
-		if fighter != null:
-			proxies[pid] = fighter.proxy_state()
+	var proxies := {Link.HOST_ID: local_player.proxy_state()}
+	for pid: int in remote_fighters:
+		var actor: TrialFighter = remote_fighters[pid]
+		proxies[pid] = actor.proxy_state()
+	_timeline.push(_world_tick, duel.epoch, proxies)
+	var common := Link.Snapshot.world(_world_tick, interval, duel.state(), proxies, utility.network_state())
 	for pid in peer_ids:
 		var fighter: TrialFighter = remote_fighters.get(pid, null)
 		var sim: Dictionary = _peer_sim.get(pid, {})
-		var snap := {
-			"tick": _world_tick,
-			"ack": int(sim.get("ack", -1)),
-			"proxies": proxies,
-			"duel": duel_state,
-			"util": util_state,
-		}
-		if fighter != null:
-			snap["self"] = fighter.state()
-		link.send_snapshot_to(pid, snap)
+		var own := fighter.state() if fighter != null and fighter.alive else {}
+		link.send_team_frame(pid, common, int(sim.get("ack", -1)), own)
 
 
 func _send_world_snapshot() -> void:
@@ -2120,7 +2199,7 @@ func _next_remote_command() -> Dictionary:
 		"yaw": _last_remote.get("yaw", remote_player.yaw), "pitch": _last_remote.get("pitch", remote_player.pitch)}
 
 
-func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
+func _cast(shot: Dictionary, shooter: TrialFighter, rewind := false) -> Dictionary:
 	var origin: Vector3 = shot["origin"]
 	var dir: Vector3 = (shot["direction"] as Vector3).normalized()
 	var reach: float = shot.get("range", 150.0)
@@ -2162,6 +2241,11 @@ func _cast(shot: Dictionary, shooter: TrialFighter) -> Dictionary:
 			var res: Dictionary
 			if is_knife:
 				res = cand.intersect_hull(origin, dir, best_dist, true)
+			elif rewind:
+				var past := _timeline.pose(cand.peer_id)
+				if past.is_empty():
+					continue
+				res = Cs2Hitbox.intersect_world_ray(origin, dir, best_dist, past[0], past[1], past[2], past[3], past[4])
 			else:
 				res = cand.intersect_hitboxes(origin, dir, best_dist)
 			if res.is_empty():
@@ -3016,19 +3100,12 @@ func _update_radar_hud() -> void:
 
 
 func _process(dt: float) -> void:
-	# Interpolate remote proxies smoothly on guests.
 	if link.in_room and not link.is_host and duel.mode == "team":
-		for pid: int in _proxy_interp.keys():
-			var fighter: TrialFighter = remote_fighters.get(pid, null)
-			if not is_instance_valid(fighter) or not fighter.alive:
-				continue
-			var interp: Dictionary = _proxy_interp[pid]
-			interp["elapsed"] = float(interp["elapsed"]) + dt
-			var weight := clampf(float(interp["elapsed"]) * 64.0, 0.0, 1.0)
-			fighter.global_position = (interp["from"] as Vector3).lerp(interp["to"] as Vector3, weight)
-			fighter.yaw = lerp_angle(float(interp["yaw_from"]), float(interp["yaw_to"]), weight)
-			fighter.pitch = lerpf(float(interp["pitch_from"]), float(interp["pitch_to"]), weight)
-			fighter._apply_stance()
+		if _timeline.advance(dt):
+			for pid: int in remote_fighters:
+				var fighter: TrialFighter = remote_fighters[pid]
+				if fighter.alive:
+					fighter.present_proxy(_timeline.pose(pid))
 	elif link.remote_ready and not link.is_host and is_instance_valid(remote_player):
 		_proxy_elapsed += dt
 		remote_player.global_position = _proxy_from.lerp(_proxy_to, clampf(_proxy_elapsed * 64.0, 0.0, 1.0))
@@ -3045,6 +3122,7 @@ func _process(dt: float) -> void:
 		hud.set_weapon_crosshair_hidden(local_player.weapon == Fighter.AWP)
 		hud.set_scope_state(active_zoom, local_player.spread_degrees())
 		hud.set_spectator_banner("")
+		hud.hit_label.visible = active_play
 		camera.position = _eye_prior.lerp(local_player.eye_position(), Engine.get_physics_interpolation_fraction())
 		var recoil := local_player.recoil
 		camera.rotation = Vector3(aim.y + deg_to_rad(recoil.y), aim.x + deg_to_rad(recoil.x), 0.0)

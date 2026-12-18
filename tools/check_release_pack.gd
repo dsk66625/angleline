@@ -23,6 +23,7 @@ func _initialize() -> void:
 			return
 	var required_assets := [
 		"res://main.tscn", "res://duel_bot.gd", "res://dust2_world.gd", "res://utility_system.gd",
+		"res://duel_timeline.gd", "res://duel_snapshot.gd",
 		"res://radar_hud.gd", "res://hud_readouts.gd", "res://spatial_audio.gd", "res://weapon_audio.gd",
 		"res://art/dust2/dust2_props.gd", "res://art/dust2/dust2_world.gdshader",
 		"res://art/dust2/coastal_sky.gdshader", "res://art/dust2/courtyard.gd",
